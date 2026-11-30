@@ -22,6 +22,7 @@ STAGES = {
     "judge",
     "memory_merge",
     "call_state",
+    "context_merge",
     "quality_judge",
     "coach_stt",
     "coach_llm",

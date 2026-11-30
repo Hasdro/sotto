@@ -11,13 +11,13 @@ Reasoning streamed in `delta.reasoning` is dropped: only `content` reaches the c
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
 import httpx2
-from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+from openai import APIStatusError, AsyncOpenAI, DefaultAsyncHttpxClient
 
-from sotto_worker.contracts import LLMChunk, LLMRequest, ModelCapabilities
+from sotto_worker.contracts import LLMChunk, LLMRequest, LLMUsage, ModelCapabilities
 
 # T-005: keep idle HTTPS connections for 2 minutes (the SDK default is 5 s), so the first
 # question after a pause in the conversation does not pay a new TLS handshake.
@@ -63,7 +63,12 @@ class OpenAILLM:
         if req.system:
             messages.append({"role": "system", "content": req.system})
         messages += [{"role": m.role, "content": m.content} for m in req.messages]
-        kwargs: dict[str, Any] = {"model": self.model, "messages": messages, "stream": True}
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
         if self.provider == "openai":
             kwargs["max_completion_tokens"] = req.max_tokens
             if "reasoning_effort" in req.settings:
@@ -73,7 +78,54 @@ class OpenAILLM:
             kwargs["temperature"] = req.temperature
             if "reasoning_effort" in req.settings:
                 kwargs["reasoning_effort"] = req.settings["reasoning_effort"]
-        stream = await self._client.chat.completions.create(**kwargs)
+        try:
+            stream = await self._client.chat.completions.create(**kwargs)
+        except APIStatusError as exc:
+            if (
+                "stream_options" in kwargs
+                and exc.status_code in (400, 422)
+                and _rejects_stream_options(exc)
+            ):
+                kwargs.pop("stream_options", None)
+                stream = await self._client.chat.completions.create(**kwargs)
+            else:
+                raise
         async for chunk in stream:
-            if chunk.choices and chunk.choices[0].delta.content:
-                yield LLMChunk(text=chunk.choices[0].delta.content)
+            delta_text = chunk.choices[0].delta.content if chunk.choices else None
+            usage = _extract_openai_usage(getattr(chunk, "usage", None))
+            if delta_text:
+                yield LLMChunk(text=delta_text, usage=usage)
+            elif usage is not None:
+                yield LLMChunk(text="", usage=usage)
+
+
+def _rejects_stream_options(exc: APIStatusError) -> bool:
+    msg = f"{exc} {getattr(exc, 'body', '')}".lower()
+    return "stream_options" in msg or any(
+        hint in msg
+        for hint in ("unknown field", "unrecognized", "extra inputs", "additional properties")
+    )
+
+
+def _extract_openai_usage(usage: Any) -> LLMUsage | None:
+    if usage is None:
+        return None
+    if isinstance(usage, Mapping):
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        completion_tokens = int(usage.get("completion_tokens") or 0)
+        details = usage.get("prompt_tokens_details")
+        cached = int(usage.get("cached_tokens") or 0)
+    else:
+        prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+        completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+        details = getattr(usage, "prompt_tokens_details", None)
+        cached = int(getattr(usage, "cached_tokens", 0) or 0)
+    if isinstance(details, Mapping):
+        cached = int(details.get("cached_tokens") or cached)
+    elif details is not None:
+        cached = int(getattr(details, "cached_tokens", 0) or cached)
+    return LLMUsage(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        cached_tokens=cached,
+    )

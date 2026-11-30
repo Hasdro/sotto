@@ -47,6 +47,15 @@ class RouteResult:
     model: str | None = None
     first_token_at_ms: int | None = None
     fallback_reason: Literal["timeout", "error", "circuit_open"] | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cached_tokens: int = 0
+    cache_read_input_tokens: int = 0
+    cache_creation_input_tokens: int = 0
+
+    @property
+    def cache_hit_ratio(self) -> float:
+        return self.cached_tokens / self.prompt_tokens if self.prompt_tokens > 0 else 0.0
 
 
 class _Circuit:
@@ -228,6 +237,8 @@ class ModelRouter:
                         continue
                     return
                 if winner is None:
+                    if not item.text and item.usage is not None:
+                        continue
                     winner = source
                     route = (
                         primary_route
@@ -245,6 +256,12 @@ class ModelRouter:
                     loser: Source = "backup" if source == "primary" else "primary"
                     if loser in tasks:
                         tasks[loser].cancel()
+                if item.usage is not None:
+                    result.prompt_tokens = item.usage.prompt_tokens
+                    result.completion_tokens = item.usage.completion_tokens
+                    result.cached_tokens = item.usage.cached_tokens
+                    result.cache_read_input_tokens = item.usage.cache_read_input_tokens
+                    result.cache_creation_input_tokens = item.usage.cache_creation_input_tokens
                 yield item
         finally:
             if getter is not None:

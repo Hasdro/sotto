@@ -19,6 +19,7 @@ Stage = Literal[
     "judge",
     "memory_merge",
     "call_state",
+    "context_merge",
     "quality_judge",
     "coach_stt",
     "coach_llm",
@@ -26,7 +27,8 @@ Stage = Literal[
 ]
 STAGES: tuple[Stage, ...] = (
     "stt", "stt_backup", "turn", "trigger", "suggest", "suggest_backup", "summary", "embed",
-    "judge", "memory_merge", "call_state", "quality_judge", "coach_stt", "coach_llm", "coach_tts",
+    "judge", "memory_merge", "call_state", "context_merge", "quality_judge", "coach_stt",
+    "coach_llm", "coach_tts",
 )  # fmt: skip
 LIVE_STAGES: frozenset[Stage] = frozenset({"trigger", "suggest", "suggest_backup"})
 Speaker = Literal["customer", "agent"]
@@ -51,8 +53,24 @@ class LLMRequest:
 
 
 @dataclass(frozen=True)
+class LLMUsage:
+    """Token usage and prefix-cache hit metrics reported by an LLM stream."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cached_tokens: int = 0
+    cache_read_input_tokens: int = 0
+    cache_creation_input_tokens: int = 0
+
+    @property
+    def cache_hit_ratio(self) -> float:
+        return self.cached_tokens / self.prompt_tokens if self.prompt_tokens > 0 else 0.0
+
+
+@dataclass(frozen=True)
 class LLMChunk:
     text: str
+    usage: LLMUsage | None = None
 
 
 @dataclass(frozen=True)
