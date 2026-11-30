@@ -159,11 +159,12 @@ Every table has:
 - RLS on, with policies per role;
 - a pgTAP isolation test (company A cannot select, insert, update or delete company B rows) in the PR that creates it.
 
-There are three exceptions, the global tables listed last.
+There are four exceptions, the global tables listed last.
 
 | Table | Purpose | Written by | Retention |
 |---|---|---|---|
 | `companies` | Tenant, plan state, settings (AI guesses on/off, agent context on/off, retention days, call goal, tone, holding-line text per language, destination allowlist) | platform owner, company admin (settings) | life of account + 30 days after expiry (R3) |
+| `company_dna` | Structured company sales knowledge (offer, ICP, proof, pricing bounds, never-promise rules, call goal, legacy context) | company admin, legacy migration | life of account |
 | `memberships` | user ↔ company, role (`company_admin`, `sales_manager`, `agent`), team | admin | same |
 | `teams` | Team per company | admin | same |
 | `devices` | Signed-in devices; `revoked_at` | auth flow, admin | same |
@@ -172,17 +173,19 @@ There are three exceptions, the global tables listed last.
 | `transcript_segments` | Final STT segments with `speaker` | worker | company `transcript_retention_days` (default 90) |
 | `cards` | Each card shown: type, source, text, playbook ref, agent feedback | worker, app (feedback) | 13 months |
 | `card_timings` | One row per card: per-stage ms, total, provider, model, fallback reason (R1) | worker | 13 months, without transcript text |
-| `playbook_entries` | Q/A, objection, product, never-promise; tags; `embedding vector` | admin, manager, escalation approval | life of account |
+| `playbook_entries` | Q/A, objection, product, never-promise; details; follow-up; tags; `embedding vector` | admin, manager, escalation approval | life of account |
 | `escalations` | Unanswered question, transcript excerpt, status `open / answered / added` (R2). Unique on `(call_id, question_hash)`, so each question escalates once. | worker, manager | 13 months |
 | `prompt_versions` | Company, team and campaign scoped prompt versions (R6) | admin | forever (rollback) |
 | `model_routes` | Company overrides of stage → provider/model/settings, and `backup_allowed` per stage (STT included, R2) | admin | forever |
+| `company_engine_overrides` | Sparse per-company overrides (verdicts, context_sources, timing, stage_params, prompt_mode, addenda) | platform owner, company admin | forever |
 | `provider_endpoints` | Company OpenAI-compatible endpoints; key encrypted (Vault) | admin | until removed |
 | `feature_flags` | Per-company module switches | admin | same |
 | `outbox` | Email and CRM jobs: status, attempts, dead letter | worker, functions | 30 days after done |
-| `audit_log` | Every admin action: who, what, before, after (R3) | triggers / functions | 2 years |
+| `audit_log` | Every admin action: who, what, before, after, setting_key, previous_value, new_value (R3) | triggers / functions | 2 years |
 | **Global** `plans` | Plan catalog | platform owner | – |
 | **Global** `platform_prompt_versions` | Platform-scope prompts | platform owner | forever |
 | **Global** `platform_model_routes` | Platform default routing (seeded from `seed/models/`) | platform owner | forever |
+| **Global** `platform_engine_config` | Platform default live AI & engine settings (verdicts, context_sources, timing, stage_params, prompt_mode) | platform owner | forever |
 
 The worker reads and writes only through its per-call JWT (§2), so RLS applies. Isolation tests therefore also cover the `worker` role: a worker token for company A can neither read nor write company B rows. Global tables can be read by authenticated users and written only by the platform owner role. Their RLS tests cover that instead of company isolation. Audio is **not stored** by default (BRIEF). If a company enables recording, it goes to a private Storage bucket under `company_id/` with RLS and the same retention as transcripts.
 
