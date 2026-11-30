@@ -14,12 +14,11 @@ from sotto_worker.clock import Clock
 from sotto_worker.cloud.obs.log import log_event
 from sotto_worker.contracts import LLMRequest, Message
 from sotto_worker.pipeline.verdict import enforce_word_limit
-from sotto_worker.prompts import PromptContext, PromptRegistry
+from sotto_worker.prompts import TURN_MARKER, PromptContext, PromptRegistry, split_turn
 from sotto_worker.router import CompanyRouting, ModelRouter
 
 MAX_STATE_WORDS = 120
 CALL_STATE_TIMEOUT_S = 5.0
-TURN_MARKER = "---turn---"
 
 
 def _strip_marker(value: str) -> str:
@@ -85,15 +84,13 @@ class CallStateUpdater:
                     "transcript.last_60s": _strip_marker(transcript_last_60s),
                 },
             )
-            system, _, user = rendered.text.partition(TURN_MARKER)
-            if not user:
-                system, user = "", system
+            system, user = split_turn(rendered.text)
             req = LLMRequest(
-                system=system.strip(),
-                messages=[Message(role="user", content=user.strip())],
+                system=system,
+                messages=[Message(role="user", content=user)],
                 max_tokens=220,
                 temperature=0.1,
-                cacheable_prefix=system.strip(),
+                cacheable_prefix=system,
             )
             raw = await asyncio.wait_for(self._stream_once(req), timeout=CALL_STATE_TIMEOUT_S)
             if raw:

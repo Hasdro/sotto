@@ -1,5 +1,6 @@
-"""Reads the leading verdict the suggest prompt asks for ("SAY: …", "TIP: …", "ANSWER: …", or
-"NO_SAFE_ANSWER") with optional "WHY: …" insight, and enforces the hard C2 checks in code:
+"""Reads the leading verdict the suggest prompt asks for (`SKIP`, `SAY: …`, `TIP: …`,
+`WARNING: …`, or `NO_SAFE_ANSWER`) with optional `WHY: …` insight, enforces org-enabled
+verdicts, drops malformed output to `skip` (no fallback-to-answer), and enforces C2 checks:
 - strip banned openers (English + Arabic + custom company/platform list);
 - cut main card text to <= 18 words at the last full sentence boundary (else word 18);
 - cap optional WHY insight to <= 12 words;
@@ -14,8 +15,10 @@ from typing import Literal
 
 from sotto_worker.cloud.obs.log import log_event
 
+SKIP = "SKIP"
 SAY = "SAY:"
 TIP = "TIP:"
+WARNING = "WARNING:"
 ANSWER = "ANSWER:"
 WHY_MARKER = "WHY:"
 NO_ANSWER = "NO_SAFE_ANSWER"
@@ -24,7 +27,8 @@ MAX_CARD_WORDS = 18
 MAX_WHY_WORDS = 12
 MAX_BUFFER_CHARS = 4096
 
-PREFIXES = (SAY, TIP, ANSWER)
+PREFIXES = (SAY, TIP, WARNING, ANSWER)
+ALL_VERDICTS: frozenset[str] = frozenset({"skip", "say", "tip", "warning", "no_safe_answer"})
 
 # Starter banned openers (C3, D-094); full defaults also live in seed/cards/tone_defaults.yaml.
 DEFAULT_BANNED_OPENERS: tuple[str, ...] = (
@@ -40,8 +44,19 @@ DEFAULT_BANNED_OPENERS: tuple[str, ...] = (
     "أفهم قلقك",
 )
 
-Verdict = Literal["pending", "answer", "no_answer"]
-CardKind = Literal["say", "tip", "answer"]
+Verdict = Literal["pending", "answer", "no_answer", "skip"]
+CardKind = Literal["say", "tip", "warning", "answer"]
+Presentation = Literal["say", "tip", "warning", "holding"]
+
+
+def presentation_for_kind(kind: CardKind | None) -> Presentation:
+    """Map a parsed verdict kind to the CardMessage presentation field."""
+    if kind == "tip":
+        return "tip"
+    if kind == "warning":
+        return "warning"
+    return "say"
+
 
 _SENTENCE_END = re.compile(r"[.!?؟](?:[\"'”\u2019\)]*)$")
 _LEADING_SEP = re.compile(r"^[\s,.:;!\-—\u2013،؛\"'“”\u2018\u2019•]+")
@@ -158,6 +173,7 @@ class VerdictParser:
         banned: Iterable[str] = DEFAULT_BANNED_OPENERS,
         max_words: int = MAX_CARD_WORDS,
         call_id: str | None = None,
+        allowed_verdicts: Iterable[str] | None = None,
     ) -> None:
         self.verdict: Verdict = "pending"
         self.kind: CardKind | None = None
@@ -168,6 +184,11 @@ class VerdictParser:
         self._max_banned_len = max((len(p) for p in self._banned), default=0)
         self._max_words = max_words
         self._call_id = call_id
+        self._allowed = (
+            frozenset(v.strip().lower() for v in allowed_verdicts if v and v.strip())
+            if allowed_verdicts is not None
+            else ALL_VERDICTS
+        )
         self._buffer = ""
         self._body_buf = ""
         self._emitted = ""
@@ -177,9 +198,26 @@ class VerdictParser:
         self._word_limit_hit = False
         self._capitalize_next = False
 
+    @property
+    def presentation(self) -> Presentation:
+        return presentation_for_kind(self.kind)
+
     def _could_be_prefix(self, head: str) -> bool:
         upper = head.upper()
-        return any(p.startswith(upper) for p in PREFIXES) or NO_ANSWER.startswith(upper)
+        if not upper:
+            return True
+        return any(p.startswith(upper) for p in (*PREFIXES, NO_ANSWER, SKIP))
+
+    def _resolve_skip(self) -> None:
+        if "skip" in self._allowed:
+            self.verdict = "skip"
+        elif "no_safe_answer" in self._allowed:
+            self.verdict = "no_answer"
+        else:
+            self.verdict = "skip"
+
+    def _resolve_no_answer(self) -> None:
+        self.verdict = "no_answer" if "no_safe_answer" in self._allowed else "skip"
 
     def _could_be_banned(self, text: str) -> bool:
         if not self._banned:
@@ -262,30 +300,49 @@ class VerdictParser:
         """Return the card text that may be shown now (empty while verdict/opener is pending)."""
         if self.verdict == "answer":
             return self._emit_safe_delta(text)
-        if self.verdict == "no_answer":
+        if self.verdict in ("no_answer", "skip"):
             return ""
         if len(self._buffer) < MAX_BUFFER_CHARS:
             self._buffer += text[: MAX_BUFFER_CHARS - len(self._buffer)]
         head = self._buffer.lstrip()
         head_upper = head.upper()
-        if head_upper.startswith(NO_ANSWER):
-            self.verdict = "no_answer"
+        if head_upper.startswith(NO_ANSWER) and (
+            len(head_upper) == len(NO_ANSWER) or not head_upper[len(NO_ANSWER)].isalnum()
+        ):
+            self._resolve_no_answer()
             return ""
-        prefixes: tuple[tuple[str, CardKind], ...] = (
-            (SAY, "say"),
-            (TIP, "tip"),
-            (ANSWER, "answer"),
+        if (
+            head_upper.startswith(SKIP)
+            and len(head_upper) > len(SKIP)
+            and not head_upper[len(SKIP)].isalnum()
+        ):
+            self._resolve_skip()
+            return ""
+        prefixes: tuple[tuple[str, CardKind, str], ...] = (
+            (SAY, "say", "say"),
+            (TIP, "tip", "tip"),
+            (WARNING, "warning", "warning"),
+            (ANSWER, "answer", "say"),
         )
-        for prefix, kind in prefixes:
+        for prefix, kind, verdict_key in prefixes:
             if head_upper.startswith(prefix):
+                if verdict_key not in self._allowed:
+                    self.verdict = "skip"
+                    log_event(
+                        "verdict",
+                        "disabled_verdict_suppressed",
+                        call_id=self._call_id,
+                        verdict=verdict_key,
+                    )
+                    return ""
                 self.verdict = "answer"
                 self.kind = kind
                 return self._emit_safe_delta(head[len(prefix) :])
-        if len(head) >= len(NO_ANSWER) or not self._could_be_prefix(head):
-            # Model ignored the format: treat its words as SAY/answer (still guarded by C2).
-            self.verdict = "answer"
-            self.kind = "answer"
-            return self._emit_safe_delta(head)
+        if not self._could_be_prefix(head):
+            # Strict contract: malformed/unrecognized output drops to SKIP (never fallback).
+            self.verdict = "skip"
+            log_event("verdict", "malformed_dropped_to_skip", call_id=self._call_id)
+            return ""
         return ""
 
     def finish(self) -> str:
@@ -293,18 +350,27 @@ class VerdictParser:
         out = ""
         if self.verdict == "pending":
             head = self._buffer.strip()
-            if not head or self._could_be_prefix(head):
-                self.verdict = "no_answer"
+            head_upper = head.upper()
+            if head_upper == NO_ANSWER:
+                self._resolve_no_answer()
                 return ""
-            self.verdict = "answer"
-            self.kind = "answer"
-            out += self._emit_safe_delta(head)
+            if head_upper == SKIP or (
+                head_upper.startswith(SKIP) and not head_upper[len(SKIP)].isalnum()
+            ):
+                self._resolve_skip()
+                return ""
+            # Empty or truncated/malformed text drops to SKIP (never emits a card or escalation).
+            self.verdict = "skip"
+            if head:
+                log_event("verdict", "malformed_dropped_to_skip", call_id=self._call_id)
+            return ""
         if self.verdict != "answer":
             return ""
         out += self._flush_main(final=True)
-        # Never emit a standalone WHY: line when main text was stripped away or empty.
+        # Never emit a standalone WHY: line or empty card when main text was stripped away.
         if not self._emitted.strip():
-            self.verdict = "no_answer"
+            self.verdict = "skip"
+            self.kind = None
             return ""
         if self._why_buf.strip():
             why_limited, why_cut = enforce_word_limit(self._why_buf, max_words=MAX_WHY_WORDS)

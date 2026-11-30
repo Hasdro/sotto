@@ -140,7 +140,7 @@ def test_verdict_parser_handles_case_and_empty_main_with_why() -> None:
     # Never emit an empty main card containing only WHY: after stripping banned opener.
     p_empty = VerdictParser(banned=DEFAULT_BANNED_OPENERS)
     out_empty = p_empty.feed("SAY: I hear you.\nWHY: Lowers buyer risk.") + p_empty.finish()
-    assert p_empty.verdict == "no_answer"
+    assert p_empty.verdict == "skip"
     assert out_empty == ""
 
 

@@ -375,3 +375,104 @@ async def test_drain_returns_when_turns_finished_but_were_not_yet_removed(
     await finished
     h.session._tasks.add(finished)  # a finished turn whose done-callback has not run yet
     await asyncio.wait_for(h.session.drain(), 1)
+
+
+async def test_skip_and_malformed_verdicts_emit_zero_cards_holding_or_escalations() -> None:
+    for bad_text in ("SKIP", "Sure, I can answer without any verdict prefix."):
+        h = make(primary_text=bad_text)
+        await h.say("customer", "Do you allow pets in the building?", at_ms=1000)
+        assert h.cards == []
+        assert h.escalations == []
+        assert h.timings == []
+
+
+async def test_card_presentations_and_recent_cards_window() -> None:
+    h = make(primary_text="TIP: Ask about their move-in date.")
+    await h.say("customer", "Do you allow pets in the building?", at_ms=1000)
+    assert h.cards[0].seq == 0
+    assert h.cards[0].presentation == "tip"
+    assert all(c.presentation is None for c in h.cards[1:])
+
+    h.primary._text = "WARNING: Do not guarantee approval."
+    await h.say("customer", "Is there a school nearby?", at_ms=9000)
+    w_cards = [c for c in h.cards if c.type == "warning"]
+    assert w_cards[0].presentation == "warning"
+
+    h.primary._text = "SAY: Let me check on the metro distance."
+    await h.say("customer", "How far is the metro?", at_ms=17000)
+    h.primary._text = "SAY: Covered EV charging is included."
+    await h.say("customer", "Do you support EV chargers?", at_ms=25000)
+    h.primary._text = "SAY: Let me confirm rooftop rules."
+    await h.say("customer", "Can I install solar panels?", at_ms=33000)
+
+    # Fifth AI request sees only the rolling last 3 cards in <recent_cards>.
+    turn_msg = h.primary.requests[-1].messages[0].content
+    assert "Ask about their move-in date." not in turn_msg
+    assert "Do not guarantee approval." in turn_msg
+    assert "Let me check on the metro distance." in turn_msg
+    assert "Covered EV charging is included." in turn_msg
+
+
+async def test_disabled_verdicts_suppress_tip_and_no_safe_answer_and_no_hidden_appends() -> None:
+    from sotto_worker.company import default_engine_config
+    from sotto_worker.prompts import PromptVersion
+
+    cfg = default_engine_config()
+    cfg["verdicts"] = {**cfg["verdicts"], "tip": False, "no_safe_answer": False}
+    cfg["prompt_mode"] = {"suggest": "addendum"}
+    h = make(
+        primary_text="TIP: Stay brief.",
+        dna="What we sell: Solar roofs.\nNever promise: Zero grid fees.",
+        engine_config=cfg,
+        company_addendum={"suggest": "Prioritize annual contract."},
+    )
+    h.session._context_brief = "Follow-up with CFO."
+    h.session._learned = ("Keep under 12 words.",)
+    await h.say("customer", "Do you allow pets in the building?", at_ms=1000)
+    assert h.cards == []
+    assert h.escalations == []
+    req = h.primary.requests[0]
+    assert "Solar roofs." in req.system
+    assert "Prioritize annual contract." in req.system
+    assert "Follow-up with CFO." in req.system
+    assert "Keep under 12 words." in req.system
+    assert "TIP" not in req.messages[0].content.split("Allowed verdicts:")[1].splitlines()[0]
+
+    # Custom prompt omitting agent.style_memory MUST NOT silently append learned_instructions.
+    h2 = make(primary_text="SAY: Happy to check.")
+    h2.session._learned = ("Secret silent append",)
+    h2.session._prompts.add(
+        PromptVersion(
+            key="suggest",
+            version=99,
+            scope="company",
+            scope_id=h2.session.company.company_id,
+            stage="suggest",
+            variables=("turn.text",),
+            body="Static prefix\n---turn---\n{{turn.text}}",
+        ),
+        publish=True,
+    )
+    await h2.say("customer", "Do you allow pets in the building?", at_ms=1000)
+    assert "Secret silent append" not in h2.primary.requests[0].system
+
+
+async def test_card_timing_records_usage_and_cache_hit_ratio() -> None:
+    from sotto_worker.contracts import LLMUsage
+
+    h = make(primary_text="SAY: Confirmed for Thursday.")
+    h.primary._usage = LLMUsage(
+        prompt_tokens=400,
+        completion_tokens=16,
+        cached_tokens=300,
+        cache_read_input_tokens=300,
+        cache_creation_input_tokens=50,
+    )
+    await h.say("customer", "Do you allow pets in the building?", at_ms=1000)
+    [rec] = h.timings
+    assert rec.prompt_tokens == 400
+    assert rec.completion_tokens == 16
+    assert rec.cached_tokens == 300
+    assert rec.cache_read_input_tokens == 300
+    assert rec.cache_creation_input_tokens == 50
+    assert rec.cache_hit_ratio == pytest.approx(0.75)
