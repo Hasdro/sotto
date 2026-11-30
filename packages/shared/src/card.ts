@@ -25,6 +25,7 @@ export const CARD_TYPES = [
   "holding",
 ] as const;
 export const CARD_SOURCES = ["playbook", "ai", "backup", "holding"] as const;
+export const CARD_PRESENTATIONS = ["say", "tip", "warning", "holding"] as const;
 
 const ms = z.int().nonnegative();
 
@@ -45,6 +46,8 @@ export const CardMessage = z.strictObject({
   seq: z.int().nonnegative(),
   type: z.enum(CARD_TYPES),
   source: z.enum(CARD_SOURCES),
+  /** Live presentation mode (D-141); defaults via `type` when null/absent. */
+  presentation: z.enum(CARD_PRESENTATIONS).nullish(),
   /** Shown above the text, e.g. the R2 "not in playbook" warning. Already localised by the worker. */
   label: z.string().min(1).nullish(),
   delta: z.string(),
@@ -55,6 +58,21 @@ export const CardMessage = z.strictObject({
 export type CardMessage = z.infer<typeof CardMessage>;
 export type CardType = (typeof CARD_TYPES)[number];
 export type CardSource = (typeof CARD_SOURCES)[number];
+export type CardPresentation = (typeof CARD_PRESENTATIONS)[number];
+
+/** Default live presentation derived from `CardType` when `presentation` is null or absent. */
+export function defaultCardPresentation(type: CardType): CardPresentation {
+  if (type === "warning") return "warning";
+  if (type === "holding") return "holding";
+  return "say";
+}
+
+/** Resolve effective live card presentation, honoring explicit `presentation` when present. */
+export function resolveCardPresentation(
+  card: Pick<CardMessage, "type" | "presentation">,
+): CardPresentation {
+  return card.presentation ?? defaultCardPresentation(card.type);
+}
 
 /** Parses an untrusted data-channel payload. Throws a ZodError on anything that is not a v1 card. */
 export function parseCardMessage(input: unknown): CardMessage {

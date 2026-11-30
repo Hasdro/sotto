@@ -197,6 +197,7 @@ class Card(BaseModel):
     seq: Annotated[StrictInt, Field(ge=0, le=9007199254740991)]
     type: Literal["answer", "question", "objection", "signal", "warning", "holding"]
     source: Literal["playbook", "ai", "backup", "holding"]
+    presentation: Literal["say", "tip", "warning", "holding"] | None = None
     label: Label | None = None
     delta: StrictStr
     done: StrictBool

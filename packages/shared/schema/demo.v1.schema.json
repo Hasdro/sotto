@@ -359,6 +359,22 @@
                     "holding"
                   ]
                 },
+                "presentation": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "say",
+                        "tip",
+                        "warning",
+                        "holding"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "label": {
                   "anyOf": [
                     {
