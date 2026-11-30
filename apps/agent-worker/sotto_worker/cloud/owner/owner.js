@@ -127,6 +127,7 @@ function show(view) {
     routingjob: () => window.platformViews.routingjob(),
     spend: () => window.platformViews.spend(),
     prompts: () => window.platformViews.prompts(),
+    engine: () => window.platformViews.engine(),
     health: () => window.platformViews.health(),
     zoho: () => window.platformViews.zoho(),
     signups: () => window.platformViews.signups(),
@@ -558,6 +559,11 @@ const FEATURE_META = {
     name: "Learned instructions",
     group: "After-call & Coaching",
     desc: "Auto-suggested rules from rated cards.",
+  },
+  company_intelligence: {
+    name: "Company Intelligence",
+    group: "After-call & Coaching",
+    desc: "Cross-call recurring questions, objection clusters, and playbook gaps.",
   },
   integrations: {
     name: "Integrations",

@@ -225,6 +225,13 @@
       "requires": [],
       "depends": [],
       "built": true
+    },
+    {
+      "id": "company_intelligence",
+      "roles": ["admin", "manager"],
+      "requires": [],
+      "depends": [],
+      "built": true
     }
   ]
 }

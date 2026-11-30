@@ -1,7 +1,15 @@
 // Sample API answers for the owner console's platform views (T-079): providers and keys, model
 // routing, prompt studio, health board, Zoho clients and the sign-up queue. Shared by
 // scripts/a11y.mjs and scripts/panels-shots.mjs so both check the same filled tables.
-export const PLATFORM_VIEWS = ["providers", "routing", "prompts", "health", "zoho", "signups"];
+export const PLATFORM_VIEWS = [
+  "providers",
+  "routing",
+  "prompts",
+  "engine",
+  "health",
+  "zoho",
+  "signups",
+];
 
 export function platformStubs(NOW, DAY) {
   return {
@@ -67,6 +75,12 @@ export function platformStubs(NOW, DAY) {
     },
     "/api/owner/byo": { companies: [{ id: "c1", name: "Zylker Trading", byo: false }] },
     "/api/owner/prompts": {
+      platform_variables: [
+        "company.dna",
+        "call.allowed_verdicts",
+        "call.recent_cards",
+        "call.context_brief",
+      ],
       prompts: [
         {
           key: "suggest",
@@ -160,6 +174,98 @@ export function platformStubs(NOW, DAY) {
           status: "trial",
           trial_ends_at: NOW + 13 * DAY,
           approved_at: null,
+        },
+      ],
+    },
+    "/api/owner/prompts/preview": {
+      key: "suggest",
+      scope_used: "platform",
+      mode: "inherit",
+      addendum_used: "",
+      compiled_system: "Sample system prompt",
+      compiled_user: "Customer turn preview",
+      unresolved_hidden_appends: [],
+    },
+    "/api/owner/engine-defaults": {
+      defaults: {
+        verdicts: {
+          skip: true,
+          say: true,
+          tip: true,
+          warning: true,
+          agent_policy_watch: true,
+          no_safe_answer: true,
+        },
+        context_sources: {
+          company_dna: true,
+          playbook: true,
+          call_state: true,
+          agent_note: true,
+          prior_calls: true,
+          game_plan: true,
+          "crm:zoho": true,
+        },
+        timing: {
+          complete_silence_ms: 350,
+          mid_thought_silence_ms: 650,
+          flush_after_ms: 1500,
+          holding_at_ms: 1400,
+          late_answer_until_ms: 5000,
+        },
+        stage_params: { suggest: { temperature: 0.3, max_tokens: 180, first_token_ms: 650 } },
+        intelligence: { min_calls: 3, min_confidence: 0.7 },
+      },
+      settings: [
+        {
+          key: "verdicts.tip",
+          category: "verdicts",
+          label: "tip",
+          value_type: "boolean",
+          bounds: null,
+          effective_value: true,
+          default_value: true,
+          source: "default",
+          updated_at: null,
+        },
+        {
+          key: "timing.complete_silence_ms",
+          category: "timing",
+          label: "complete silence ms",
+          value_type: "integer",
+          bounds: { min: 150, max: 1500, step: 10 },
+          effective_value: 350,
+          default_value: 350,
+          source: "default",
+          updated_at: null,
+        },
+      ],
+    },
+    "/api/owner/companies/c1/engine-config": {
+      company_id: "c1",
+      settings: [
+        {
+          key: "verdicts.tip",
+          category: "verdicts",
+          label: "tip",
+          value_type: "boolean",
+          bounds: null,
+          effective_value: true,
+          platform_value: true,
+          source: "platform",
+          updated_at: null,
+          updated_by: null,
+        },
+        {
+          key: "timing.complete_silence_ms",
+          category: "timing",
+          label: "complete silence ms",
+          value_type: "integer",
+          bounds: { min: 150, max: 1500, step: 10 },
+          effective_value: 250,
+          platform_value: 350,
+          source: "company",
+          updated_at: NOW,
+          updated_by: "owner",
         },
       ],
     },

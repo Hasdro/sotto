@@ -215,3 +215,79 @@ def test_company_dna_and_engine_overrides_are_tenant_isolated(
     assert a_bundle["engine_config"]["verdicts"]["warning"] is False
     assert a_bundle["engine_config"]["timing"]["complete_silence_ms"] == 480
     assert store.is_context_source_enabled(a["company"]["id"], "integration:hubspot") is False
+
+
+def test_company_dna_api_and_intelligence_are_tenant_isolated(
+    client: TestClient, sign_up: SignUp, store: CloudStore
+) -> None:
+    a = sign_up("Alpha", "admin@a.test")
+    b = sign_up("Beta", "admin@b.test")
+
+    # Seed Company A DNA via API; Company B must never read it.
+    assert (
+        client.put(
+            "/api/v1/company/dna",
+            json={"product_offer": "Alpha Proprietary Drone", "never_promise_rules": "No free SLA"},
+            headers=a["auth"],
+        ).status_code
+        == 200
+    )
+    b_dna = client.get("/api/v1/company/dna", headers=b["auth"]).json()
+    assert b_dna["product_offer"] == ""
+    assert "Alpha Proprietary Drone" not in b_dna["dna"]
+
+    # Seed Company A intelligence across 3 calls; Company B cannot read or act on it.
+    for i in range(3):
+        cid = f"iso-a-{i}"
+        client.post("/api/v1/calls/start", json={"call_id": cid}, headers=a["auth"])
+        r = client.post(
+            "/api/v1/intelligence/signals",
+            json={
+                "call_id": cid,
+                "playbook_gaps": [
+                    {
+                        "scrubbed_question": "Alpha confidential roadmap?",
+                        "confidence": 0.9,
+                        "confirmed": True,
+                    }
+                ],
+            },
+            headers=a["auth"],
+        )
+        assert r.status_code == 200, r.text
+
+    a_intel = client.get("/api/v1/intelligence", headers=a["auth"]).json()
+    assert len(a_intel["playbook_gaps"]) == 1
+    a_cluster_id = a_intel["playbook_gaps"][0]["id"]
+
+    b_intel = client.get("/api/v1/intelligence", headers=b["auth"]).json()
+    assert b_intel["playbook_gaps"] == []
+    assert b_intel["summary"]["confirmed_trends_count"] == 0
+
+    assert (
+        client.post(
+            f"/api/v1/intelligence/clusters/{a_cluster_id}/add-to-playbook",
+            json={"question": "Hijack?", "answer": "No."},
+            headers=b["auth"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/v1/intelligence/clusters/{a_cluster_id}/dismiss",
+            json={},
+            headers=b["auth"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/v1/intelligence/signals",
+            json={
+                "call_id": "iso-a-0",
+                "playbook_gaps": [{"scrubbed_question": "Cross tenant?", "confidence": 0.9}],
+            },
+            headers=b["auth"],
+        ).status_code
+        == 404
+    )

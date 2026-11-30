@@ -160,10 +160,10 @@ def test_owner_kill_switch_is_a_status_table_with_a_confirmed_destructive_action
 
 
 def test_owner_sets_per_company_model_routes(
-    owner: TestClient, client: TestClient, sign_up: SignUp
+    owner: TestClient, client: TestClient, sign_up: SignUp, store: CloudStore
 ) -> None:
-    """Round 2 (D-078/D-079): the vendor sets one company's model route from the company
-    profile. Setting a route turns BYO on for that company, so the route actually applies."""
+    """Slice 2 (D-140): per-company model routing is decoupled from BYO billing. Setting a
+    company route applies immediately without activating BYO, and records structured diffs."""
     s = sign_up("Gamma", "admin@g.test")
     cid = s["company"]["id"]
     routes = owner.get(f"/api/owner/companies/{cid}/routes").json()
@@ -185,13 +185,22 @@ def test_owner_sets_per_company_model_routes(
     )
     assert r.status_code == 200, r.text
     after = owner.get(f"/api/owner/companies/{cid}/routes").json()
-    assert after["byo"] is True
+    assert after["byo"] is False
     mine = next(st for st in after["stages"] if st["id"] == stage["id"])
     assert mine["source"] == "company"
     assert (mine["provider_id"], mine["model"]) == (stage["provider_id"], stage["model"])
     r = owner.delete(f"/api/owner/companies/{cid}/routes/{stage['id']}", headers=SAME)
     assert r.status_code == 200
     assert next(st for st in r.json()["stages"] if st["id"] == stage["id"])["source"] != "company"
+    route_audits = [
+        a for a in store.owner_audit(cid) if a.get("setting_key") == f"route.{stage['id']}"
+    ]
+    assert len(route_audits) >= 2
+    assert route_audits[0]["action"] == "owner.route.reset"
+    assert route_audits[0]["previous_value"] == f"{stage['provider_id']}/{stage['model']}"
+    assert route_audits[0]["new_value"] is None
+    assert route_audits[1]["action"] == "owner.route.set"
+    assert route_audits[1]["new_value"] == f"{stage['provider_id']}/{stage['model']}"
     # A company admin cannot touch the owner routes, even its own company's.
     # The `owner` fixture logged in on this same client, so clear its owner cookie first,
     # then put it back — `owner` and `client` are the same TestClient object.

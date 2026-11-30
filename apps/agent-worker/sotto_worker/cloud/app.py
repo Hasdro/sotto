@@ -50,6 +50,8 @@ from sotto_worker.cloud.export.routes import weekly_export_job
 from sotto_worker.cloud.features import FeatureUnavailable
 from sotto_worker.cloud.gallabox import routes as gallabox_routes
 from sotto_worker.cloud.gallabox import webhook as gallabox_webhook
+from sotto_worker.cloud.intelligence import IntelligenceStore
+from sotto_worker.cloud.intelligence import routes as intelligence_routes
 from sotto_worker.cloud.learning import routes as learning_routes
 from sotto_worker.cloud.learning.store import LearningStore
 from sotto_worker.cloud.mail import render_escalation, send_with_retries
@@ -77,11 +79,13 @@ from sotto_worker.cloud.store import CloudError, CloudStore, Principal, now_ms, 
 from sotto_worker.cloud.zoho import lookup as zoho_lookup
 from sotto_worker.cloud.zoho import routes as zoho_routes
 from sotto_worker.cloud.zoho import webhooks as zoho_webhooks
+from sotto_worker.company import empty_dna, format_company_dna
 from sotto_worker.contracts import LLMAdapter, LLMRequest, Message
 from sotto_worker.outbox import EmailMessage, EmailSender
 from sotto_worker.server.catalog import apply_overrides
 
 MAX_BODY = 16 * 1024
+LARGE_BODY = 64 * 1024
 OWNER_COOKIE = "sotto_owner"
 OWNER_DIR = Path(__file__).parent / "owner"
 FONT_DIR = OWNER_DIR / "fonts"
@@ -231,6 +235,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     zoho_limit = RateLimit(per_key=60, total=6000, window_s=60)  # org's daily Zoho credits
     send_limit = RateLimit(per_key=10, total=600, window_s=60)  # email + WhatsApp sends
     coach_llm_limit = RateLimit(per_key=30, total=2000, window_s=600)
+    intel_limit = RateLimit(per_key=35, total=2000, window_s=60)
     # UX-39 (draft D-053 (backlog)): reset requests, per address and per client (counted on every
     # request).
     # No small global cap: it would let anyone switch resets off for everyone (security review).
@@ -256,6 +261,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     static_root = config.static_dir.resolve() if config.static_dir else None
     scheduler = Scheduler(store, clock=config.clock, log=config.log)
     coaching = CoachingStore(store)
+    intel = IntelligenceStore(store)
     card_tone = CardToneStore(store)
     memory = MemoryStore(store)
     memory_api.configure(memory)
@@ -448,14 +454,14 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     def fail(status: HTTPStatus, code: str, message: str) -> JSONResponse:
         return JSONResponse({"error": message, "code": code}, status_code=status)
 
-    async def body(request: Request) -> dict[str, Any]:
+    async def body(request: Request, *, max_bytes: int = MAX_BODY) -> dict[str, Any]:
         declared = request.headers.get("content-length")
-        if declared is not None and (not declared.isdigit() or int(declared) > MAX_BODY):
+        if declared is not None and (not declared.isdigit() or int(declared) > max_bytes):
             raise CloudError("too_large", "request too large")
         raw = b""
         async for chunk in request.stream():
             raw += chunk
-            if len(raw) > MAX_BODY:
+            if len(raw) > max_bytes:
                 raise CloudError("too_large", "request too large")
         try:
             data = json.loads(raw or b"{}")
@@ -1447,6 +1453,38 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             ]
         return JSONResponse({"calls": calls})
 
+    def _company_dna_payload(
+        who: Principal, fields: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        ai_state = store.feature_state(who, "ai_knowledge")
+        ai_enabled = ai_state.state == "available"
+        dna_fields = (
+            (fields if fields is not None else store.dna(who.company))
+            if ai_enabled
+            else empty_dna()
+        )
+        return {
+            **dna_fields,
+            "dna_fields": dna_fields,
+            "dna": format_company_dna(dna_fields) if ai_enabled else "",
+            "ai_knowledge": ai_enabled,
+            "ai_knowledge_state": ai_state.out(),
+        }
+
+    @app_route
+    async def company_dna_get(_request: Request, who: Principal) -> Response:
+        who.require("admin")
+        return JSONResponse(_company_dna_payload(who), headers={"Cache-Control": "no-store"})
+
+    @app_route
+    async def company_dna_put(request: Request, who: Principal) -> Response:
+        who.require("admin")
+        store.require_feature(who, "ai_knowledge")
+        merged = store.set_dna(who, await body(request, max_bytes=LARGE_BODY), ip=ip_of(request))
+        return JSONResponse(
+            _company_dna_payload(who, merged), headers={"Cache-Control": "no-store"}
+        )
+
     @app_route
     async def settings_get(_request: Request, who: Principal) -> Response:
         who.require("admin")
@@ -2177,6 +2215,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         Route(f"{api}/calls/{{call_id}}/brief", call_brief_get),
         Route(f"{api}/recordings/{{call_id}}", recording_put, methods=["PUT"]),
         Route(f"{api}/recordings/{{call_id}}", recording_get),
+        Route(f"{api}/company/dna", company_dna_get),
+        Route(f"{api}/company/dna", company_dna_put, methods=["PUT"]),
         Route(f"{api}/company/settings", settings_get),
         Route(f"{api}/company/settings", settings_put, methods=["PUT"]),
         Route(f"{api}/playbook", playbook_get),
@@ -2306,6 +2346,13 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             ip_of=ip_of,
             origin=config.public_origin or "http://localhost:8788",
             mailer=config.mailer,
+        ),
+        *intelligence_routes.make_routes(
+            intel=intel,
+            app_route=app_route,
+            body=body,
+            ip_of=ip_of,
+            signal_limit=lambda key: intel_limit.hit(key),
         ),
         *memory_routes.make_routes(
             memory=memory,

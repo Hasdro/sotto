@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import calendar
 import dataclasses
+import functools
 import hashlib
 import hmac
 import json
@@ -33,6 +34,7 @@ from sotto_worker.cloud.passwords import (
     verify_password,
 )
 from sotto_worker.company import (
+    CLIENT_LLM_STAGES,
     DEFAULT_CONTEXT_SOURCES,
     DEFAULT_TIMING_MS,
     DEFAULT_VERDICTS,
@@ -114,10 +116,32 @@ PLAYBOOK_KINDS = ("faq", "objection", "product")
 PLAYBOOK_DETAILS_MAX_CHARS = 2000
 PLAYBOOK_FOLLOWUP_MAX_CHARS = 500
 _ENGINE_STAGE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_ENGINE_DELETE_KEY_RE = re.compile(r"^[a-z][a-z0-9_.:-]{1,119}$")
+_ADDENDUM_FORBIDDEN_RE = re.compile(r"</?company_instructions>|---turn---", re.IGNORECASE)
 # Lowercase [a-z0-9][a-z0-9_.:-]{0,63} after `integration:`, matching
 # INTEGRATION_SOURCE_SUFFIX_PATTERN in packages/shared/src/context.ts.
 _INTEGRATION_SOURCE_RE = re.compile(r"^integration:[a-z0-9][a-z0-9_.:-]{0,63}$")
 _REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high"})
+
+
+@functools.lru_cache(maxsize=1)
+def _known_prompt_keys() -> frozenset[str]:
+    from sotto_worker.runtime import SEED
+
+    return frozenset(p.stem for p in (SEED / "prompts").glob("*.md") if p.name != "README.md")
+
+
+_TIMING_BOUNDS: dict[str, tuple[int, int]] = {
+    "complete_silence_ms": (150, 1500),
+    "mid_thought_silence_ms": (250, 3000),
+    "flush_after_ms": (500, 5000),
+    "holding_at_ms": (500, 5000),
+    "late_answer_until_ms": (1000, 15000),
+}
+_INTELLIGENCE_DEFAULTS: dict[str, int | float] = {
+    "min_calls": 3,
+    "min_confidence": 0.7,
+}
 _UNSET = object()
 # ZC-11c: tone and call goal in the company defaults (the bundle uses them over the seed's).
 TEXT_DEFAULTS = {"tone": 300, "call_goal": 300}
@@ -621,9 +645,11 @@ class CloudStore:
         """T-079 tables (owner platform). On the first start after the upgrade, every company that
         already has its own keys or model routes keeps them working: BYO is switched on for it
         (D-059 BYO, so nothing a company set up stops working; the owner may switch it off)."""
+        from sotto_worker.cloud.intelligence.store import INTELLIGENCE_SCHEMA
         from sotto_worker.cloud.owner.platform import SCHEMA as PLATFORM_SCHEMA
 
         self._db.executescript(PLATFORM_SCHEMA)
+        self._db.executescript(INTELLIGENCE_SCHEMA)
         done = self._db.execute(
             "SELECT 1 FROM platform_settings WHERE key = 'byo_migrated'"
         ).fetchone()
@@ -4060,7 +4086,7 @@ class CloudStore:
             )
         return merged
 
-    # --- Slice 1: platform & per-company engine config inheritance (D-140) -----------------------
+    # --- Slice 1 & 2: platform & per-company engine config inheritance (D-140) -------------------
     @staticmethod
     def _validate_engine_kv(key: str, value: Any, *, company_only: bool) -> Any:
         if key.startswith("verdicts."):
@@ -4077,29 +4103,31 @@ class CloudStore:
             return value
         if key.startswith("timing."):
             name = key.removeprefix("timing.")
-            if name not in DEFAULT_TIMING_MS or type(value) is not int or not 50 <= value <= 60_000:
-                raise CloudError("invalid", f"bad timing config for {key!r}")
+            bounds = _TIMING_BOUNDS.get(name)
+            if bounds is None or type(value) is not int or not bounds[0] <= value <= bounds[1]:
+                lo, hi = bounds or (150, 15000)
+                raise CloudError("invalid", f"{key} must be an integer between {lo} and {hi}")
             return value
         if key.startswith("stage_params."):
             parts = key.split(".")
-            if len(parts) != 3 or not _ENGINE_STAGE_RE.fullmatch(parts[1]):
+            if len(parts) != 3 or parts[1] not in CLIENT_LLM_STAGES:
                 raise CloudError("invalid", f"bad stage_params key {key!r}")
             param = parts[2]
             if param == "temperature":
                 if (
                     not isinstance(value, (int, float))
                     or isinstance(value, bool)
-                    or not 0.0 <= float(value) <= 2.0
+                    or not 0.0 <= float(value) <= 1.5
                 ):
-                    raise CloudError("invalid", "temperature must be between 0.0 and 2.0")
+                    raise CloudError("invalid", "temperature must be between 0.0 and 1.5")
                 return float(value)
             if param == "max_tokens":
-                if type(value) is not int or not 1 <= value <= 32768:
-                    raise CloudError("invalid", "max_tokens must be between 1 and 32768")
+                if type(value) is not int or not 16 <= value <= 4096:
+                    raise CloudError("invalid", "max_tokens must be between 16 and 4096")
                 return value
             if param == "first_token_ms":
-                if type(value) is not int or not 50 <= value <= 30_000:
-                    raise CloudError("invalid", "first_token_ms must be between 50 and 30000")
+                if type(value) is not int or not 200 <= value <= 5000:
+                    raise CloudError("invalid", "first_token_ms must be between 200 and 5000")
                 return value
             if param == "reasoning_effort":
                 if not isinstance(value, str) or value not in _REASONING_EFFORTS:
@@ -4108,29 +4136,80 @@ class CloudStore:
             raise CloudError("invalid", f"unknown stage parameter {param!r}")
         if key.startswith("prompt_mode."):
             pkey = key.removeprefix("prompt_mode.")
-            if not _ENGINE_STAGE_RE.fullmatch(pkey) or value not in PROMPT_MODES:
+            if pkey not in _known_prompt_keys() or value not in PROMPT_MODES:
                 raise CloudError("invalid", f"bad prompt_mode for {key!r}")
             return str(value)
+        if key == "intelligence.min_calls":
+            if type(value) is not int or not 1 <= value <= 50:
+                raise CloudError("invalid", "intelligence.min_calls must be between 1 and 50")
+            return value
+        if key == "intelligence.min_confidence":
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not 0.0 <= float(value) <= 1.0
+            ):
+                raise CloudError(
+                    "invalid", "intelligence.min_confidence must be between 0.0 and 1.0"
+                )
+            return float(value)
         if company_only and key.startswith("company_prompt_addendum."):
             pkey = key.removeprefix("company_prompt_addendum.")
-            if not _ENGINE_STAGE_RE.fullmatch(pkey) or not isinstance(value, str):
+            if pkey not in _known_prompt_keys() or not isinstance(value, str):
                 raise CloudError("invalid", f"bad prompt addendum for {key!r}")
             trimmed = value.strip()
             if len(trimmed) > ADDENDUM_MAX_CHARS:
                 raise CloudError("too_large", f"keep addendum under {ADDENDUM_MAX_CHARS} chars")
+            if _ADDENDUM_FORBIDDEN_RE.search(trimmed):
+                raise CloudError("invalid", "addendum cannot contain delimiter tags")
             return trimmed
         raise CloudError("invalid", f"unknown engine config key {key!r}")
+
+    @staticmethod
+    def _validate_delete_engine_key(key: str) -> str:
+        if not isinstance(key, str) or not _ENGINE_DELETE_KEY_RE.fullmatch(key):
+            raise CloudError("invalid", f"bad engine config key {key!r}")
+        return key
+
+    @staticmethod
+    def default_engine_value(key: str, *, routing: RoutingConfig | None = None) -> Any:
+        """Canonical seed/default value for one leaf engine config key."""
+        if key.startswith("verdicts."):
+            return DEFAULT_VERDICTS.get(key.removeprefix("verdicts."))
+        if key.startswith("context_sources."):
+            kind = key.removeprefix("context_sources.")
+            return DEFAULT_CONTEXT_SOURCES.get(
+                kind, True if _INTEGRATION_SOURCE_RE.fullmatch(kind) else None
+            )
+        if key.startswith("timing."):
+            return DEFAULT_TIMING_MS.get(key.removeprefix("timing."))
+        if key.startswith("stage_params."):
+            parts = key.split(".")
+            if len(parts) == 3:
+                return base_stage_params(routing).get(parts[1], {}).get(parts[2])
+        if key.startswith("prompt_mode."):
+            return "inherit"
+        if key.startswith("intelligence."):
+            return _INTELLIGENCE_DEFAULTS.get(key.removeprefix("intelligence."))
+        return None
 
     def platform_engine_config(self) -> dict[str, Any]:
         """Return raw stored platform engine config overrides keyed by canonical leaf key."""
         rows = self._q("SELECT key, value_json FROM platform_engine_config ORDER BY key")
         return {str(r["key"]): json.loads(r["value_json"]) for r in rows}
 
+    def platform_engine_metadata(self) -> dict[str, int]:
+        """Return updated_at timestamps per stored platform engine config key."""
+        rows = self._q("SELECT key, updated_at FROM platform_engine_config ORDER BY key")
+        return {str(r["key"]): int(r["updated_at"]) for r in rows}
+
     def set_platform_engine_config(
         self, owner: Principal, changes: Mapping[str, Any], *, ip: str = ""
     ) -> dict[str, Any]:
         if not owner.is_owner:
             raise CloudError("forbidden", "only the platform owner can do this")
+        if not changes:
+            raise CloudError("invalid", "provide at least one setting to update")
         clean = {k: self._validate_engine_kv(k, v, company_only=False) for k, v in changes.items()}
         prev = self.platform_engine_config()
         t = now_ms()
@@ -4157,19 +4236,21 @@ class CloudStore:
     def delete_platform_engine_config(self, owner: Principal, key: str, *, ip: str = "") -> None:
         if not owner.is_owner:
             raise CloudError("forbidden", "only the platform owner can do this")
+        key = self._validate_delete_engine_key(key)
         prev = self.platform_engine_config()
         with self._tx() as db:
-            db.execute("DELETE FROM platform_engine_config WHERE key = ?", (key,))
-            self.audit(
-                db,
-                "owner.engine.platform.reset",
-                key,
-                actor=owner,
-                ip=ip,
-                setting_key=key,
-                previous_value=prev.get(key),
-                new_value=None,
-            )
+            cur = db.execute("DELETE FROM platform_engine_config WHERE key = ?", (key,))
+            if cur.rowcount > 0:
+                self.audit(
+                    db,
+                    "owner.engine.platform.reset",
+                    key,
+                    actor=owner,
+                    ip=ip,
+                    setting_key=key,
+                    previous_value=prev.get(key),
+                    new_value=None,
+                )
 
     def company_engine_overrides(self, company_id: str) -> dict[str, Any]:
         """Return sparse company-level engine overrides keyed by canonical leaf key."""
@@ -4179,6 +4260,23 @@ class CloudStore:
             (company_id,),
         )
         return {str(r["key"]): json.loads(r["value_json"]) for r in rows}
+
+    def company_engine_override_metadata(self, company_id: str) -> dict[str, dict[str, Any]]:
+        """Return updated_at and actor email/id per sparse company engine override."""
+        rows = self._q(
+            "SELECT o.key, o.updated_at, COALESCE(u.email, o.updated_by) AS updated_by"
+            " FROM company_engine_overrides o"
+            " LEFT JOIN users u ON u.id = o.updated_by"
+            " WHERE o.company_id = ? ORDER BY o.key",
+            (company_id,),
+        )
+        return {
+            str(r["key"]): {
+                "updated_at": int(r["updated_at"]),
+                "updated_by": str(r["updated_by"]) if r["updated_by"] is not None else None,
+            }
+            for r in rows
+        }
 
     def _require_company_engine_actor(self, actor: Principal, company_id: str) -> None:
         if actor.is_owner:
@@ -4197,6 +4295,8 @@ class CloudStore:
     ) -> dict[str, Any]:
         self._require_company_engine_actor(actor, company_id)
         self.company_row(company_id)
+        if not changes:
+            raise CloudError("invalid", "provide at least one setting to update")
         clean = {k: self._validate_engine_kv(k, v, company_only=True) for k, v in changes.items()}
         prev = self.company_engine_overrides(company_id)
         t = now_ms()
@@ -4229,24 +4329,26 @@ class CloudStore:
     ) -> None:
         self._require_company_engine_actor(actor, company_id)
         self.company_row(company_id)
+        key = self._validate_delete_engine_key(key)
         prev = self.company_engine_overrides(company_id)
         action = "owner.engine.company.reset" if actor.is_owner else "engine.override.reset"
         with self._tx() as db:
-            db.execute(
+            cur = db.execute(
                 "DELETE FROM company_engine_overrides WHERE company_id = ? AND key = ?",
                 (company_id, key),
             )
-            self.audit(
-                db,
-                action,
-                key,
-                company_id=company_id,
-                actor=actor,
-                ip=ip,
-                setting_key=key,
-                previous_value=prev.get(key),
-                new_value=None,
-            )
+            if cur.rowcount > 0:
+                self.audit(
+                    db,
+                    action,
+                    key,
+                    company_id=company_id,
+                    actor=actor,
+                    ip=ip,
+                    setting_key=key,
+                    previous_value=prev.get(key),
+                    new_value=None,
+                )
 
     @staticmethod
     def _apply_engine_layer(target: dict[str, Any], layer: Mapping[str, Any]) -> None:
@@ -4310,22 +4412,7 @@ class CloudStore:
         """Resolve one setting key with provenance (`company` | `platform` | `default`)."""
         plat = self.platform_engine_config()
         comp = self.company_engine_overrides(company_id)
-        default_val: Any = None
-        if key.startswith("verdicts."):
-            default_val = DEFAULT_VERDICTS.get(key.removeprefix("verdicts."))
-        elif key.startswith("context_sources."):
-            kind = key.removeprefix("context_sources.")
-            default_val = DEFAULT_CONTEXT_SOURCES.get(
-                kind, True if _INTEGRATION_SOURCE_RE.fullmatch(kind) else None
-            )
-        elif key.startswith("timing."):
-            default_val = DEFAULT_TIMING_MS.get(key.removeprefix("timing."))
-        elif key.startswith("stage_params."):
-            parts = key.split(".")
-            if len(parts) == 3:
-                default_val = base_stage_params(routing).get(parts[1], {}).get(parts[2])
-        elif key.startswith("prompt_mode."):
-            default_val = "inherit"
+        default_val = self.default_engine_value(key, routing=routing)
 
         plat_val = plat.get(key, default_val)
         if key in comp:

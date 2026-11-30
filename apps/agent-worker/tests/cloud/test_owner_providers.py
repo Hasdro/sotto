@@ -144,12 +144,16 @@ def test_byo_on_company_key_wins_and_the_vendor_sets_the_route(
     assert owner.get("/api/v1/features", headers=s["auth"]).json()["features"]["byo_providers"] == {
         "state": "available"
     }
-    # AGN switches BYO off again: the company's own key and route stop applying at once.
+    # AGN switches BYO off again: the company's own key stops applying (falling back to AGN
+    # platform keys), while the owner-configured company route remains active (D-140).
     owner.put(f"/api/owner/companies/{cid}/byo", json={"enabled": False}, headers=H)
     b = owner.get("/api/v1/bundle", headers=s["auth"]).json()
     assert b["keys"].get("GROQ_API_KEY") == GROQ
     assert b["overrides"] == []
-    assert b["stages"]["suggest"]["vendor"] == "groq"
+    assert b["stages"]["suggest"]["vendor"] == "gemini"
+    owner.delete(f"/api/owner/companies/{cid}/routes/suggest", headers=H)
+    b_reset = owner.get("/api/v1/bundle", headers=s["auth"]).json()
+    assert b_reset["stages"]["suggest"]["vendor"] == "groq"
 
 
 def test_platform_routing_per_stage_with_benchmark_guard_and_rollback(
@@ -389,14 +393,14 @@ def test_custom_route_needs_an_enabled_model_and_flags_it_when_disabled(
     )
     assert r.status_code == 400
     assert r.json()["code"] == "model_unavailable"
-    # An enabled one can — and setting it turns BYO on (D-079).
+    # An enabled one can — without activating BYO (D-140).
     r = owner.put(
         f"/api/owner/companies/{cid}/routes/suggest",
         json={"provider": pid, "model": "acme-large"},
         headers=H,
     )
     assert r.status_code == 200, r.text
-    assert r.json()["byo"] is True
+    assert r.json()["byo"] is False
     stage = next(x for x in r.json()["stages"] if x["id"] == "suggest")
     assert (stage["provider_id"], stage["model"], stage["source"]) == (
         pid,
@@ -477,6 +481,10 @@ def test_custom_route_reaches_the_bundle_from_the_db(
     assert stage["api_key_env"] == "ENDPOINT_CUSTOMACMELLM_KEY"
     assert stage["vendor"] == pid
     # The key itself travels only through the keys allow-list, while BYO is on.
+    assert (
+        owner.put(f"/api/owner/companies/{cid}/byo", json={"enabled": True}, headers=H).status_code
+        == 200
+    )
     row = store._q("SELECT id, email, name FROM users WHERE company_id = ?", (cid,))[0]
     who = Principal(
         user_id=str(row["id"]),
@@ -489,6 +497,11 @@ def test_custom_route_reaches_the_bundle_from_the_db(
     assert store.keys_for_call(who, {"ENDPOINT_CUSTOMACMELLM_KEY"}) == {
         "ENDPOINT_CUSTOMACMELLM_KEY": CUSTOM_KEY
     }
+    assert (
+        owner.put(f"/api/owner/companies/{cid}/byo", json={"enabled": False}, headers=H).status_code
+        == 200
+    )
+    assert store.keys_for_call(who, {"ENDPOINT_CUSTOMACMELLM_KEY"}) == {}
 
 
 def test_delete_custom_provider_resets_its_routes(owner: TestClient, sign_up: SignUp) -> None:

@@ -330,31 +330,186 @@ function renderRouting(data) {
 
 // --- prompt studio -------------------------------------------------------------------------
 let promptData = null;
+let previewTimer = null;
+
+function activePromptSource(promptItem, scope, companyId, companyMode = "inherit") {
+  const publishedCompany =
+    scope === "company" && companyId && companyMode === "replace"
+      ? promptItem.versions.find(
+          (v) => v.status === "published" && v.scope === "company" && v.company_id === companyId,
+        )
+      : null;
+  if (publishedCompany) {
+    return {
+      body: publishedCompany.body,
+      label: `Company Override v${publishedCompany.version}`,
+      isCustom: true,
+    };
+  }
+  const publishedPlatform = promptItem.versions.find(
+    (v) => v.status === "published" && v.scope === "platform",
+  );
+  if (publishedPlatform) {
+    return {
+      body: publishedPlatform.body,
+      label: `Live Platform v${publishedPlatform.version}`,
+      isCustom: false,
+    };
+  }
+  return {
+    body: promptItem.seed.body,
+    label: `Default (seed) v${promptItem.seed.version}`,
+    isCustom: false,
+  };
+}
+
 async function loadPrompts() {
-  promptData = await api("/api/owner/prompts");
+  const companyId = $("#promptScope").value === "company" ? $("#promptCompany").value : "";
+  const url = companyId
+    ? `/api/owner/prompts?company_id=${encodeURIComponent(companyId)}`
+    : "/api/owner/prompts";
+  promptData = await api(url);
   const sel = $("#promptKey");
   const keep = sel.value;
   sel.replaceChildren(...promptData.prompts.map((p) => h("option", { value: p.key }, p.key)));
   if (keep) sel.value = keep;
   await companyOptions($("#promptCompany"), true);
+  if (companyId) $("#promptCompany").value = companyId;
   renderPrompt(true);
 }
+
+async function refreshPromptPreview() {
+  const key = $("#promptKey").value;
+  if (!key) return;
+  const scope = $("#promptScope").value;
+  const companyId = scope === "company" ? $("#promptCompany").value || null : null;
+  const mode = scope === "company" ? $("#promptCompanyMode").value : "inherit";
+  const bodyPayload = {
+    key,
+    scope,
+    company_id: companyId,
+    mode,
+    addendum: scope === "company" && mode === "addendum" ? $("#promptAddendum").value : undefined,
+    body:
+      scope === "platform" || (scope === "company" && mode === "replace")
+        ? $("#promptBody").value
+        : undefined,
+  };
+  try {
+    const prev = await api("/api/owner/prompts/preview", { method: "POST", body: bodyPayload });
+    $("#promptPreviewSystem").textContent = prev.compiled_system || "";
+    $("#promptPreviewUser").textContent = prev.compiled_user || "";
+    const unresolved = prev.unresolved_hidden_appends?.length
+      ? ` · unresolved: ${prev.unresolved_hidden_appends.join(", ")}`
+      : "";
+    $("#promptPreviewMeta").textContent =
+      `Source: ${prev.scope_used}${prev.addendum_used ? " + addendum" : ""}${unresolved}`;
+  } catch (err) {
+    $("#promptPreviewMeta").textContent = err.message || "Preview unavailable";
+  }
+}
+
+function schedulePreviewRefresh() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    refreshPromptPreview();
+  }, 220);
+}
+
 $("#promptKey").addEventListener("change", () => renderPrompt(true));
 $("#promptScope").addEventListener("change", () => {
-  $("#promptCompany").disabled = $("#promptScope").value !== "company";
+  loadPrompts().catch((err) => toast(err.message));
 });
+$("#promptCompany").addEventListener("change", () => {
+  if ($("#promptScope").value === "company") {
+    loadPrompts().catch((err) => toast(err.message));
+  }
+});
+$("#promptCompanyMode").addEventListener("change", () => {
+  renderPrompt(true, true);
+});
+$("#promptBody").addEventListener("input", schedulePreviewRefresh);
+$("#promptAddendum").addEventListener("input", schedulePreviewRefresh);
+$("#promptPreviewBtn").addEventListener("click", () => {
+  refreshPromptPreview();
+});
+$("#saveAddendumBtn").addEventListener("click", () => {
+  const companyId = $("#promptCompany").value;
+  if (!companyId) return toast("Select a company first");
+  run(async () => {
+    await api(`/api/owner/companies/${encodeURIComponent(companyId)}/prompts/addendum`, {
+      method: "PUT",
+      body: {
+        key: $("#promptKey").value,
+        addendum: $("#promptAddendum").value,
+        mode: $("#promptCompanyMode").value,
+      },
+    });
+    await loadPrompts();
+  }, "Company addendum saved");
+});
+function revertCompanyPromptToInherit() {
+  const companyId = $("#promptCompany").value;
+  if (!companyId) return toast("Select a company first");
+  const key = $("#promptKey").value;
+  run(async () => {
+    await api(
+      `/api/owner/companies/${encodeURIComponent(companyId)}/prompts/addendum?key=${encodeURIComponent(key)}`,
+      { method: "DELETE" },
+    );
+    await api(`/api/owner/companies/${encodeURIComponent(companyId)}/engine-config`, {
+      method: "PATCH",
+      body: { [`prompt_mode.${key}`]: "inherit" },
+    });
+    $("#promptCompanyMode").value = "inherit";
+    $("#promptAddendum").value = "";
+    await loadPrompts();
+  }, "Reverted to inherited platform prompt");
+}
+$("#resetAddendumBtn").addEventListener("click", revertCompanyPromptToInherit);
+$("#revertInheritBtn").addEventListener("click", revertCompanyPromptToInherit);
+
 function testText(t) {
   if (!t) return "Not tested";
   if (t.p95_ms === undefined) return `${t.passed ? "Pass" : "Fail"} · ${t.detail}`;
   return `${t.passed ? "Pass" : "Fail"} · quality ${Math.round(t.quality * 100)}% (seed ${Math.round((t.baseline_quality ?? 0) * 100)}%) · p50 ${t.p50_ms} · p95 ${t.p95_ms} ms · synthetic`;
 }
-function renderPrompt(resetBody) {
+function renderPrompt(resetBody, preserveMode = false) {
   const p =
     promptData.prompts.find((x) => x.key === $("#promptKey").value) || promptData.prompts[0];
   if (!p) return;
-  $("#promptVars").textContent = `Variables: ${p.variables.join(", ") || "none"}`;
-  $("#promptCompany").disabled = $("#promptScope").value !== "company";
-  if (resetBody) $("#promptBody").value = p.seed.body;
+  const scope = $("#promptScope").value;
+  const isCompany = scope === "company";
+  const companyId = isCompany ? $("#promptCompany").value : "";
+  $("#promptCompany").disabled = !isCompany;
+  $("#promptCompanyModeWrap").hidden = !isCompany;
+
+  const hasPublishedOverride =
+    isCompany &&
+    Boolean(companyId) &&
+    p.versions.some(
+      (v) => v.status === "published" && v.scope === "company" && v.company_id === companyId,
+    );
+  const savedMode =
+    promptData.company_modes?.[p.key] || (hasPublishedOverride ? "replace" : "inherit");
+  const savedAddendum = promptData.company_addenda?.[p.key] || "";
+  if (resetBody && isCompany && !preserveMode) {
+    $("#promptCompanyMode").value = savedMode;
+    $("#promptAddendum").value = savedAddendum;
+  }
+  const activeMode = isCompany ? $("#promptCompanyMode").value : "replace";
+  $("#promptAddendumWrap").hidden = !isCompany || activeMode !== "addendum";
+  $("#promptBodyWrap").hidden = isCompany && activeMode !== "replace";
+  $("#revertInheritBtn").hidden =
+    !isCompany || (savedMode === "inherit" && activeMode === "inherit");
+
+  const active = activePromptSource(p, scope, companyId, activeMode);
+  $("#promptActiveBadge").textContent = active.label;
+  $("#promptVars").textContent = `Prompt variables: ${p.variables.join(", ") || "none"}`;
+  $("#promptPlatVars").textContent = promptData.platform_variables?.length
+    ? `Allowlisted platform variables: ${promptData.platform_variables.join(", ")}`
+    : "";
+  if (resetBody) $("#promptBody").value = active.body;
   const name = (id) => ownerCompanies.find((c) => c.id === id)?.name || "a company";
   const rows = [
     ...[...p.versions].reverse().map((v) =>
@@ -423,23 +578,187 @@ function renderPrompt(resetBody) {
     ),
   ];
   $("#promptVersions tbody").replaceChildren(...rows);
+  refreshPromptPreview();
 }
 $("#promptForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const scope = $("#promptScope").value;
+  const companyId = scope === "company" ? $("#promptCompany").value : undefined;
+  if (scope === "company") {
+    if (!companyId) return toast("Select a company first");
+    if ($("#promptCompanyMode").value !== "replace") {
+      return toast("Select Full Override mode to save a replacement prompt");
+    }
+  }
   $("#promptMsg").textContent = "";
   run(async () => {
+    if (scope === "company" && companyId) {
+      await api(`/api/owner/companies/${encodeURIComponent(companyId)}/engine-config`, {
+        method: "PATCH",
+        body: { [`prompt_mode.${$("#promptKey").value}`]: "replace" },
+      });
+    }
     await api("/api/owner/prompts", {
       method: "POST",
       body: {
         key: $("#promptKey").value,
         body: $("#promptBody").value,
         scope,
-        company_id: scope === "company" ? $("#promptCompany").value : undefined,
+        company_id: companyId,
       },
     });
     await loadPrompts();
   }, "Draft saved; test it before publishing");
+});
+
+// --- Live AI & Engine (platform defaults) ---------------------------------------------------
+const ENGINE_CATEGORY_TITLES = {
+  verdicts: "Verdicts",
+  context_sources: "Context Envelope Sources",
+  timing: "Turn Silence & Flushes (ms)",
+  stage_params: "Stage LLM Parameters",
+  intelligence: "Company Intelligence Thresholds",
+};
+
+async function loadEngineDefaults() {
+  renderEngineDefaults(await api("/api/owner/engine-defaults"));
+}
+
+function buildEngineInput(setting) {
+  const inputId = `plat-${setting.key.replace(/[^a-z0-9_-]/gi, "_")}`;
+  if (setting.value_type === "boolean") {
+    const chk = h("input", { id: inputId, type: "checkbox", "aria-label": setting.label });
+    chk.checked = Boolean(setting.effective_value);
+    return { el: chk, read: () => chk.checked };
+  }
+  if (setting.value_type === "select") {
+    const opts = setting.bounds?.options || ["low", "medium", "high"];
+    const sel = h(
+      "select",
+      { id: inputId, "aria-label": setting.label },
+      ...opts.map((o) => h("option", { value: o }, o)),
+    );
+    if (setting.effective_value !== null && setting.effective_value !== undefined) {
+      sel.value = String(setting.effective_value);
+    }
+    return { el: sel, read: () => sel.value };
+  }
+  const attrs = {
+    id: inputId,
+    type: "number",
+    "aria-label": setting.label,
+    value: setting.effective_value ?? "",
+  };
+  if (setting.bounds) {
+    if (setting.bounds.min !== undefined) attrs.min = setting.bounds.min;
+    if (setting.bounds.max !== undefined) attrs.max = setting.bounds.max;
+    if (setting.bounds.step !== undefined) attrs.step = setting.bounds.step;
+  }
+  const inp = h("input", attrs);
+  return {
+    el: inp,
+    read: () => {
+      const val = Number(inp.value);
+      return Number.isNaN(val) ? inp.value : val;
+    },
+  };
+}
+
+function renderEngineDefaults(data) {
+  const byCategory = new Map();
+  for (const s of data.settings || []) {
+    if (!byCategory.has(s.category)) byCategory.set(s.category, []);
+    byCategory.get(s.category).push(s);
+  }
+  const sections = [];
+  for (const [cat, items] of byCategory.entries()) {
+    const rows = items.map((s) => {
+      const ctrl = buildEngineInput(s);
+      const saveBtn = btn(
+        "Save",
+        () =>
+          run(async () => {
+            await api("/api/owner/engine-defaults", {
+              method: "PATCH",
+              body: { [s.key]: ctrl.read() },
+            });
+            await loadEngineDefaults();
+          }, `${s.key} updated`),
+        "primary",
+      );
+      const resetBtn = btn("Reset", () =>
+        run(async () => {
+          await api(`/api/owner/engine-defaults/${encodeURIComponent(s.key)}`, {
+            method: "DELETE",
+          });
+          await loadEngineDefaults();
+        }, `${s.key} reverted to seed default`),
+      );
+      resetBtn.disabled = s.source !== "platform";
+      return h(
+        "tr",
+        {},
+        h("th", { scope: "row" }, h("div", {}, s.label), h("div", { class: "note" }, s.key)),
+        h("td", {}, ctrl.el),
+        h(
+          "td",
+          {},
+          s.default_value === null || s.default_value === undefined ? "—" : String(s.default_value),
+        ),
+        h("td", {}, s.source === "platform" ? status(true, "Platform override") : "Seed default"),
+        h("td", { class: "act" }, saveBtn, resetBtn),
+      );
+    });
+    sections.push(
+      h(
+        "div",
+        { class: "panel flush" },
+        h("div", { class: "engine-head" }, h("h2", {}, ENGINE_CATEGORY_TITLES[cat] || cat)),
+        h(
+          "section",
+          { class: "table-wrap", tabindex: "0", "aria-label": `${cat} defaults` },
+          h(
+            "table",
+            {},
+            h(
+              "thead",
+              {},
+              h(
+                "tr",
+                {},
+                h("th", { scope: "col" }, "Setting"),
+                h("th", { scope: "col" }, "Value"),
+                h("th", { scope: "col" }, "Seed default"),
+                h("th", { scope: "col" }, "Source"),
+                h("th", { scope: "col" }, h("span", { class: "sr-only" }, "Actions")),
+              ),
+            ),
+            h("tbody", {}, ...rows),
+          ),
+        ),
+      ),
+    );
+  }
+  $("#engineDefaultsBox").replaceChildren(...sections);
+}
+
+$("#engineIntegrationForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const raw = $("#engineIntegrationInput").value.trim().toLowerCase();
+  if (!raw) return toast("Enter an integration key name");
+  const key = raw.startsWith("context_sources.")
+    ? raw
+    : raw.startsWith("integration:")
+      ? `context_sources.${raw}`
+      : `context_sources.integration:${raw}`;
+  run(async () => {
+    await api("/api/owner/engine-defaults", {
+      method: "PATCH",
+      body: { [key]: true },
+    });
+    $("#engineIntegrationInput").value = "";
+    await loadEngineDefaults();
+  }, `Registered ${key}`);
 });
 
 // --- health board (ZC-06) ------------------------------------------------------------------
@@ -904,6 +1223,7 @@ window.platformViews = {
   spend: loadSpend,
   routing: loadRouting,
   prompts: loadPrompts,
+  engine: loadEngineDefaults,
   health: loadHealth,
   zoho: loadZohoClients,
   signups: loadSignups,
