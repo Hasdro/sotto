@@ -177,7 +177,9 @@ There are four exceptions, the global tables listed last.
 | `escalations` | Unanswered question, transcript excerpt, status `open / answered / added` (R2). Unique on `(call_id, question_hash)`, so each question escalates once. | worker, manager | 13 months |
 | `prompt_versions` | Company, team and campaign scoped prompt versions (R6) | admin | forever (rollback) |
 | `model_routes` | Company overrides of stage → provider/model/settings, and `backup_allowed` per stage (STT included, R2) | admin | forever |
-| `company_engine_overrides` | Sparse per-company overrides (verdicts, context_sources, timing, stage_params, prompt_mode, addenda) | platform owner, company admin | forever |
+| `company_engine_overrides` | Sparse per-company overrides (verdicts, context_sources, timing, stage_params, prompt_mode, addenda, intelligence) | platform owner, company admin | forever |
+| `intelligence_observations` | PII-scrubbed per-call topical signals (objections, recurring questions, playbook gaps, missed opportunities) | agent (own call), worker (per-call JWT), company admin | 13 months |
+| `intelligence_clusters` | Cross-call aggregated topical clusters (EN/AR normalized), playbook linkage, and `open / added / dismissed` state | worker / aggregation, admin, manager (add to playbook / dismiss) | life of account |
 | `provider_endpoints` | Company OpenAI-compatible endpoints; key encrypted (Vault) | admin | until removed |
 | `feature_flags` | Per-company module switches | admin | same |
 | `outbox` | Email and CRM jobs: status, attempts, dead letter | worker, functions | 30 days after done |
@@ -185,7 +187,7 @@ There are four exceptions, the global tables listed last.
 | **Global** `plans` | Plan catalog | platform owner | – |
 | **Global** `platform_prompt_versions` | Platform-scope prompts | platform owner | forever |
 | **Global** `platform_model_routes` | Platform default routing (seeded from `seed/models/`) | platform owner | forever |
-| **Global** `platform_engine_config` | Platform default live AI & engine settings (verdicts, context_sources, timing, stage_params, prompt_mode) | platform owner | forever |
+| **Global** `platform_engine_config` | Platform default live AI & engine settings (verdicts, context_sources, timing, stage_params, prompt_mode, intelligence) | platform owner | forever |
 
 The worker reads and writes only through its per-call JWT (§2), so RLS applies. Isolation tests therefore also cover the `worker` role: a worker token for company A can neither read nor write company B rows. Global tables can be read by authenticated users and written only by the platform owner role. Their RLS tests cover that instead of company isolation. Audio is **not stored** by default (BRIEF). If a company enables recording, it goes to a private Storage bucket under `company_id/` with RLS and the same retention as transcripts.
 

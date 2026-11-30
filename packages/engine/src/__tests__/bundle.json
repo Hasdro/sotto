@@ -220,9 +220,21 @@
     "kind": "llm",
     "label": "Live suggestion (backup)"
    },
+   "call_state": {
+    "kind": "llm",
+    "label": "Live call state"
+   },
+   "context_merge": {
+    "kind": "llm",
+    "label": "Context merge"
+   },
    "summary": {
     "kind": "llm",
     "label": "After-call summary"
+   },
+   "quality_judge": {
+    "kind": "llm",
+    "label": "Live card quality judge"
    },
    "judge": {
     "kind": "llm",

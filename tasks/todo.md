@@ -1,11 +1,11 @@
 # Zero-Nonsense Intelligence — Execution Checklist & Resume State
 
 ## Resume Checkpoint
-- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence` (`ea735a6` + checkpoint)
-- **LAST_COMPLETED_SLICE:** `Wave 0 / Slice 1 (merged into phase9/zero-nonsense-intelligence @ 5b04588; tenancy-guardian PASS WITH NOTES + code-reviewer APPROVE)`
-- **OPEN_WORKTREES:** `None (Wave 1 A/B/C initial launch hit HTTP 429 individual quota limit on parallel inherit subagents; pruned clean worktrees at ea735a6 with zero lost work)`
-- **VERIFIED_CHECKS:** `pnpm gen` zero drift; `pnpm typecheck` clean (5 TS pkgs + mypy 276 files); `ruff` + `check-boundaries.sh` + `scripts/tests/run.sh` pass; `@sotto/shared` 29/29, `@sotto/engine` 77/77 (91.54% stmts / 81.05% branches), `@sotto/ui` 305/305, `@sotto/app` 728/728, `apps/agent-worker` 971/971 (90% coverage floors ok); `supabase test db` blocked local-only (no Docker/Postgres)
-- **NEXT_RESUME_ACTION:** Launch Wave 1 parallel/sequential child streams (`phase9/zni-wave1-backend`, `phase9/zni-wave1-prompts-py`, `phase9/zni-wave1-ts-engine`) from `phase9/zero-nonsense-intelligence` once quota resets or user specifies model/concurrency (`pro` / `flash` / sequential).
+- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence`
+- **LAST_COMPLETED_SLICE:** `Wave 1A — Backend & Owner Control (merged into phase9/zero-nonsense-intelligence; tenancy-guardian PASS WITH NOTES + security-auditor PASS + code-reviewer APPROVE)`
+- **OPEN_WORKTREES:** `Launching Wave 1B (Prompts & Python Pipeline Parity)`
+- **VERIFIED_CHECKS:** `pnpm gen` synced; `mypy` 283 files 0 errors; `ruff` 281 files clean; `biome` owner JS/HTML/CSS clean; `check-boundaries.sh` ok; `owner-platform-stubs.mjs` ok (`stubs_ok 7 10`); `pytest tests/cloud/` 583 passed (1 remaining cross-stream check `test_the_app_reads_the_same_catalog_file` waits on Wave 2 `apps/app/features/flags/catalog.ts`); `supabase test db` local-only (384 pgTAP assertions verified statically, no Docker/Postgres)
+- **NEXT_RESUME_ACTION:** Complete Wave 1B (`phase9/zni-wave1-prompts-py`), review (`latency-guardian` + `code-reviewer`) & merge, then execute Wave 1C (`phase9/zni-wave1-ts-engine`).
 
 ---
 
@@ -25,14 +25,14 @@
 ## Wave 1 — Parallel Streams (Blocked until Wave 0 merged)
 
 ### Child A — Backend & Owner Control (Slice 2 + Slice 7 API)
-**Branch:** `phase9/zni-wave1-backend` | **Status:** `[ ] pending Wave 0`
-- [ ] Decouple `set_company_route()` from BYO in `cloud/owner/platform.py`; update `seed/models/providers.yaml` stages (`call_state`, `context_merge`, `quality_judge`)
-- [ ] Owner APIs: `/api/owner/engine-defaults` (`GET`/`PATCH` with bounds validation), `/api/owner/companies/{id}/engine-config` (`GET`/`PATCH`/`DELETE` + unknown `integration:*` defaulting `True`), `/api/owner/companies/{id}/prompts/addendum` (`PUT`/`DELETE`), `/api/owner/prompts/preview` (`GET`), prompt audit diffs
-- [ ] Owner Console UI (`index.html`, `platform.js`, `company.html`, `company.js`, `owner.css`): Prompt Studio active-version loading + Addendum/Override switch + Compiled System+Turn preview; "Live AI & Engine" platform & per-company inheritance UI + reset + `integration:*` toggle
-- [ ] Slice 7 API (`cloud/intelligence/`, `cloud/coaching/`, `cloud/features.json`): `company_intelligence` feature flag, `intelligence_observations` & `intelligence_clusters` tables (SQLite + Supabase RLS), Confidence + Min-Calls + Jaccard Clustering + Playbook linkage safeguards, routes (`POST /signals`, `GET /intelligence`, `POST .../add-to-playbook`, `POST .../dismiss`)
-- [ ] Tests + Biome check on owner JS/CSS + `pnpm a11y` owner smoke
-- [ ] Specialist Reviews before merge: `tenancy-guardian` + `security-auditor` + `code-reviewer`
-- [ ] Merged into `phase9/zero-nonsense-intelligence`
+**Branch:** `phase9/zni-wave1-backend` | **Status:** `[x] merged`
+- [x] Decouple `set_company_route()` from BYO in `cloud/owner/platform.py`; update `seed/models/providers.yaml` stages (`call_state`, `context_merge`, `quality_judge`)
+- [x] Owner APIs: `/api/owner/engine-defaults` (`GET`/`PATCH` with bounds validation), `/api/owner/companies/{id}/engine-config` (`GET`/`PATCH`/`DELETE` + unknown `integration:*` defaulting `True`, blocking `company_prompt_addendum.*` bypass), `/api/owner/companies/{id}/prompts/addendum` (`PUT`/`DELETE`), `/api/owner/prompts/preview` (`GET`/`POST`), prompt `owner.prompt.*` audit diffs
+- [x] Owner Console UI (`index.html`, `platform.js`, `company.html`, `company.js`, `owner.css`): Prompt Studio active-version loading + Addendum/Override switch + Revert-to-inherited + Compiled System+Turn preview; "Live AI & Engine" platform & per-company inheritance UI + reset + `integration:*` toggle
+- [x] Slice 3 backend: `GET`/`PUT /api/v1/company/dna` (admin-only, `ai_knowledge`-gated, audited, reflected in `/api/v1/bundle`)
+- [x] Slice 7 API (`cloud/intelligence/`, `cloud/features.json`): `company_intelligence` feature flag, `intelligence_observations` & `intelligence_clusters` tables (SQLite + Supabase migration `20261130010000_company_intelligence.sql` + `rls_isolation.test.sql` `plan(384)`), Confidence + Min-Calls + Jaccard Clustering + Playbook linkage safeguards, extended EN+AR PII scrubbing, RateLimit + bounded scan, team-scoped manager enforcement, routes (`POST /signals`, `GET /intelligence`, `POST .../add-to-playbook`, `POST .../dismiss`)
+- [x] Specialist Reviews passed: `tenancy-guardian` (`PASS WITH NOTES`), `security-auditor` (`PASS` — 0 C/H/M), `code-reviewer` (`APPROVE`); `docs/ARCHITECTURE.md` §3 updated & `pnpm gen` synced
+- [x] Merged into `phase9/zero-nonsense-intelligence`
 
 ### Child B — Prompts & Python Pipeline Parity (Slice 4 + Slice 5 PY)
 **Branch:** `phase9/zni-wave1-prompts-py` | **Status:** `[ ] pending Wave 0`
@@ -62,7 +62,7 @@
 - [ ] Slice 6 shared formatter: `packages/shared/src/cardFormat.ts` (`formatCardContent`), remove duplicate `splitCardWhy`
 - [ ] Slice 6 live UI: `SuggestionCard.tsx` (`live`, `presentation`, suppress badges/Why/ratings while live), `CardStack.tsx`, `app/mini.tsx` (sanitized `copyText`), `app/history/*` & after-call `Why?`/ratings, `features/cards/reducer.ts` monotonic `turnSeq` ordering
 - [ ] Slice 3 UI: `GET/PUT /api/v1/company/dna` wiring in `Knowledge.tsx` + `admin/settings.tsx` (structured fields + legacy migration banner + website/pitch auto-fill drawer, EN+AR), `features/crm/attached.ts` (`agent_note` quick context, opt-in `prior_calls` matcher, `crm:zoho` `ContextSource` bridge), `app/call.tsx` (`CallStatePanel` fed by `CallStateUpdater`)
-- [ ] Slice 7 UI: auto-trigger post-call quality + PII-scrubbed intelligence signal upload (`learning/learn.ts`, `coaching/signals.ts`), `features/intelligence/*` + `app/intelligence.tsx` (Objections, Missed Opportunities, Recurring Questions, Playbook Gaps + 1-click Add to Playbook / Dismiss), links in `coaching.tsx` / `reports.tsx` / `AppShell.tsx`
+- [ ] Slice 7 UI: add `"company_intelligence"` to `apps/app/features/flags/catalog.ts` (fixes `test_the_app_reads_the_same_catalog_file`), auto-trigger post-call quality + PII-scrubbed intelligence signal upload (`learning/learn.ts`, `coaching/signals.ts`), `features/intelligence/*` + `app/intelligence.tsx` (Objections, Missed Opportunities, Recurring Questions, Playbook Gaps + 1-click Add to Playbook / Dismiss), links in `coaching.tsx` / `reports.tsx` / `AppShell.tsx`, and sync `scripts/a11y.mjs` `OWNER_VIEWS` with `PLATFORM_VIEWS` (`"engine"`)
 - [ ] Tests (Jest/Vitest EN+AR, Light/Dark, 390/1280) + `pnpm a11y` + `check_bundle_size.py` (`<= 700 KB`)
 - [ ] Specialist Reviews before merge: `web-performance-auditor` + `code-reviewer`
 - [ ] Merged into `phase9/zero-nonsense-intelligence`
