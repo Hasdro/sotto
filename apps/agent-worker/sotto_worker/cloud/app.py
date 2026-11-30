@@ -1141,7 +1141,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             demoted=platform.demotions(store),
             own_playbook=store.playbook(who.company),
             local_model=local_cfg,
-            dna=store.dna(who.company) if ai_knowledge_on else None,
+            dna=store.dna_row(who.company) if ai_knowledge_on else None,
             engine_config=store.effective_engine_config(who.company, routing=eff_routing),
             company_addendum=store.effective_company_addenda(who.company),
             keys=(
@@ -1461,7 +1461,10 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if "context" in data:
             store.require_feature(who, "ai_knowledge")
         store.set_settings(who, data, ip=ip_of(request))
-        return JSONResponse({"settings": store.settings(who.company)})
+        settings = store.settings(who.company)
+        if not store.org_feature_on(who.company, "ai_knowledge"):
+            settings.pop("context", None)  # withheld, not just hidden (D-036)
+        return JSONResponse({"settings": settings})
 
     @app_route
     async def playbook_get(_request: Request, who: Principal) -> Response:

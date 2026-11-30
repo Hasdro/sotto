@@ -492,13 +492,13 @@
      "max_tokens": 120,
      "reasoning_effort": "none"
     },
-    "summary": {
-     "reasoning_effort": "medium"
-    },
     "call_state": {
      "temperature": 0.1,
      "max_tokens": 220,
      "reasoning_effort": "low"
+    },
+    "summary": {
+     "reasoning_effort": "medium"
     }
    },
    "prompt_mode": {}

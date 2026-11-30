@@ -19,9 +19,15 @@ export const KNOWN_CONTEXT_SOURCE_KINDS = [
 export type KnownContextSourceKind = (typeof KNOWN_CONTEXT_SOURCE_KINDS)[number];
 export type ContextSourceKind = KnownContextSourceKind | `integration:${string}`;
 
+/**
+ * Integration source suffix rule (aligned with `store.py` `_INTEGRATION_SOURCE_RE`):
+ * lowercase `[a-z0-9][a-z0-9_.:-]{0,63}` after `integration:`.
+ */
+export const INTEGRATION_SOURCE_SUFFIX_PATTERN = /^[a-z0-9][a-z0-9_.:-]{0,63}$/;
+
 export const ContextSourceKindSchema = z.union([
   z.enum(KNOWN_CONTEXT_SOURCE_KINDS),
-  z.templateLiteral(["integration:", z.string().min(1)]),
+  z.templateLiteral(["integration:", z.string().regex(INTEGRATION_SOURCE_SUFFIX_PATTERN)]),
 ]);
 
 export const ContextSource = z.strictObject({

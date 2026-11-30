@@ -5,9 +5,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from starlette.testclient import TestClient
 
-from sotto_worker.cloud.store import CloudStore, Principal
+from sotto_worker.cloud.store import CloudError, CloudStore, Principal
 from tests.cloud.byo import allow_byo
 from tests.cloud.conftest import SignUp
 
@@ -171,9 +172,10 @@ def test_company_dna_and_engine_overrides_are_tenant_isolated(
     assert b_bundle["engine_config"]["timing"]["complete_silence_ms"] == 350
     assert store.is_context_source_enabled(b["company"]["id"], "integration:hubspot") is True
 
-    import pytest
-
-    from sotto_worker.cloud.store import CloudError
+    with pytest.raises(CloudError) as exc_dna:
+        store.set_dna(admin_b, {"product_offer": "pwned"}, company_id=a["company"]["id"])
+    assert exc_dna.value.code == "forbidden"
+    assert store.dna(b["company"]["id"])["product_offer"] == ""
 
     with pytest.raises(CloudError) as exc_info:
         store.set_company_engine_override(admin_b, a["company"]["id"], {"verdicts.warning": True})
@@ -181,6 +183,28 @@ def test_company_dna_and_engine_overrides_are_tenant_isolated(
     with pytest.raises(CloudError) as exc_del:
         store.delete_company_engine_override(admin_b, a["company"]["id"], "verdicts.warning")
     assert exc_del.value.code == "forbidden"
+
+    # Intra-company non-admin roles (manager, agent) cannot mutate DNA or engine overrides.
+    for role in ("manager", "agent"):
+        member = Principal(
+            user_id=f"{role}-a",
+            company_id=a["company"]["id"],
+            role=role,
+            device_id=None,
+            email=f"{role}@a.test",
+            name=role.title(),
+        )
+        with pytest.raises(CloudError) as exc_r_dna:
+            store.set_dna(member, {"product_offer": "unauthorized"})
+        assert exc_r_dna.value.code == "forbidden"
+        with pytest.raises(CloudError) as exc_r_set:
+            store.set_company_engine_override(
+                member, a["company"]["id"], {"verdicts.warning": True}
+            )
+        assert exc_r_set.value.code == "forbidden"
+        with pytest.raises(CloudError) as exc_r_del:
+            store.delete_company_engine_override(member, a["company"]["id"], "verdicts.warning")
+        assert exc_r_del.value.code == "forbidden"
 
     # Company A keeps its DNA and overrides intact.
     a_bundle = client.get("/api/v1/bundle", headers=a["auth"]).json()

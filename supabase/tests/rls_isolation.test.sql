@@ -2,7 +2,7 @@
 -- cannot select, insert, update or delete company B rows. Runs with `pnpm test:db`
 -- (local Postgres or `supabase test db`).
 begin;
-select plan(322);
+select plan(332);
 
 -- ── fixtures (as the test superuser) ──
 create schema tests;
@@ -171,6 +171,10 @@ select lives_ok($$insert into public.playbook_entries (company_id, kind, questio
 select throws_ok($$insert into public.prompt_versions (company_id, key, version, scope, stage, body) values ('aaaaaaaa-0000-4000-8000-000000000000', 'k', 2, 'company', 'suggest', 'x')$$,
   '42501', null, 'a manager cannot edit prompts');
 select is((select count(*)::int from public.escalations), 1, 'a manager reads escalations');
+select throws_ok($$insert into public.company_dna (company_id, product_offer) values ('aaaaaaaa-0000-4000-8000-000000000000', 'x')$$,
+  '42501', null, 'a manager cannot write company_dna');
+select throws_ok($$insert into public.company_engine_overrides (company_id, key, value_json) values ('aaaaaaaa-0000-4000-8000-000000000000', 'verdicts.skip', 'false'::jsonb)$$,
+  '42501', null, 'a manager cannot write company_engine_overrides');
 reset role;
 
 select tests.act_as('a0000000-0000-4000-8000-000000000001');  -- admin
@@ -195,6 +199,10 @@ select lives_ok($$insert into public.escalations (company_id, call_id, question,
   'the worker files an escalation');
 select throws_ok($$insert into public.escalations (company_id, call_id, question, question_hash) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c1', 'Pets?', 'pets')$$,
   '23505', null, 'the same question cannot escalate twice in one call (R2)');
+select throws_ok($$insert into public.company_dna (company_id, product_offer) values ('aaaaaaaa-0000-4000-8000-000000000000', 'x')$$,
+  '42501', null, 'the worker cannot write company_dna');
+select throws_ok($$insert into public.company_engine_overrides (company_id, key, value_json) values ('aaaaaaaa-0000-4000-8000-000000000000', 'verdicts.skip', 'false'::jsonb)$$,
+  '42501', null, 'the worker cannot write company_engine_overrides');
 reset role;
 select is((select count(*)::int from public.outbox where kind = 'escalation_email'), 3, 'one manager email queued per escalation');
 
@@ -208,6 +216,7 @@ reset role;
 -- ── anon sees nothing ──
 set local role anon;
 select throws_ok($$select 1 from public.companies$$, '42501', null, 'anon has no table access');
+select throws_ok($$select 1 from public.platform_engine_config$$, '42501', null, 'anon has no platform_engine_config access');
 reset role;
 
 -- ── the matrix again for A's agent and A's manager ──
@@ -227,13 +236,20 @@ select isnt_empty(format('select 1 from public.%I where company_id = %L', t, 'aa
                     'company_dna', 'company_engine_overrides']) t;
 select throws_ok($$update public.playbook_entries set company_id = 'bbbbbbbb-0000-4000-8000-000000000000' where company_id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
   '42501', null, 'A admin cannot move a row into company B');
+select throws_ok($$update public.company_dna set company_id = 'bbbbbbbb-0000-4000-8000-000000000000' where company_id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
+  '42501', null, 'A admin cannot move company_dna into company B');
+select throws_ok($$update public.company_engine_overrides set company_id = 'bbbbbbbb-0000-4000-8000-000000000000' where company_id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
+  '42501', null, 'A admin cannot move company_engine_overrides into company B');
 select throws_ok($$update public.companies set plan_state = 'active', trial_ends_at = '2099-01-01' where id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
   '42501', null, 'an admin cannot activate a plan or extend the trial');
 select lives_ok($$update public.companies set settings = '{"ai_answers_allowed": false}' where id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
   'an admin can change company settings');
 select throws_ok($$insert into public.plans (name, seat_limit, monthly_minutes) values ('x', 1, 1)$$, '42501', null, 'an admin cannot write plans');
 select throws_ok($$insert into public.platform_model_routes (stage, provider, model) values ('judge', 'fake', 'x')$$, '42501', null, 'an admin cannot write platform routes');
+select isnt_empty($$select 1 from public.platform_engine_config where key = 'verdicts.skip'$$, 'an admin can read platform engine config');
 select throws_ok($$insert into public.platform_engine_config (key, value_json) values ('verdicts.skip', 'false'::jsonb)$$, '42501', null, 'an admin cannot write platform engine config');
+select is_empty($$update public.platform_engine_config set value_json = 'false'::jsonb where key = 'verdicts.skip' returning 1$$, 'an admin cannot update platform engine config');
+select is_empty($$delete from public.platform_engine_config where key = 'verdicts.skip' returning 1$$, 'an admin cannot delete platform engine config');
 reset role;
 
 -- ── locked columns and devices ──

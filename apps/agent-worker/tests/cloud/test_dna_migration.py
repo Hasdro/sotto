@@ -498,3 +498,58 @@ def test_dna_and_engine_config_validation_and_permission_guards(
         store.set_dna(admin, {"default_call_goal": "x" * 501})
     with pytest.raises(CloudError):
         store.set_dna(admin, {"product_offer": "x" * 8001})
+    with pytest.raises(CloudError):
+        store.set_dna(OWNER, {"product_offer": "missing target"})
+
+
+def test_unset_prompt_mode_does_not_leak_addendum_and_cleared_legacy_dna_stays_cleared(
+    client: TestClient, store: CloudStore, sign_up: SignUp
+) -> None:
+    s = sign_up("Regression Co", "admin@reg.test")
+    cid = s["company"]["id"]
+    admin = Principal(
+        user_id="u-reg",
+        company_id=cid,
+        role="admin",
+        device_id=None,
+        email="admin@reg.test",
+        name="Admin",
+    )
+
+    # 1) Setting addendum without prompt_mode.<key> defaults to 'inherit' (no addendum leaked).
+    store.set_company_engine_override(
+        OWNER, cid, {"company_prompt_addendum.suggest": "Inactive draft addendum."}
+    )
+    assert store.effective_company_addenda(cid) == {}
+    store.set_company_engine_override(OWNER, cid, {"prompt_mode.suggest": "addendum"})
+    assert store.effective_company_addenda(cid) == {"suggest": "Inactive draft addendum."}
+    store.delete_company_engine_override(OWNER, cid, "prompt_mode.suggest")
+    assert store.effective_company_addenda(cid) == {}
+
+    # 2) Intentionally clearing migrated DNA fields via set_dna() stays cleared in bundle
+    # even though legacy company_settings['context'] remains preserved non-destructively.
+    r = client.put(
+        "/api/v1/company/settings", json={"context": "Old legacy pitch"}, headers=s["auth"]
+    )
+    assert r.status_code == 200
+    assert client.get("/api/v1/bundle", headers=s["auth"]).json()["company"]["context"] == (
+        "Old legacy pitch"
+    )
+    store.set_dna(
+        admin,
+        {"differentiators_proof": "", "legacy_migrated_context": ""},
+    )
+    b_cleared = client.get("/api/v1/bundle", headers=s["auth"]).json()
+    assert b_cleared["company"]["dna"] == ""
+    assert b_cleared["company"]["context"] == ""
+    assert b_cleared["company"]["dna_fields"]["legacy_migrated_context"] == ""
+    assert store._q(
+        "SELECT value_json FROM company_settings WHERE company_id = ? AND key = 'context'",
+        (cid,),
+    )  # legacy row retained non-destructively
+
+    # 3) Owner DNA updates audit under 'owner.dna.updated' (excluded from company_audit).
+    store.set_dna(OWNER, {"product_offer": "Owner-assisted DNA"}, company_id=cid)
+    assert any(r["action"] == "owner.dna.updated" for r in store.owner_audit(cid))
+    assert not any(r["action"] == "owner.dna.updated" for r in store.company_audit(admin))
+    assert any(r["action"] == "dna.updated" for r in store.company_audit(admin))

@@ -38,6 +38,7 @@ from sotto_worker.company import (
     DEFAULT_VERDICTS,
     DNA_FIELDS,
     PROMPT_MODES,
+    base_stage_params,
     empty_dna,
 )
 from sotto_worker.server.vault import Vault, VaultError
@@ -100,8 +101,6 @@ SETTINGS: dict[str, tuple[type, tuple[object, ...]]] = {
     "backup_allowed": (bool, ()),
     "card_language": (str, ("auto", "en", "ar")),
     "audio_retention_days": (int, (0, 7, 30, 90, 365)),
-    # Company knowledge the AI reads on every card and review (owner, 22 Oct 2026).
-    "context": (str, ()),
     # Where unanswered questions are emailed (R2 step 4); empty = the managers (owner, 22 Oct).
     "manager_email": (str, ()),
 }
@@ -115,6 +114,8 @@ PLAYBOOK_KINDS = ("faq", "objection", "product")
 PLAYBOOK_DETAILS_MAX_CHARS = 2000
 PLAYBOOK_FOLLOWUP_MAX_CHARS = 500
 _ENGINE_STAGE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+# Lowercase [a-z0-9][a-z0-9_.:-]{0,63} after `integration:`, matching
+# INTEGRATION_SOURCE_SUFFIX_PATTERN in packages/shared/src/context.ts.
 _INTEGRATION_SOURCE_RE = re.compile(r"^integration:[a-z0-9][a-z0-9_.:-]{0,63}$")
 _REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high"})
 _UNSET = object()
@@ -3972,13 +3973,17 @@ class CloudStore:
                 migrated += 1
         return migrated
 
-    def dna(self, company_id: str) -> dict[str, str]:
-        """Return structured company DNA fields for one tenant."""
+    def dna_row(self, company_id: str) -> dict[str, str] | None:
+        """Return structured company DNA fields if a `company_dna` row exists, else None."""
         rows = self._q("SELECT * FROM company_dna WHERE company_id = ?", (company_id,))
         if not rows:
-            return empty_dna()
+            return None
         row = rows[0]
         return {k: str(row[k] or "") for k in DNA_FIELDS}
+
+    def dna(self, company_id: str) -> dict[str, str]:
+        """Return structured company DNA fields for one tenant (empty dict shape when unset)."""
+        return self.dna_row(company_id) or empty_dna()
 
     def set_dna(
         self,
@@ -3989,9 +3994,15 @@ class CloudStore:
         ip: str = "",
     ) -> dict[str, str]:
         """Validate and upsert structured `company_dna` fields with structured audit diff."""
-        target_cid = company_id if (who.is_owner and company_id is not None) else who.company
-        if not who.is_owner:
+        if who.is_owner:
+            if company_id is None:
+                raise CloudError("forbidden", "specify company_id")
+            target_cid = company_id
+        else:
             who.require("admin")
+            if company_id is not None and company_id != who.company:
+                raise CloudError("forbidden", "cannot modify another company's DNA")
+            target_cid = who.company
         self.company_row(target_cid)
         clean: dict[str, str] = {}
         for key, raw_val in fields.items():
@@ -4007,6 +4018,7 @@ class CloudStore:
         prev = self.dna(target_cid)
         merged = {**prev, **clean}
         t = now_ms()
+        action = "owner.dna.updated" if who.is_owner else "dna.updated"
         with self._tx() as db:
             db.execute(
                 "INSERT INTO company_dna("
@@ -4037,7 +4049,7 @@ class CloudStore:
             )
             self.audit(
                 db,
-                "dna.updated",
+                action,
                 ",".join(sorted(clean)) or "noop",
                 company_id=target_cid,
                 actor=who,
@@ -4237,33 +4249,6 @@ class CloudStore:
             )
 
     @staticmethod
-    def _base_stage_params(routing: RoutingConfig | None) -> dict[str, dict[str, Any]]:
-        if routing is None:
-            return {}
-        out: dict[str, dict[str, Any]] = {}
-        stages = (
-            "suggest",
-            "suggest_backup",
-            "call_state",
-            "context_merge",
-            "quality_judge",
-            "summary",
-        )
-        for stage in stages:
-            route = routing.stages.get(stage)
-            if route is None:
-                continue
-            params: dict[str, Any] = {}
-            if route.first_token_ms is not None:
-                params["first_token_ms"] = int(route.first_token_ms)
-            for k in ("temperature", "max_tokens", "reasoning_effort"):
-                if k in route.settings and route.settings[k] is not None:
-                    params[k] = route.settings[k]
-            if params:
-                out[stage] = params
-        return out
-
-    @staticmethod
     def _apply_engine_layer(target: dict[str, Any], layer: Mapping[str, Any]) -> None:
         for key, val in layer.items():
             if key.startswith("verdicts."):
@@ -4290,7 +4275,7 @@ class CloudStore:
             "verdicts": dict(DEFAULT_VERDICTS),
             "context_sources": dict(DEFAULT_CONTEXT_SOURCES),
             "timing": dict(DEFAULT_TIMING_MS),
-            "stage_params": self._base_stage_params(routing),
+            "stage_params": base_stage_params(routing),
             "prompt_mode": {},
         }
         self._apply_engine_layer(out, self.platform_engine_config())
@@ -4298,7 +4283,7 @@ class CloudStore:
         return out
 
     def effective_company_addenda(self, company_id: str) -> dict[str, str]:
-        """Return active per-company prompt addenda (omitted unless mode is addendum)."""
+        """Return active per-company prompt addenda (only when prompt_mode is `addendum`)."""
         plat = self.platform_engine_config()
         comp = self.company_engine_overrides(company_id)
         modes: dict[str, str] = {}
@@ -4314,7 +4299,7 @@ class CloudStore:
             text = str(v or "").strip()
             if not text:
                 continue
-            mode = modes.get(pkey, "addendum")
+            mode = modes.get(pkey, "inherit")
             if mode == "addendum":
                 out[pkey] = text
         return out
@@ -4338,7 +4323,7 @@ class CloudStore:
         elif key.startswith("stage_params."):
             parts = key.split(".")
             if len(parts) == 3:
-                default_val = self._base_stage_params(routing).get(parts[1], {}).get(parts[2])
+                default_val = base_stage_params(routing).get(parts[1], {}).get(parts[2])
         elif key.startswith("prompt_mode."):
             default_val = "inherit"
 

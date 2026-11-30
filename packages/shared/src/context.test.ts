@@ -35,7 +35,7 @@ describe("ContextSource schema", () => {
     }
   });
 
-  it("rejects empty integration:* suffix, unknown kinds, and unknown fields", () => {
+  it("rejects empty/uppercase/malformed integration:* suffixes, unknown kinds, and unknown fields", () => {
     const base = {
       source_id: "src-1",
       label: "Test",
@@ -44,6 +44,8 @@ describe("ContextSource schema", () => {
       updated_at: 100,
     };
     expect(() => parseContextSource({ ...base, kind: "integration:" })).toThrow();
+    expect(() => parseContextSource({ ...base, kind: "integration:HubSpot" })).toThrow();
+    expect(() => parseContextSource({ ...base, kind: "integration:-bad" })).toThrow();
     expect(() => parseContextSource({ ...base, kind: "crm:hubspot" })).toThrow();
     expect(() => parseContextSource({ ...base, kind: "company_dna", extra: true })).toThrow();
     expect(() => parseContextSource({ ...base, kind: "company_dna", updated_at: -1 })).toThrow();

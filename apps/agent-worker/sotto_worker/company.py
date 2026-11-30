@@ -66,6 +66,43 @@ DEFAULT_TIMING_MS: dict[str, int] = {
 PROMPT_MODES = ("inherit", "addendum", "replace")
 STAGE_PARAM_KEYS = ("temperature", "max_tokens", "reasoning_effort", "first_token_ms")
 
+CLIENT_STAGES = (
+    "stt",
+    "stt_backup",
+    "suggest",
+    "suggest_backup",
+    "call_state",
+    "context_merge",
+    "quality_judge",
+    "summary",
+)
+CLIENT_LLM_STAGES = tuple(s for s in CLIENT_STAGES if s not in ("stt", "stt_backup"))
+
+
+def stage_params_from_route(route: Any) -> dict[str, Any]:
+    """Extract tunable stage_params from a StageRoute (`first_token_ms` + LLM settings)."""
+    params: dict[str, Any] = {}
+    first_token_ms = getattr(route, "first_token_ms", None)
+    if first_token_ms is not None:
+        params["first_token_ms"] = int(first_token_ms)
+    settings = getattr(route, "settings", None) or {}
+    for key in ("temperature", "max_tokens", "reasoning_effort"):
+        if key in settings and settings[key] is not None:
+            params[key] = settings[key]
+    return params
+
+
+def base_stage_params(routing: Any) -> dict[str, dict[str, Any]]:
+    """Extract default stage_params for every active client LLM stage in `routing`."""
+    if routing is None:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for stage in CLIENT_LLM_STAGES:
+        route = routing.stages.get(stage)
+        if route is not None and (params := stage_params_from_route(route)):
+            out[stage] = params
+    return out
+
 
 def empty_dna() -> dict[str, str]:
     """Return an empty structured Company DNA mapping."""

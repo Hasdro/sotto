@@ -16,7 +16,11 @@ from typing import Any
 import yaml
 
 from sotto_worker.company import (
+    CLIENT_STAGES as CLIENT_STAGES,
+)
+from sotto_worker.company import (
     CompanyProfile,
+    base_stage_params,
     default_engine_config,
     empty_dna,
     format_company_dna,
@@ -29,16 +33,6 @@ from sotto_worker.scenarios import Scenario, load_all
 from sotto_worker.server.catalog import Catalog, apply_overrides
 
 BUNDLE_VERSION = 1
-CLIENT_STAGES = (
-    "stt",
-    "stt_backup",
-    "suggest",
-    "suggest_backup",
-    "call_state",
-    "context_merge",
-    "quality_judge",
-    "summary",
-)
 
 
 @dataclass(frozen=True)
@@ -159,6 +153,8 @@ def build_bundle(
         else default_engine_config()
     )
     stage_overrides: dict[str, dict[str, Any]] = resolved_engine["stage_params"]
+    if engine_config is None:
+        stage_overrides.update(base_stage_params(routing))
 
     stages: dict[str, dict[str, Any]] = {}
     for name, route in routing.stages.items():
@@ -174,15 +170,6 @@ def build_bundle(
                 merged_settings[k] = override[k]
         if merged_settings:
             entry["settings"] = merged_settings
-        if engine_config is None and name not in ("stt", "stt_backup"):
-            sp: dict[str, Any] = {}
-            if "first_token_ms" in entry:
-                sp["first_token_ms"] = entry["first_token_ms"]
-            for k in ("temperature", "max_tokens", "reasoning_effort"):
-                if k in merged_settings:
-                    sp[k] = merged_settings[k]
-            if sp:
-                stage_overrides[name] = sp
         vendor = vendor_of(seed.catalog, route)
         if vendor is not None:
             entry["vendor"] = vendor
@@ -227,8 +214,6 @@ def build_bundle(
             dna_fields["legacy_migrated_context"] = legacy_setting_ctx
     else:
         dna_fields = normalize_dna(dna)
-        if not dna_fields["legacy_migrated_context"] and legacy_setting_ctx:
-            dna_fields["legacy_migrated_context"] = legacy_setting_ctx
 
     formatted_dna = format_company_dna(dna_fields)
     structured_non_legacy = any(
@@ -243,7 +228,7 @@ def build_bundle(
         bool(dna_fields["differentiators_proof"])
         and dna_fields["differentiators_proof"] != dna_fields["legacy_migrated_context"]
     )
-    if legacy_setting_ctx and not structured_non_legacy:
+    if dna is None:
         transitional_context = legacy_setting_ctx
     elif not structured_non_legacy and dna_fields["legacy_migrated_context"]:
         transitional_context = dna_fields["legacy_migrated_context"]
