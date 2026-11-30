@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import uuid
 from collections import defaultdict
 from collections.abc import Mapping
@@ -24,12 +25,41 @@ VALID_KINDS = ("objection", "recurring_question", "playbook_gap", "missed_opport
 DEFAULT_MIN_CALLS = 3
 DEFAULT_MIN_CONFIDENCE = 0.70
 MAX_SIGNALS_PER_KIND = 20
+MAX_TOTAL_SIGNALS = 40
+MAX_CLUSTER_CANDIDATES = 500
 MAX_PHRASE_CHARS = 300
 MAX_CLUSTER_SAMPLES = 5
 
-# Defense-in-depth card/PAN + IBAN/account ID scrubbers layered on top of cloud/memory/redact.py.
-_CARD_RE = re.compile(r"(?<!\d)(?:\d{4}[\s-]?){3}\d{1,7}(?!\d)")
+# Defense-in-depth PII scrubbers layered on top of cloud/memory/redact.py.
+_CARD_RE = re.compile(
+    r"(?<!\d)(?:\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{1,7}|\d{4}[\s-]?\d{6}[\s-]?\d{4,5})(?!\d)"
+)
+_SSN_RE = re.compile(r"\b\d{3}[-\s]\d{2}[-\s]\d{4}\b")
+_EMIRATES_ID_RE = re.compile(r"\b784[-\s]?\d{4}[-\s]?\d{7}[-\s]?\d\b")
 _ACCOUNT_ID_RE = re.compile(r"\b(?:[A-Z]{2}\d{2}[A-Z0-9]{10,28}|acct_[A-Za-z0-9]{6,})\b")
+_AR_CURRENCY_TERMS = (
+    r"\u062f\u0631\u0647\u0645|\u062f\u0631\u0627\u0647\u0645"
+    r"|\u0631\u064a\u0627\u0644|\u0631\u064a\u0627\u0644\u0627\u062a"
+    r"|\u062f\u0648\u0644\u0627\u0631|\u062f\u0648\u0644\u0627\u0631\u0627\u062a"
+    r"|\u062f\u064a\u0646\u0627\u0631|\u062f\u0646\u0627\u0646\u064a\u0631"
+    r"|\u062f\.\u0625|\u0631\.\u0633"
+)
+_EXTRA_PRICE_RE = re.compile(
+    rf"(?:\b(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR)(?=\d)|{_AR_CURRENCY_TERMS})\s*\d[\d,]*(?:\.\d+)?[kKmM]?"
+    rf"|\b\d[\d,]*(?:\.\d+)?[kKmM]?\s*(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR|{_AR_CURRENCY_TERMS})(?!\w)",
+    re.IGNORECASE,
+)
+_AR_HONORIFIC_RE = re.compile(
+    r"(?:\u0627\u0644\u0633\u064a\u062f[\u0629\u0647]?"
+    r"|\u0627\u0644[\u0623\u0627]\u0633\u062a\u0627\u0630[\u0629\u0647]?"
+    r"|\u0627\u0644\u0645\u0647\u0646\u062f\u0633[\u0629\u0647]?"
+    r"|\u0627\u0644\u062f\u0643\u062a\u0648\u0631[\u0629\u0647]?"
+    r"|\u0627\u0644\u0634\u064a\u062e"
+    r"|\u0627\u0644\u0639\u0645\u064a\u0644[\u0629\u0647]?"
+    r"|\u0627\u0644\u0632\u0628\u0648\u0646[\u0629\u0647]?)"
+    r"\s+[\u0621-\u064a]+(?:\s+[\u0621-\u064a]+)?"
+)
+_SOURCE_RE = re.compile(r"^[a-z][a-z0-9_.:-]{0,47}$")
 
 INTELLIGENCE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS intelligence_observations (
@@ -76,16 +106,25 @@ CREATE INDEX IF NOT EXISTS intelligence_clusters_lookup
 """
 
 
-def scrub_intelligence_text(text: object, *, max_chars: int = MAX_PHRASE_CHARS) -> str:
+def scrub_intelligence_text(
+    text: object,
+    *,
+    known_names: tuple[str, ...] = (),
+    max_chars: int = MAX_PHRASE_CHARS,
+) -> str:
     """Defense-in-depth PII redaction preserving non-PII topical language."""
     if not isinstance(text, str):
         return ""
     collapsed = " ".join(text.split())
     if not collapsed:
         return ""
-    pre_scrubbed = _CARD_RE.sub("[redacted-card]", collapsed)
-    pre_scrubbed = _ACCOUNT_ID_RE.sub("[redacted-id]", pre_scrubbed)
-    cleaned = strip_personal_data(pre_scrubbed) or ""
+    pre = _EMIRATES_ID_RE.sub("[redacted-id]", collapsed)
+    pre = _CARD_RE.sub("[redacted-card]", pre)
+    pre = _SSN_RE.sub("[redacted-ssn]", pre)
+    pre = _ACCOUNT_ID_RE.sub("[redacted-id]", pre)
+    pre = _EXTRA_PRICE_RE.sub("[redacted-price]", pre)
+    pre = _AR_HONORIFIC_RE.sub("[redacted-name]", pre)
+    cleaned = strip_personal_data(pre, known_names=known_names) or ""
     return cleaned[:max_chars].strip()
 
 
@@ -100,8 +139,17 @@ def _parse_confidence(raw: object) -> float:
     return val
 
 
-def _extract_signals(data: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Normalize supported category arrays + unified signals into uniform observation dicts."""
+def _clean_source(raw: object, default: str) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        return default
+    candidate = raw.strip().lower()
+    return candidate if _SOURCE_RE.fullmatch(candidate) else default
+
+
+def _extract_signals(
+    data: Mapping[str, Any], *, known_names: tuple[str, ...] = ()
+) -> list[dict[str, Any]]:
+    """Normalize category arrays + unified signals into scrubbed observation dicts."""
     items: list[dict[str, Any]] = []
 
     def _add_bucket(
@@ -121,8 +169,8 @@ def _extract_signals(data: Mapping[str, Any]) -> list[dict[str, Any]]:
                 raise CloudError("invalid", f"entries in {field} must be objects")
             raw_title = next((entry.get(k) for k in title_keys if entry.get(k)), "")
             raw_text = next((entry.get(k) for k in text_keys if entry.get(k)), raw_title)
-            title = scrub_intelligence_text(raw_title)
-            text = scrub_intelligence_text(raw_text) or title
+            title = scrub_intelligence_text(raw_title, known_names=known_names)
+            text = scrub_intelligence_text(raw_text, known_names=known_names) or title
             if not title and text:
                 title = text
             if not title:
@@ -134,7 +182,7 @@ def _extract_signals(data: Mapping[str, Any]) -> list[dict[str, Any]]:
                     "scrubbed_text": text,
                     "confidence": _parse_confidence(entry.get("confidence")),
                     "confirmed": bool(entry.get("confirmed") is True),
-                    "source": str(entry.get("source") or default_source)[:48],
+                    "source": _clean_source(entry.get("source"), default_source),
                 }
             )
 
@@ -170,16 +218,21 @@ def _extract_signals(data: Mapping[str, Any]) -> list[dict[str, Any]]:
     raw_unified = data.get("signals") or []
     if not isinstance(raw_unified, list):
         raise CloudError("invalid", "signals must be a list")
-    if len(raw_unified) > MAX_SIGNALS_PER_KIND * len(VALID_KINDS):
-        raise CloudError("invalid", "too many signals")
+    if len(raw_unified) > MAX_TOTAL_SIGNALS:
+        raise CloudError("invalid", f"at most {MAX_TOTAL_SIGNALS} signals per call")
     for entry in raw_unified:
         if not isinstance(entry, Mapping):
             raise CloudError("invalid", "signals entries must be objects")
         kind = str(entry.get("kind") or "")
         if kind not in VALID_KINDS:
             raise CloudError("invalid", f"unknown intelligence signal kind {kind!r}")
-        title = scrub_intelligence_text(entry.get("title") or entry.get("scrubbed_text"))
-        text = scrub_intelligence_text(entry.get("scrubbed_text") or title) or title
+        title = scrub_intelligence_text(
+            entry.get("title") or entry.get("scrubbed_text"), known_names=known_names
+        )
+        text = (
+            scrub_intelligence_text(entry.get("scrubbed_text") or title, known_names=known_names)
+            or title
+        )
         if not title:
             continue
         items.append(
@@ -189,9 +242,11 @@ def _extract_signals(data: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "scrubbed_text": text,
                 "confidence": _parse_confidence(entry.get("confidence")),
                 "confirmed": bool(entry.get("confirmed") is True),
-                "source": str(entry.get("source") or "")[:48],
+                "source": _clean_source(entry.get("source"), "signal"),
             }
         )
+    if len(items) > MAX_TOTAL_SIGNALS:
+        raise CloudError("invalid", f"at most {MAX_TOTAL_SIGNALS} signals per call")
     return items
 
 
@@ -217,9 +272,216 @@ class IntelligenceStore:
             "SELECT agent_id FROM coaching_team WHERE company_id = ? AND manager_id = ?",
             (who.company, who.user_id),
         )
-        if not assigned:
-            return None
-        return {str(r["agent_id"]) for r in assigned} | {who.user_id}
+        if assigned:
+            return {str(r["agent_id"]) for r in assigned} | {who.user_id}
+        any_team = self.s._q(
+            "SELECT 1 FROM coaching_team WHERE company_id = ? LIMIT 1",
+            (who.company,),
+        )
+        if any_team:
+            return {who.user_id}
+        agent_rows = self.s._q(
+            "SELECT id FROM users WHERE company_id = ? AND active = 1 AND role = 'agent'",
+            (who.company,),
+        )
+        return {str(r["id"]) for r in agent_rows} | {who.user_id}
+
+    def _call_contact_names(self, company_id: str, call_id: str) -> tuple[str, ...]:
+        rows = self.s._q(
+            "SELECT contact_json FROM usage WHERE id = ? AND company_id = ?",
+            (f"{company_id}:{call_id}", company_id),
+        )
+        if not rows or not rows[0]["contact_json"]:
+            return ()
+        try:
+            contact = json.loads(str(rows[0]["contact_json"]))
+        except json.JSONDecodeError:
+            return ()
+        if not isinstance(contact, Mapping):
+            return ()
+        names = [
+            str(contact[k]).strip()
+            for k in ("name", "first_name", "last_name")
+            if isinstance(contact.get(k), str) and str(contact[k]).strip()
+        ]
+        return tuple(names)
+
+    @staticmethod
+    def _resolve_target_cluster(
+        sig: Mapping[str, Any], candidates: list[dict[str, Any]], now: int
+    ) -> tuple[dict[str, Any] | None, str, str, str, list[str], str, str | None, str | None, int]:
+        title = str(sig["title"])
+        text = str(sig["scrubbed_text"])
+        tokens = topic_tokens(title) or topic_tokens(text)
+        matched = match_cluster(tokens, candidates) if tokens else None
+        if matched is None:
+            fallback_key = make_topic_key(title or text)
+            matched = next((r for r in candidates if str(r["topic_key"]) == fallback_key), None)
+        if matched is not None:
+            return (
+                matched,
+                str(matched["id"]),
+                str(matched["topic_key"]),
+                str(matched["canonical_title"]),
+                list(matched["sample_phrases"]),
+                str(matched["status"]),
+                matched.get("linked_playbook_id"),
+                matched.get("suggestion_id"),
+                int(matched["first_seen_at"]),
+            )
+        return (
+            None,
+            str(uuid.uuid4()),
+            make_topic_key(title or text),
+            title,
+            [],
+            "open",
+            None,
+            None,
+            now,
+        )
+
+    def _ingest_one_signal(
+        self,
+        db: sqlite3.Connection,
+        who: Principal,
+        call_id: str,
+        sig: Mapping[str, Any],
+        by_kind_rows: dict[str, list[dict[str, Any]]],
+        pb_entries: list[dict[str, Any]],
+        t: int,
+    ) -> str:
+        kind = str(sig["kind"])
+        title = str(sig["title"])
+        text = str(sig["scrubbed_text"])
+        sample_candidate = text or title
+        (
+            matched,
+            cluster_id,
+            topic_key,
+            canonical_title,
+            samples,
+            status,
+            linked_pb,
+            suggestion_id,
+            first_seen,
+        ) = self._resolve_target_cluster(sig, by_kind_rows[kind], t)
+
+        if (
+            sample_candidate
+            and sample_candidate not in samples
+            and len(samples) < MAX_CLUSTER_SAMPLES
+        ):
+            samples.append(sample_candidate)
+        if not samples and title:
+            samples.append(title)
+
+        db.execute(
+            "INSERT INTO intelligence_observations("
+            " id, company_id, call_id, user_id, kind, topic_key, title, scrubbed_text,"
+            " confidence, confirmed, source, at"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(company_id, call_id, kind, topic_key) DO UPDATE SET"
+            " title = excluded.title, scrubbed_text = excluded.scrubbed_text,"
+            " confidence = excluded.confidence, confirmed = excluded.confirmed,"
+            " source = excluded.source, at = excluded.at",
+            (
+                str(uuid.uuid4()),
+                who.company,
+                call_id,
+                who.user_id,
+                kind,
+                topic_key,
+                title,
+                text,
+                sig["confidence"],
+                1 if sig["confirmed"] else 0,
+                sig["source"],
+                t,
+            ),
+        )
+        agg = db.execute(
+            "SELECT COUNT(DISTINCT call_id) AS calls_count,"
+            " COUNT(DISTINCT user_id) AS agents_count,"
+            " AVG(confidence) AS conf_avg,"
+            " MAX(confidence) AS conf_max,"
+            " SUM(confirmed) AS conf_sum,"
+            " MIN(at) AS first_at,"
+            " MAX(at) AS last_at"
+            " FROM intelligence_observations"
+            " WHERE company_id = ? AND kind = ? AND topic_key = ?",
+            (who.company, kind, topic_key),
+        ).fetchone()
+        if linked_pb is None:
+            linked_pb = match_playbook_entry(pb_entries, canonical_title, *samples)
+
+        calls_count = int(agg["calls_count"] or 0)
+        agents_count = int(agg["agents_count"] or 0)
+        conf_avg = round(float(agg["conf_avg"] or 0.0), 4)
+        conf_max = round(float(agg["conf_max"] or 0.0), 4)
+        conf_count = int(agg["conf_sum"] or 0)
+        first_at = int(agg["first_at"] or first_seen)
+        last_at = int(agg["last_at"] or t)
+
+        db.execute(
+            "INSERT INTO intelligence_clusters("
+            " id, company_id, kind, topic_key, canonical_title, sample_phrases_json,"
+            " calls_count, distinct_agents_count, confidence_avg, confidence_max,"
+            " confirmed_count, linked_playbook_id, suggestion_id, status,"
+            " first_seen_at, last_seen_at"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(company_id, kind, topic_key) DO UPDATE SET"
+            " sample_phrases_json = excluded.sample_phrases_json,"
+            " calls_count = excluded.calls_count,"
+            " distinct_agents_count = excluded.distinct_agents_count,"
+            " confidence_avg = excluded.confidence_avg,"
+            " confidence_max = excluded.confidence_max,"
+            " confirmed_count = excluded.confirmed_count,"
+            " linked_playbook_id = COALESCE("
+            "intelligence_clusters.linked_playbook_id, excluded.linked_playbook_id),"
+            " first_seen_at = MIN("
+            "intelligence_clusters.first_seen_at, excluded.first_seen_at),"
+            " last_seen_at = MAX("
+            "intelligence_clusters.last_seen_at, excluded.last_seen_at)",
+            (
+                cluster_id,
+                who.company,
+                kind,
+                topic_key,
+                canonical_title,
+                json.dumps(samples),
+                calls_count,
+                agents_count,
+                conf_avg,
+                conf_max,
+                conf_count,
+                linked_pb,
+                suggestion_id,
+                status,
+                first_at,
+                last_at,
+            ),
+        )
+        if matched is None:
+            by_kind_rows[kind].append(
+                {
+                    "id": cluster_id,
+                    "company_id": who.company,
+                    "kind": kind,
+                    "topic_key": topic_key,
+                    "canonical_title": canonical_title,
+                    "sample_phrases": list(samples),
+                    "status": status,
+                    "linked_playbook_id": linked_pb,
+                    "suggestion_id": suggestion_id,
+                    "first_seen_at": first_at,
+                    "last_seen_at": last_at,
+                }
+            )
+        else:
+            matched["sample_phrases"] = list(samples)
+            matched["linked_playbook_id"] = linked_pb
+        return cluster_id
 
     def ingest_signals(self, who: Principal, data: Mapping[str, Any]) -> dict[str, Any]:
         """Validate caller's own call, defense-in-depth scrub PII, cluster EN/AR variants."""
@@ -230,7 +492,8 @@ class IntelligenceStore:
         call_id = call_id.strip()
         self.s.require_own_call(who, call_id)
 
-        signals = _extract_signals(data)
+        known_names = self._call_contact_names(who.company, call_id)
+        signals = _extract_signals(data, known_names=known_names)
         if not signals:
             return {"accepted": 0, "clusters_touched": []}
 
@@ -241,160 +504,77 @@ class IntelligenceStore:
         with self.s._tx() as db:
             by_kind_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
             for row in db.execute(
-                "SELECT * FROM intelligence_clusters WHERE company_id = ?",
-                (who.company,),
+                "SELECT * FROM intelligence_clusters WHERE company_id = ?"
+                " ORDER BY last_seen_at DESC LIMIT ?",
+                (who.company, MAX_CLUSTER_CANDIDATES),
             ).fetchall():
                 d = dict(row)
                 d["sample_phrases"] = json.loads(str(d.get("sample_phrases_json") or "[]"))
                 by_kind_rows[str(d["kind"])].append(d)
 
             for sig in signals:
-                kind = sig["kind"]
-                title = sig["title"]
-                text = sig["scrubbed_text"]
-                sample_candidate = text or title
-                tokens = topic_tokens(title) or topic_tokens(text)
-
-                matched = match_cluster(tokens, by_kind_rows[kind])
-                if matched is not None:
-                    cluster_id = str(matched["id"])
-                    topic_key = str(matched["topic_key"])
-                    canonical_title = str(matched["canonical_title"])
-                    samples: list[str] = list(matched["sample_phrases"])
-                    status = str(matched["status"])
-                    linked_pb = matched.get("linked_playbook_id")
-                    suggestion_id = matched.get("suggestion_id")
-                    first_seen = int(matched["first_seen_at"])
-                else:
-                    cluster_id = str(uuid.uuid4())
-                    topic_key = make_topic_key(title or text)
-                    canonical_title = title
-                    samples = []
-                    status = "open"
-                    linked_pb = None
-                    suggestion_id = None
-                    first_seen = t
-
-                if (
-                    sample_candidate
-                    and sample_candidate not in samples
-                    and len(samples) < MAX_CLUSTER_SAMPLES
-                ):
-                    samples.append(sample_candidate)
-                if not samples and title:
-                    samples.append(title)
-
-                db.execute(
-                    "INSERT INTO intelligence_observations("
-                    " id, company_id, call_id, user_id, kind, topic_key, title, scrubbed_text,"
-                    " confidence, confirmed, source, at"
-                    ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
-                    " ON CONFLICT(company_id, call_id, kind, topic_key) DO UPDATE SET"
-                    " title = excluded.title, scrubbed_text = excluded.scrubbed_text,"
-                    " confidence = excluded.confidence, confirmed = excluded.confirmed,"
-                    " source = excluded.source, at = excluded.at",
-                    (
-                        str(uuid.uuid4()),
-                        who.company,
-                        call_id,
-                        who.user_id,
-                        kind,
-                        topic_key,
-                        title,
-                        text,
-                        sig["confidence"],
-                        1 if sig["confirmed"] else 0,
-                        sig["source"],
-                        t,
-                    ),
-                )
-
-                agg = db.execute(
-                    "SELECT COUNT(DISTINCT call_id) AS calls_count,"
-                    " COUNT(DISTINCT user_id) AS agents_count,"
-                    " AVG(confidence) AS conf_avg,"
-                    " MAX(confidence) AS conf_max,"
-                    " SUM(confirmed) AS conf_sum,"
-                    " MIN(at) AS first_at,"
-                    " MAX(at) AS last_at"
-                    " FROM intelligence_observations"
-                    " WHERE company_id = ? AND kind = ? AND topic_key = ?",
-                    (who.company, kind, topic_key),
-                ).fetchone()
-
-                if linked_pb is None:
-                    linked_pb = match_playbook_entry(pb_entries, canonical_title, *samples)
-
-                calls_count = int(agg["calls_count"] or 0)
-                agents_count = int(agg["agents_count"] or 0)
-                conf_avg = round(float(agg["conf_avg"] or 0.0), 4)
-                conf_max = round(float(agg["conf_max"] or 0.0), 4)
-                conf_count = int(agg["conf_sum"] or 0)
-                first_at = int(agg["first_at"] or first_seen)
-                last_at = int(agg["last_at"] or t)
-
-                db.execute(
-                    "INSERT INTO intelligence_clusters("
-                    " id, company_id, kind, topic_key, canonical_title, sample_phrases_json,"
-                    " calls_count, distinct_agents_count, confidence_avg, confidence_max,"
-                    " confirmed_count, linked_playbook_id, suggestion_id, status,"
-                    " first_seen_at, last_seen_at"
-                    ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-                    " ON CONFLICT(company_id, kind, topic_key) DO UPDATE SET"
-                    " sample_phrases_json = excluded.sample_phrases_json,"
-                    " calls_count = excluded.calls_count,"
-                    " distinct_agents_count = excluded.distinct_agents_count,"
-                    " confidence_avg = excluded.confidence_avg,"
-                    " confidence_max = excluded.confidence_max,"
-                    " confirmed_count = excluded.confirmed_count,"
-                    " linked_playbook_id = COALESCE("
-                    "intelligence_clusters.linked_playbook_id, excluded.linked_playbook_id),"
-                    " first_seen_at = MIN("
-                    "intelligence_clusters.first_seen_at, excluded.first_seen_at),"
-                    " last_seen_at = MAX("
-                    "intelligence_clusters.last_seen_at, excluded.last_seen_at)",
-                    (
-                        cluster_id,
-                        who.company,
-                        kind,
-                        topic_key,
-                        canonical_title,
-                        json.dumps(samples),
-                        calls_count,
-                        agents_count,
-                        conf_avg,
-                        conf_max,
-                        conf_count,
-                        linked_pb,
-                        suggestion_id,
-                        status,
-                        first_at,
-                        last_at,
-                    ),
-                )
-                if matched is None:
-                    by_kind_rows[kind].append(
-                        {
-                            "id": cluster_id,
-                            "company_id": who.company,
-                            "kind": kind,
-                            "topic_key": topic_key,
-                            "canonical_title": canonical_title,
-                            "sample_phrases": list(samples),
-                            "status": status,
-                            "linked_playbook_id": linked_pb,
-                            "suggestion_id": suggestion_id,
-                            "first_seen_at": first_at,
-                            "last_seen_at": last_at,
-                        }
-                    )
-                else:
-                    matched["sample_phrases"] = list(samples)
-                    matched["linked_playbook_id"] = linked_pb
-                if cluster_id not in touched_ids:
-                    touched_ids.append(cluster_id)
+                cid = self._ingest_one_signal(db, who, call_id, sig, by_kind_rows, pb_entries, t)
+                if cid not in touched_ids:
+                    touched_ids.append(cid)
 
         return {"accepted": len(signals), "clusters_touched": touched_ids}
+
+    @staticmethod
+    def _build_dashboard_item(
+        cluster: Mapping[str, Any],
+        obs_list: list[dict[str, Any]],
+        *,
+        min_calls: int,
+        min_confidence: float,
+        pb_entries: list[dict[str, Any]],
+        pb_ids: set[str],
+        team_scoped: bool,
+    ) -> tuple[dict[str, Any], bool]:
+        distinct_calls = {str(o["call_id"]) for o in obs_list}
+        distinct_agents = {str(o["user_id"]) for o in obs_list}
+        calls_count = len(distinct_calls)
+        conf_avg = round(sum(float(o["confidence"]) for o in obs_list) / len(obs_list), 3)
+        conf_max = round(max(float(o["confidence"]) for o in obs_list), 3)
+        confirmed_count = sum(1 for o in obs_list if int(o["confirmed"]) > 0)
+        verified = confirmed_count > 0
+
+        samples: list[str] = []
+        for o in obs_list:
+            txt = str(o.get("scrubbed_text") or o.get("title") or "").strip()
+            if txt and txt not in samples and len(samples) < MAX_CLUSTER_SAMPLES:
+                samples.append(txt)
+        canonical_title = (
+            str(obs_list[0].get("title") or cluster["canonical_title"])
+            if team_scoped
+            else str(cluster["canonical_title"])
+        )
+
+        linked_pb = cluster.get("linked_playbook_id")
+        if linked_pb not in pb_ids:
+            linked_pb = match_playbook_entry(pb_entries, canonical_title, *samples)
+
+        is_confirmed_trend = calls_count >= min_calls and conf_avg >= min_confidence
+        item = {
+            "id": str(cluster["id"]),
+            "kind": str(cluster["kind"]),
+            "topic_key": str(cluster["topic_key"]),
+            "canonical_title": canonical_title,
+            "sample_phrases": samples,
+            "calls_count": calls_count,
+            "distinct_agents_count": len(distinct_agents),
+            "confidence_avg": conf_avg,
+            "confidence_max": conf_max,
+            "confirmed_count": confirmed_count,
+            "verified": verified,
+            "signal_type": "verified" if verified else "inference",
+            "linked_playbook_id": linked_pb,
+            "covered_in_playbook": bool(linked_pb),
+            "status": str(cluster["status"]),
+            "is_early_signal": not is_confirmed_trend,
+            "first_seen_at": min(int(o["at"]) for o in obs_list),
+            "last_seen_at": max(int(o["at"]) for o in obs_list),
+        }
+        return item, is_confirmed_trend
 
     def dashboard(
         self,
@@ -425,13 +605,13 @@ class IntelligenceStore:
         pb_entries = self.s.playbook(who.company)
         pb_ids = {str(e["id"]) for e in pb_entries}
 
-        clusters_by_key: dict[tuple[str, str], dict[str, Any]] = {}
-        for row in self.s._q(
-            "SELECT * FROM intelligence_clusters WHERE company_id = ?",
-            (who.company,),
-        ):
-            clusters_by_key[(str(row["kind"]), str(row["topic_key"]))] = dict(row)
-
+        clusters_by_key = {
+            (str(row["kind"]), str(row["topic_key"])): dict(row)
+            for row in self.s._q(
+                "SELECT * FROM intelligence_clusters WHERE company_id = ?",
+                (who.company,),
+            )
+        }
         obs_rows = self.s._q(
             "SELECT call_id, user_id, kind, topic_key, title, scrubbed_text,"
             " confidence, confirmed, at"
@@ -441,8 +621,7 @@ class IntelligenceStore:
         grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         window_calls: set[str] = set()
         for r in obs_rows:
-            uid = str(r["user_id"])
-            if team_ids is not None and uid not in team_ids:
+            if team_ids is not None and str(r["user_id"]) not in team_ids:
                 continue
             window_calls.add(str(r["call_id"]))
             grouped[(str(r["kind"]), str(r["topic_key"]))].append(dict(r))
@@ -452,7 +631,6 @@ class IntelligenceStore:
         playbook_gaps: list[dict[str, Any]] = []
         missed_opportunities: list[dict[str, Any]] = []
         early_signals: list[dict[str, Any]] = []
-
         bucket_map = {
             "objection": objections,
             "recurring_question": recurring_questions,
@@ -464,55 +642,17 @@ class IntelligenceStore:
             cluster = clusters_by_key.get(key_pair)
             if cluster is None or str(cluster["status"]) == "dismissed":
                 continue
-
-            kind, topic_key = key_pair
-            distinct_calls = {str(o["call_id"]) for o in obs_list}
-            distinct_agents = {str(o["user_id"]) for o in obs_list}
-            calls_count = len(distinct_calls)
-            conf_avg = round(sum(float(o["confidence"]) for o in obs_list) / len(obs_list), 3)
-            conf_max = round(max(float(o["confidence"]) for o in obs_list), 3)
-            confirmed_count = sum(1 for o in obs_list if int(o["confirmed"]) > 0)
-            verified = confirmed_count > 0
-
-            samples = json.loads(str(cluster.get("sample_phrases_json") or "[]"))
-            if team_ids is not None:
-                # Re-scope sample phrases cleanly to observations from this manager's team.
-                team_samples: list[str] = []
-                for o in obs_list:
-                    txt = str(o.get("scrubbed_text") or o.get("title") or "").strip()
-                    if txt and txt not in team_samples and len(team_samples) < MAX_CLUSTER_SAMPLES:
-                        team_samples.append(txt)
-                samples = team_samples
-
-            linked_pb = cluster.get("linked_playbook_id")
-            if linked_pb not in pb_ids:
-                linked_pb = match_playbook_entry(
-                    pb_entries, str(cluster["canonical_title"]), *samples
-                )
-
-            is_confirmed_trend = calls_count >= min_calls and conf_avg >= min_confidence
-            item = {
-                "id": str(cluster["id"]),
-                "kind": kind,
-                "topic_key": topic_key,
-                "canonical_title": str(cluster["canonical_title"]),
-                "sample_phrases": samples,
-                "calls_count": calls_count,
-                "distinct_agents_count": len(distinct_agents),
-                "confidence_avg": conf_avg,
-                "confidence_max": conf_max,
-                "confirmed_count": confirmed_count,
-                "verified": verified,
-                "signal_type": "verified" if verified else "inference",
-                "linked_playbook_id": linked_pb,
-                "covered_in_playbook": bool(linked_pb),
-                "status": str(cluster["status"]),
-                "is_early_signal": not is_confirmed_trend,
-                "first_seen_at": min(int(o["at"]) for o in obs_list),
-                "last_seen_at": max(int(o["at"]) for o in obs_list),
-            }
+            item, is_confirmed_trend = self._build_dashboard_item(
+                cluster,
+                obs_list,
+                min_calls=min_calls,
+                min_confidence=min_confidence,
+                pb_entries=pb_entries,
+                pb_ids=pb_ids,
+                team_scoped=team_ids is not None,
+            )
             if is_confirmed_trend:
-                bucket_map[kind].append(item)
+                bucket_map[key_pair[0]].append(item)
             else:
                 early_signals.append(item)
 
@@ -569,6 +709,30 @@ class IntelligenceStore:
             raise CloudError("not_found", "no such intelligence cluster")
         return dict(rows[0])
 
+    def _require_cluster_in_scope(
+        self,
+        who: Principal,
+        cluster: Mapping[str, Any],
+        *,
+        require_exclusive: bool = False,
+    ) -> None:
+        team_ids = self._manager_team_ids(who)
+        if team_ids is None:
+            return
+        rows = self.s._q(
+            "SELECT DISTINCT user_id FROM intelligence_observations"
+            " WHERE company_id = ? AND kind = ? AND topic_key = ?",
+            (who.company, str(cluster["kind"]), str(cluster["topic_key"])),
+        )
+        obs_users = {str(r["user_id"]) for r in rows}
+        if not (obs_users & team_ids):
+            raise CloudError("not_found", "no such intelligence cluster")
+        if require_exclusive and (obs_users - team_ids):
+            raise CloudError(
+                "forbidden",
+                "cannot globally dismiss a multi-team trend containing other teams' calls",
+            )
+
     def add_to_playbook(
         self,
         who: Principal,
@@ -581,6 +745,7 @@ class IntelligenceStore:
         who.require("admin", "manager")
         self.s.require_feature(who, "company_intelligence")
         cluster = self._cluster_row(who.company, cluster_id)
+        self._require_cluster_in_scope(who, cluster, require_exclusive=False)
         pb_entries = self.s.playbook(who.company)
         pb_by_id = {str(e["id"]): e for e in pb_entries}
 
@@ -648,6 +813,7 @@ class IntelligenceStore:
         who.require("admin", "manager")
         self.s.require_feature(who, "company_intelligence")
         cluster = self._cluster_row(who.company, cluster_id)
+        self._require_cluster_in_scope(who, cluster, require_exclusive=True)
         prev_status = str(cluster["status"])
         with self.s._tx() as db:
             db.execute(

@@ -57,9 +57,36 @@ create policy intel_obs_read on public.intelligence_observations for select to a
   );
 create policy intel_obs_insert on public.intelligence_observations for insert to authenticated
   with check (
-    (app.is_member(company_id) and user_id = auth.uid())
-    or (company_id = app.worker_company() and app.jwt_role() = 'worker')
-    or app.has_role(company_id, array['company_admin']::app.member_role[])
+    (
+      app.is_member(company_id)
+      and user_id = auth.uid()
+      and exists (
+        select 1 from public.calls c
+        where c.id::text = call_id
+          and c.company_id = intelligence_observations.company_id
+          and c.agent_user_id = auth.uid()
+      )
+    )
+    or (
+      company_id = app.worker_company()
+      and app.jwt_role() = 'worker'
+      and call_id = app.worker_call()::text
+      and exists (
+        select 1 from public.calls c
+        where c.id = app.worker_call()
+          and c.company_id = intelligence_observations.company_id
+          and c.agent_user_id = intelligence_observations.user_id
+      )
+    )
+    or (
+      app.has_role(company_id, array['company_admin']::app.member_role[])
+      and exists (
+        select 1 from public.calls c
+        where c.id::text = call_id
+          and c.company_id = intelligence_observations.company_id
+          and c.agent_user_id = intelligence_observations.user_id
+      )
+    )
   );
 create policy intel_obs_admin_mut on public.intelligence_observations for update to authenticated
   using (app.has_role(company_id, array['company_admin']::app.member_role[]))
@@ -67,9 +94,67 @@ create policy intel_obs_admin_mut on public.intelligence_observations for update
 create policy intel_obs_admin_del on public.intelligence_observations for delete to authenticated
   using (app.has_role(company_id, array['company_admin']::app.member_role[]));
 
-create policy intel_clusters_staff on public.intelligence_clusters for all to authenticated
-  using (app.has_role(company_id, array['company_admin', 'sales_manager']::app.member_role[]))
-  with check (app.has_role(company_id, array['company_admin', 'sales_manager']::app.member_role[]));
+create policy intel_clusters_select on public.intelligence_clusters for select to authenticated
+  using (
+    app.has_role(company_id, array['company_admin']::app.member_role[])
+    or (
+      app.has_role(company_id, array['sales_manager']::app.member_role[])
+      and exists (
+        select 1 from public.intelligence_observations o
+        where o.company_id = intelligence_clusters.company_id
+          and o.kind = intelligence_clusters.kind
+          and o.topic_key = intelligence_clusters.topic_key
+          and app.manages(o.company_id, o.user_id)
+      )
+    )
+    or (company_id = app.worker_company() and app.jwt_role() = 'worker')
+  );
+create policy intel_clusters_insert on public.intelligence_clusters for insert to authenticated
+  with check (
+    app.has_role(company_id, array['company_admin']::app.member_role[])
+    or (
+      app.has_role(company_id, array['sales_manager']::app.member_role[])
+      and exists (
+        select 1 from public.intelligence_observations o
+        where o.company_id = intelligence_clusters.company_id
+          and o.kind = intelligence_clusters.kind
+          and o.topic_key = intelligence_clusters.topic_key
+          and app.manages(o.company_id, o.user_id)
+      )
+    )
+    or (company_id = app.worker_company() and app.jwt_role() = 'worker')
+  );
+create policy intel_clusters_update on public.intelligence_clusters for update to authenticated
+  using (
+    app.has_role(company_id, array['company_admin']::app.member_role[])
+    or (
+      app.has_role(company_id, array['sales_manager']::app.member_role[])
+      and exists (
+        select 1 from public.intelligence_observations o
+        where o.company_id = intelligence_clusters.company_id
+          and o.kind = intelligence_clusters.kind
+          and o.topic_key = intelligence_clusters.topic_key
+          and app.manages(o.company_id, o.user_id)
+      )
+    )
+    or (company_id = app.worker_company() and app.jwt_role() = 'worker')
+  )
+  with check (
+    app.has_role(company_id, array['company_admin']::app.member_role[])
+    or (
+      app.has_role(company_id, array['sales_manager']::app.member_role[])
+      and exists (
+        select 1 from public.intelligence_observations o
+        where o.company_id = intelligence_clusters.company_id
+          and o.kind = intelligence_clusters.kind
+          and o.topic_key = intelligence_clusters.topic_key
+          and app.manages(o.company_id, o.user_id)
+      )
+    )
+    or (company_id = app.worker_company() and app.jwt_role() = 'worker')
+  );
+create policy intel_clusters_delete on public.intelligence_clusters for delete to authenticated
+  using (app.has_role(company_id, array['company_admin']::app.member_role[]));
 
 -- ── structured audit trigger extension ──
 

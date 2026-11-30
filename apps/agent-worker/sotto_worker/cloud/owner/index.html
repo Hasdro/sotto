@@ -170,11 +170,14 @@
         <label for="promptCompany">Company</label><select id="promptCompany"></select>
         <div id="promptCompanyModeWrap" hidden>
           <label for="promptCompanyMode">Company mode</label>
-          <select id="promptCompanyMode">
-            <option value="inherit">Inherited (keeps platform prompt)</option>
-            <option value="addendum">Addendum (keeps platform updates)</option>
-            <option value="replace">Full Override (replaces base)</option>
-          </select>
+          <div class="row">
+            <select id="promptCompanyMode">
+              <option value="inherit">Inherited (keeps platform prompt)</option>
+              <option value="addendum">Addendum (keeps platform updates)</option>
+              <option value="replace">Full Override (replaces base)</option>
+            </select>
+            <button type="button" id="revertInheritBtn" class="ghost" hidden>Revert to inherited</button>
+          </div>
         </div>
         <div id="promptAddendumWrap" hidden>
           <label for="promptAddendum">Company addendum (appended to live platform system prompt)</label>

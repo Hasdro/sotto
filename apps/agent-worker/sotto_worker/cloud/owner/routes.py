@@ -9,7 +9,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import parse_qs
 
 import httpx
@@ -33,6 +33,11 @@ NO_STORE = {"Cache-Control": "no-store"}
 STT_TOKEN_VENDORS = ("assemblyai", "speechmatics")
 SIGNUP_HEADER = "x-agn-signup-secret"
 MAX_HOOK_BODY = 8 * 1024
+PROMPT_BODY_MAX = 64 * 1024
+
+
+class BodyReader(Protocol):
+    def __call__(self, request: Request, *, max_bytes: int = ...) -> Awaitable[dict[str, Any]]: ...
 
 
 def make_routes(
@@ -42,7 +47,7 @@ def make_routes(
     owner_route: Callable[..., Handler],
     app_route: Callable[[Inner], Handler],
     handle: Callable[[Handler], Handler],
-    body: Callable[[Request], Awaitable[dict[str, Any]]],
+    body: BodyReader,
     ip_of: Callable[[Request], str],
     ip_key: Callable[[Request], str],
     tester: Callable[[str, str, str], Awaitable[list[str]]],
@@ -501,7 +506,7 @@ def make_routes(
         return JSONResponse(prompts_out(who, cid), headers=NO_STORE)
 
     async def create(r: Request, who: Principal) -> dict[str, Any]:
-        data = await body(r)
+        data = await body(r, max_bytes=PROMPT_BODY_MAX)
         return platform.create_version(
             store,
             seed,
@@ -534,7 +539,7 @@ def make_routes(
         return JSONResponse(platform.unpublish_slot(store, who, r.path_params["id"], ip=ip_of(r)))
 
     async def o_company_prompt_addendum_put(r: Request, who: Principal) -> Response:
-        data = await body(r)
+        data = await body(r, max_bytes=PROMPT_BODY_MAX)
         return JSONResponse(
             platform.set_company_prompt_addendum(
                 store,
@@ -552,10 +557,8 @@ def make_routes(
     async def o_company_prompt_addendum_delete(r: Request, who: Principal) -> Response:
         key = str(r.query_params.get("key") or "")
         if not key:
-            raw = await r.body()
-            if raw:
-                data = json.loads(raw)
-                key = str(data.get("key") or "")
+            data = await body(r)
+            key = str(data.get("key") or "")
         return JSONResponse(
             platform.delete_company_prompt_addendum(
                 store, seed, who, r.path_params["id"], key=key, ip=ip_of(r)
@@ -572,14 +575,13 @@ def make_routes(
                 key=str(qp.get("key") or "suggest"),
                 company_id=qp.get("company_id") or None,
                 scope=qp.get("scope") or None,
-                addendum_override=qp.get("addendum"),
                 mode_override=qp.get("mode") or None,
             ),
             headers=NO_STORE,
         )
 
     async def o_prompt_preview_post(r: Request, _who: Principal) -> Response:
-        data = await body(r)
+        data = await body(r, max_bytes=PROMPT_BODY_MAX)
         return JSONResponse(
             platform.preview_prompt(
                 store,
@@ -636,6 +638,11 @@ def make_routes(
     async def o_company_engine_patch(r: Request, who: Principal) -> Response:
         cid = r.path_params["id"]
         changes = _engine_changes(await body(r))
+        if any(k.startswith("company_prompt_addendum.") for k in changes):
+            raise CloudError(
+                "invalid",
+                "use PUT /api/owner/companies/{id}/prompts/addendum to update prompt addenda",
+            )
         store.set_company_engine_override(who, cid, changes, ip=ip_of(r))
         return JSONResponse(
             platform.resolved_company_engine_config(

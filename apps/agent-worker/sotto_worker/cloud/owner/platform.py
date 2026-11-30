@@ -32,6 +32,7 @@ from sotto_worker.cloud.metering.store import SCHEMA as METERING_SCHEMA
 from sotto_worker.cloud.routing.store import SCHEMA as ROUTING_SCHEMA
 from sotto_worker.cloud.store import (
     _INTELLIGENCE_DEFAULTS,
+    ADDENDUM_MAX_CHARS,
     KEY_ENV,
     CloudError,
     Principal,
@@ -44,6 +45,7 @@ from sotto_worker.company import (
     DEFAULT_VERDICTS,
     PROMPT_MODES,
     base_stage_params,
+    empty_dna,
     format_company_dna,
 )
 from sotto_worker.prompts.registry import VARIABLE
@@ -1694,9 +1696,14 @@ def create_version(
                 who.user_id,
             ),
         )
+        prompt_action = (
+            "owner.prompt.created"
+            if who.is_owner and stored_company is not None
+            else "prompt.created"
+        )
         store.audit(
             db,
-            "prompt.created",
+            prompt_action,
             f"{key} v{version} ({scope})",
             company_id=stored_company,
             actor=who,
@@ -1754,9 +1761,14 @@ def publish_version(
             "UPDATE prompt_versions SET status = 'published', published_at = ? WHERE id = ?",
             (t, version_id),
         )
+        publish_action = (
+            "owner.prompt.published"
+            if who.is_owner and v["company_id"] is not None
+            else "prompt.published"
+        )
         store.audit(
             db,
-            "prompt.published",
+            publish_action,
             f"{v['key']} v{v['version']} ({v['scope']})",
             company_id=v["company_id"],
             actor=who,
@@ -1784,9 +1796,14 @@ def unpublish_slot(
             " AND scope_id = ? AND company_id IS ? AND status = 'published'",
             (v["key"], v["scope"], v["scope_id"] or "", v["company_id"]),
         )
+        unpublish_action = (
+            "owner.prompt.unpublished"
+            if who.is_owner and v["company_id"] is not None
+            else "prompt.unpublished"
+        )
         store.audit(
             db,
-            "prompt.unpublished",
+            unpublish_action,
             f"{v['key']} ({v['scope']})",
             company_id=v["company_id"],
             actor=who,
@@ -1808,8 +1825,8 @@ def effective_prompts(
 ) -> dict[str, dict[str, Any]]:
     """The prompts a call uses: seed, then platform, company, team and campaign published
     versions, the most specific winning (R6). Company levels apply only while BYO is on, or when
-    AGN wrote them (owner-only overrides, D-059). When `prompt_mode.<key>` is `addendum`,
-    company-scope full override is skipped so platform prompt updates keep applying."""
+    AGN wrote them (owner-only overrides, D-059). When `prompt_mode.<key>` is `addendum` or
+    explicitly `inherit`, company-scope full override is skipped so platform edits stay live."""
     rows = store._q(
         "SELECT p.*, u.role AS author_role FROM prompt_versions p"
         " LEFT JOIN users u ON u.id = p.created_by"
@@ -1833,7 +1850,7 @@ def effective_prompts(
         rank = wanted.get((str(r["scope"]), str(r["scope_id"])))
         if rank is None:
             continue
-        if rank == 1 and modes.get(str(r["key"])) == "addendum":
+        if rank == 1 and modes.get(str(r["key"])) in ("addendum", "inherit"):
             continue
         if rank > 0 and r["author_role"] != "owner" and not byo:
             continue  # a company's own version stops applying when AGN switches BYO off
@@ -2207,21 +2224,7 @@ def engine_defaults_out(store: CloudStore, seed: Seed) -> dict[str, Any]:
     settings: list[dict[str, Any]] = []
     for key in _ordered_engine_keys(seed, platform_layer=plat):
         category, label, vtype, bounds = _engine_key_meta(key)
-        default_val: Any = None
-        if key.startswith("verdicts."):
-            default_val = DEFAULT_VERDICTS.get(key.removeprefix("verdicts."))
-        elif key.startswith("context_sources."):
-            kind = key.removeprefix("context_sources.")
-            default_val = DEFAULT_CONTEXT_SOURCES.get(
-                kind, True if kind.startswith("integration:") else None
-            )
-        elif key.startswith("timing."):
-            default_val = DEFAULT_TIMING_MS.get(key.removeprefix("timing."))
-        elif key.startswith("stage_params."):
-            parts = key.split(".")
-            default_val = seed_stage_params.get(parts[1], {}).get(parts[2])
-        elif key.startswith("intelligence."):
-            default_val = _INTELLIGENCE_DEFAULTS.get(key.removeprefix("intelligence."))
+        default_val = store.default_engine_value(key, routing=seed.routing)
         eff_val = plat.get(key, default_val)
         settings.append(
             {
@@ -2285,6 +2288,13 @@ def resolved_company_engine_config(
     }
 
 
+_PROMPT_DELIMITER_RE = re.compile(r"</?company_instructions>|---turn---", re.IGNORECASE)
+
+
+def _strip_prompt_delimiters(text: str) -> str:
+    return _PROMPT_DELIMITER_RE.sub("", text).strip()
+
+
 def set_company_prompt_addendum(
     store: CloudStore,
     seed: Seed,
@@ -2304,6 +2314,10 @@ def set_company_prompt_addendum(
         raise CloudError("not_found", "unknown prompt")
     store.company_row(company_id)
     text = str(addendum if addendum is not None else "").replace("\r\n", "\n").strip()
+    if len(text) > ADDENDUM_MAX_CHARS:
+        raise CloudError("too_large", f"keep addendum under {ADDENDUM_MAX_CHARS} chars")
+    if _PROMPT_DELIMITER_RE.search(text):
+        raise CloudError("invalid", "addendum cannot contain delimiter tags")
     allowed = allowed_variables_for(seed.prompts[key]["variables"])
     unknown = sorted({v for v in VARIABLE.findall(text) if v not in allowed})
     if unknown:
@@ -2348,17 +2362,19 @@ def _live_published_prompt(
     key: str,
     *,
     company_id: str | None,
-    mode: str,
     prefer_platform: bool = False,
+    allow_company_override: bool = True,
 ) -> tuple[str, str]:
     """Return `(scope_used, body)` for previewing `key` matching live inheritance rules."""
-    if company_id and not prefer_platform and mode != "addendum":
+    if company_id and not prefer_platform and allow_company_override:
         comp_rows = store._q(
-            "SELECT body FROM prompt_versions WHERE key = ? AND scope = 'company'"
-            " AND company_id = ? AND status = 'published' ORDER BY version DESC LIMIT 1",
+            "SELECT p.body, u.role AS author_role FROM prompt_versions p"
+            " LEFT JOIN users u ON u.id = p.created_by"
+            " WHERE p.key = ? AND p.scope = 'company' AND p.company_id = ?"
+            " AND p.status = 'published' ORDER BY p.version DESC LIMIT 1",
             (key, company_id),
         )
-        if comp_rows:
+        if comp_rows and (comp_rows[0]["author_role"] == "owner" or byo_on(store, company_id)):
             return ("company", str(comp_rows[0]["body"]))
     plat_rows = store._q(
         "SELECT body FROM prompt_versions WHERE key = ? AND scope = 'platform'"
@@ -2386,42 +2402,76 @@ def preview_prompt(
 
     if key not in seed.prompts:
         raise CloudError("not_found", "unknown prompt")
+    if scope is not None and scope not in (*PROMPT_SCOPES, "seed", "draft"):
+        raise CloudError("invalid", f"invalid prompt scope {scope!r}")
+    if mode_override is not None and mode_override not in PROMPT_MODES:
+        raise CloudError("invalid", f"invalid prompt mode {mode_override!r}")
+    if body_override is not None and len(body_override) > PROMPT_MAX_CHARS:
+        raise CloudError("too_large", f"keep prompt under {PROMPT_MAX_CHARS} characters")
+    if addendum_override is not None and len(addendum_override) > ADDENDUM_MAX_CHARS:
+        raise CloudError("too_large", f"keep addendum under {ADDENDUM_MAX_CHARS} characters")
 
     vars_map = dict(MOCK_VARIABLES)
     mode = mode_override or "inherit"
     addendum_used = ""
     prefer_platform = scope == "platform"
+    allow_company_override = mode != "addendum"
 
     if company_id:
         crow = store.company_row(company_id)
-        vars_map["company.name"] = str(crow["name"])
+        vars_map["company.name"] = _strip_prompt_delimiters(str(crow["name"]))
         comp_overrides = store.company_engine_overrides(company_id)
+        has_mode_override = f"prompt_mode.{key}" in comp_overrides
         if mode_override is None:
             mode = str(comp_overrides.get(f"prompt_mode.{key}", "inherit"))
+        allow_company_override = (
+            mode_override == "replace"
+            if mode_override is not None
+            else (not has_mode_override or mode == "replace")
+        )
         if addendum_override is not None:
-            addendum_used = str(addendum_override).strip() if mode == "addendum" else ""
+            addendum_used = (
+                _strip_prompt_delimiters(str(addendum_override)) if mode == "addendum" else ""
+            )
         elif not prefer_platform and mode == "addendum":
-            addendum_used = store.effective_company_addenda(company_id).get(key, "")
+            addendum_used = _strip_prompt_delimiters(
+                store.effective_company_addenda(company_id).get(key, "")
+            )
 
-        dna_fields = store.dna(company_id)
-        dna_text = format_company_dna(dna_fields).strip()
-        if dna_text:
+        ai_on = store.org_feature_on(company_id, "ai_knowledge")
+        dna_fields = store.dna(company_id) if ai_on else empty_dna()
+        dna_text = _strip_prompt_delimiters(format_company_dna(dna_fields))
+        if ai_on and dna_text:
             vars_map["company.dna"] = dna_text
             vars_map["company.context"] = dna_text
-        if dna_fields.get("default_call_goal"):
-            vars_map["company.call_goal"] = str(dna_fields["default_call_goal"])
+        elif not ai_on:
+            vars_map["company.dna"] = "(withheld: ai_knowledge off)"
+            vars_map["company.context"] = "(withheld: ai_knowledge off)"
 
         settings = store.settings(company_id)
-        if settings.get("tone"):
-            vars_map["company.tone"] = str(settings["tone"])
-        if settings.get("goal") and not dna_fields.get("default_call_goal"):
-            vars_map["company.call_goal"] = str(settings["goal"])
+        tdefs = store.text_defaults(company_id)
+        tone_val = _strip_prompt_delimiters(str(tdefs.get("tone") or settings.get("tone") or ""))
+        if tone_val:
+            vars_map["company.tone"] = tone_val
+        goal_val = _strip_prompt_delimiters(
+            str(
+                dna_fields.get("default_call_goal")
+                or tdefs.get("call_goal")
+                or tdefs.get("goal")
+                or settings.get("goal")
+                or ""
+            )
+        )
+        if goal_val:
+            vars_map["company.call_goal"] = goal_val
 
         eff_cfg = store.effective_engine_config(company_id, routing=seed.routing)
         allowed_v = [v.upper() for v, enabled in eff_cfg["verdicts"].items() if enabled]
         vars_map["call.allowed_verdicts"] = ", ".join(allowed_v) if allowed_v else "SKIP"
     elif addendum_override is not None and mode_override == "addendum":
-        addendum_used = str(addendum_override).strip()
+        addendum_used = _strip_prompt_delimiters(str(addendum_override))
+
+    vars_map["company.override_prompt"] = addendum_used or "(none)"
 
     if body_override is not None:
         base_body = str(body_override).replace("\r\n", "\n")
@@ -2432,8 +2482,8 @@ def preview_prompt(
             seed,
             key,
             company_id=company_id,
-            mode=mode,
             prefer_platform=prefer_platform,
+            allow_company_override=allow_company_override,
         )
 
     unresolved: list[str] = []
@@ -2450,7 +2500,7 @@ def preview_prompt(
 
     sys_tpl, _sep, turn_tpl = base_body.partition("---turn---")
     compiled_system = _render_safe(sys_tpl).strip()
-    if addendum_used:
+    if addendum_used and "company.override_prompt" not in sys_tpl:
         rendered_addendum = _render_safe(addendum_used).strip()
         compiled_system = (
             f"{compiled_system}\n\n"

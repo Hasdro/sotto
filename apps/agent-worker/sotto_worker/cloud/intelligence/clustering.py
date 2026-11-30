@@ -174,6 +174,26 @@ def make_topic_key(text: str) -> str:
     return (fallback or "signal")[:160]
 
 
+def _cluster_token_sets(row: dict[str, Any]) -> list[frozenset[str]]:
+    """Compute or return cached normalized token sets for one cluster row."""
+    samples = row.get("sample_phrases") or []
+    sample_tuple = tuple(str(s) for s in samples) if isinstance(samples, list) else ()
+    cache_key = (
+        str(row.get("canonical_title") or ""),
+        sample_tuple,
+        str(row.get("topic_key") or ""),
+    )
+    cached = row.get("_token_cache")
+    if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == cache_key:
+        sets: list[frozenset[str]] = cached[1]
+        return sets
+    token_sets = [topic_tokens(cache_key[0])]
+    token_sets.extend(topic_tokens(s) for s in sample_tuple)
+    token_sets.append(topic_tokens(cache_key[2]))
+    row["_token_cache"] = (cache_key, token_sets)
+    return token_sets
+
+
 def match_cluster(
     incoming_tokens: frozenset[str],
     candidates: Iterable[dict[str, Any]],
@@ -184,16 +204,10 @@ def match_cluster(
     best_row: dict[str, Any] | None = None
     best_score = threshold - 1e-9
     for row in candidates:
-        texts = [str(row.get("canonical_title") or "")]
-        samples = row.get("sample_phrases") or []
-        if isinstance(samples, list):
-            texts.extend(str(s) for s in samples)
         row_best = max(
-            (jaccard_similarity(incoming_tokens, topic_tokens(t)) for t in texts), default=0.0
+            (jaccard_similarity(incoming_tokens, ts) for ts in _cluster_token_sets(row)),
+            default=0.0,
         )
-        # Also test token intersection against topic_key tokens directly when samples are empty.
-        tk_tokens = topic_tokens(str(row.get("topic_key") or ""))
-        row_best = max(row_best, jaccard_similarity(incoming_tokens, tk_tokens))
         if row_best > best_score:
             best_score = row_best
             best_row = row

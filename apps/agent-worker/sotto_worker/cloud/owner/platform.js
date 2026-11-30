@@ -332,9 +332,9 @@ function renderRouting(data) {
 let promptData = null;
 let previewTimer = null;
 
-function activePromptSource(promptItem, scope, companyId) {
+function activePromptSource(promptItem, scope, companyId, companyMode = "inherit") {
   const publishedCompany =
-    scope === "company" && companyId
+    scope === "company" && companyId && companyMode === "replace"
       ? promptItem.versions.find(
           (v) => v.status === "published" && v.scope === "company" && v.company_id === companyId,
         )
@@ -426,7 +426,7 @@ $("#promptCompany").addEventListener("change", () => {
   }
 });
 $("#promptCompanyMode").addEventListener("change", () => {
-  renderPrompt(true);
+  renderPrompt(true, true);
 });
 $("#promptBody").addEventListener("input", schedulePreviewRefresh);
 $("#promptAddendum").addEventListener("input", schedulePreviewRefresh);
@@ -448,26 +448,33 @@ $("#saveAddendumBtn").addEventListener("click", () => {
     await loadPrompts();
   }, "Company addendum saved");
 });
-$("#resetAddendumBtn").addEventListener("click", () => {
+function revertCompanyPromptToInherit() {
   const companyId = $("#promptCompany").value;
-  if (!companyId) return;
+  if (!companyId) return toast("Select a company first");
+  const key = $("#promptKey").value;
   run(async () => {
     await api(
-      `/api/owner/companies/${encodeURIComponent(companyId)}/prompts/addendum?key=${encodeURIComponent($("#promptKey").value)}`,
+      `/api/owner/companies/${encodeURIComponent(companyId)}/prompts/addendum?key=${encodeURIComponent(key)}`,
       { method: "DELETE" },
     );
+    await api(`/api/owner/companies/${encodeURIComponent(companyId)}/engine-config`, {
+      method: "PATCH",
+      body: { [`prompt_mode.${key}`]: "inherit" },
+    });
     $("#promptCompanyMode").value = "inherit";
     $("#promptAddendum").value = "";
     await loadPrompts();
-  }, "Reset to inherited platform prompt");
-});
+  }, "Reverted to inherited platform prompt");
+}
+$("#resetAddendumBtn").addEventListener("click", revertCompanyPromptToInherit);
+$("#revertInheritBtn").addEventListener("click", revertCompanyPromptToInherit);
 
 function testText(t) {
   if (!t) return "Not tested";
   if (t.p95_ms === undefined) return `${t.passed ? "Pass" : "Fail"} · ${t.detail}`;
   return `${t.passed ? "Pass" : "Fail"} · quality ${Math.round(t.quality * 100)}% (seed ${Math.round((t.baseline_quality ?? 0) * 100)}%) · p50 ${t.p50_ms} · p95 ${t.p95_ms} ms · synthetic`;
 }
-function renderPrompt(resetBody) {
+function renderPrompt(resetBody, preserveMode = false) {
   const p =
     promptData.prompts.find((x) => x.key === $("#promptKey").value) || promptData.prompts[0];
   if (!p) return;
@@ -477,17 +484,26 @@ function renderPrompt(resetBody) {
   $("#promptCompany").disabled = !isCompany;
   $("#promptCompanyModeWrap").hidden = !isCompany;
 
-  const savedMode = promptData.company_modes?.[p.key] || "inherit";
+  const hasPublishedOverride =
+    isCompany &&
+    Boolean(companyId) &&
+    p.versions.some(
+      (v) => v.status === "published" && v.scope === "company" && v.company_id === companyId,
+    );
+  const savedMode =
+    promptData.company_modes?.[p.key] || (hasPublishedOverride ? "replace" : "inherit");
   const savedAddendum = promptData.company_addenda?.[p.key] || "";
-  if (resetBody && isCompany) {
+  if (resetBody && isCompany && !preserveMode) {
     $("#promptCompanyMode").value = savedMode;
     $("#promptAddendum").value = savedAddendum;
   }
   const activeMode = isCompany ? $("#promptCompanyMode").value : "replace";
   $("#promptAddendumWrap").hidden = !isCompany || activeMode !== "addendum";
-  $("#promptBodyWrap").hidden = isCompany && activeMode === "addendum";
+  $("#promptBodyWrap").hidden = isCompany && activeMode !== "replace";
+  $("#revertInheritBtn").hidden =
+    !isCompany || (savedMode === "inherit" && activeMode === "inherit");
 
-  const active = activePromptSource(p, scope, companyId);
+  const active = activePromptSource(p, scope, companyId, activeMode);
   $("#promptActiveBadge").textContent = active.label;
   $("#promptVars").textContent = `Prompt variables: ${p.variables.join(", ") || "none"}`;
   $("#promptPlatVars").textContent = promptData.platform_variables?.length
@@ -568,9 +584,15 @@ $("#promptForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const scope = $("#promptScope").value;
   const companyId = scope === "company" ? $("#promptCompany").value : undefined;
+  if (scope === "company") {
+    if (!companyId) return toast("Select a company first");
+    if ($("#promptCompanyMode").value !== "replace") {
+      return toast("Select Full Override mode to save a replacement prompt");
+    }
+  }
   $("#promptMsg").textContent = "";
   run(async () => {
-    if (scope === "company" && $("#promptCompanyMode").value === "replace" && companyId) {
+    if (scope === "company" && companyId) {
       await api(`/api/owner/companies/${encodeURIComponent(companyId)}/engine-config`, {
         method: "PATCH",
         body: { [`prompt_mode.${$("#promptKey").value}`]: "replace" },
@@ -635,8 +657,10 @@ function buildEngineInput(setting) {
   const inp = h("input", attrs);
   return {
     el: inp,
-    read: () =>
-      setting.value_type === "integer" ? Number.parseInt(inp.value, 10) : Number(inp.value),
+    read: () => {
+      const val = Number(inp.value);
+      return Number.isNaN(val) ? inp.value : val;
+    },
   };
 }
 

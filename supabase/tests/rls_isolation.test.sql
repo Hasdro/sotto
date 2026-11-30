@@ -2,7 +2,7 @@
 -- cannot select, insert, update or delete company B rows. Runs with `pnpm test:db`
 -- (local Postgres or `supabase test db`).
 begin;
-select plan(371);
+select plan(384);
 
 -- ── fixtures (as the test superuser) ──
 create schema tests;
@@ -74,6 +74,11 @@ end
 $$;
 select tests.seed_children('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c1', 'A');
 select tests.seed_children('bbbbbbbb-0000-4000-8000-000000000000', 'bbbbbbbb-0000-4000-8000-0000000000c1', 'B');
+-- Seed South-team observation + cluster (c3 belongs to agent3 in team South) for intra-company manager scoping.
+insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title, scrubbed_text, confidence, confirmed)
+  values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c3', 'a0000000-0000-4000-8000-000000000005', 'playbook_gap', 'south_topic', 'South gap?', 'South gap?', 0.9, true);
+insert into public.intelligence_clusters (company_id, kind, topic_key, canonical_title, calls_count, distinct_agents_count, confidence_avg, confidence_max, confirmed_count)
+  values ('aaaaaaaa-0000-4000-8000-000000000000', 'playbook_gap', 'south_topic', 'South gap?', 1, 1, 0.9, 0.9, 1);
 
 -- Act as a user (and optionally a JWT app_metadata) for the rest of the transaction.
 create function tests.act_as(uid uuid, app_meta jsonb default '{}'::jsonb) returns void
@@ -170,6 +175,15 @@ select throws_ok($$insert into public.company_engine_overrides (company_id, key,
 select is_empty($$select 1 from public.intelligence_clusters$$, 'an agent cannot read intelligence_clusters');
 select throws_ok($$insert into public.intelligence_clusters (company_id, kind, topic_key, canonical_title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'playbook_gap', 'z', 'z')$$,
   '42501', null, 'an agent cannot write intelligence_clusters');
+select is_empty($$select 1 from public.intelligence_observations$$, 'an agent cannot read intelligence_observations');
+select is_empty($$update public.intelligence_observations set title = 'x' returning 1$$, 'an agent cannot update intelligence_observations');
+select is_empty($$delete from public.intelligence_observations returning 1$$, 'an agent cannot delete intelligence_observations');
+select lives_ok($$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c1', 'a0000000-0000-4000-8000-000000000003', 'playbook_gap', 'agent_self_topic', 'Own call gap?')$$,
+  'an agent can insert an observation for their own call');
+select throws_ok($$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c2', 'a0000000-0000-4000-8000-000000000003', 'playbook_gap', 'other_call', 'Steal?')$$,
+  '42501', null, 'an agent cannot insert an observation for another agent call');
+select throws_ok($$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c2', 'a0000000-0000-4000-8000-000000000004', 'playbook_gap', 'spoof_uid', 'Spoof?')$$,
+  '42501', null, 'an agent cannot insert an observation with another user_id');
 reset role;
 
 select tests.act_as('a0000000-0000-4000-8000-000000000002');  -- manager, team North
@@ -181,7 +195,12 @@ select lives_ok($$insert into public.playbook_entries (company_id, kind, questio
 select throws_ok($$insert into public.prompt_versions (company_id, key, version, scope, stage, body) values ('aaaaaaaa-0000-4000-8000-000000000000', 'k', 2, 'company', 'suggest', 'x')$$,
   '42501', null, 'a manager cannot edit prompts');
 select is((select count(*)::int from public.escalations), 1, 'a manager reads escalations');
-select is((select count(*)::int from public.intelligence_clusters), 1, 'a manager reads intelligence_clusters');
+select is((select count(*)::int from public.intelligence_clusters), 1, 'a manager reads own team intelligence_clusters');
+select is((select count(*)::int from public.intelligence_observations where topic_key = 'a_topic'), 1, 'a manager reads own team intelligence_observations');
+select is_empty($$select 1 from public.intelligence_observations where topic_key = 'south_topic'$$, 'a manager cannot read South team intelligence_observations');
+select is_empty($$update public.intelligence_observations set title = 'x' returning 1$$, 'a manager cannot update intelligence_observations');
+select is_empty($$delete from public.intelligence_observations returning 1$$, 'a manager cannot delete intelligence_observations');
+select is_empty($$delete from public.intelligence_clusters returning 1$$, 'a manager cannot delete intelligence_clusters');
 select throws_ok($$insert into public.company_dna (company_id, product_offer) values ('aaaaaaaa-0000-4000-8000-000000000000', 'x')$$,
   '42501', null, 'a manager cannot write company_dna');
 select throws_ok($$insert into public.company_engine_overrides (company_id, key, value_json) values ('aaaaaaaa-0000-4000-8000-000000000000', 'verdicts.skip', 'false'::jsonb)$$,
@@ -214,6 +233,10 @@ select throws_ok($$insert into public.company_dna (company_id, product_offer) va
   '42501', null, 'the worker cannot write company_dna');
 select throws_ok($$insert into public.company_engine_overrides (company_id, key, value_json) values ('aaaaaaaa-0000-4000-8000-000000000000', 'verdicts.skip', 'false'::jsonb)$$,
   '42501', null, 'the worker cannot write company_engine_overrides');
+select lives_ok($$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c1', 'a0000000-0000-4000-8000-000000000003', 'playbook_gap', 'worker_topic', 'Worker gap?')$$,
+  'the worker inserts intelligence_observations for its own call');
+select throws_ok($$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c2', 'a0000000-0000-4000-8000-000000000004', 'playbook_gap', 'other_worker_topic', 'Other call?')$$,
+  '42501', null, 'the worker cannot insert intelligence_observations for another call');
 reset role;
 select is((select count(*)::int from public.outbox where kind = 'escalation_email'), 3, 'one manager email queued per escalation');
 

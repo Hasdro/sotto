@@ -416,3 +416,263 @@ def test_coaching_team_scope_and_feature_gate_and_no_rep_rankings(
         ).status_code
         == 403
     )
+
+
+def test_security_and_tenancy_hardening_edge_cases(
+    owner: TestClient, sign_up: SignUp, store: CloudStore
+) -> None:
+    s = sign_up("SecIntelCo", "admin@secintel.test")
+    cid = s["company"]["id"]
+    assert (
+        owner.patch(
+            f"/api/owner/companies/{cid}",
+            json={"plan": "team", "seats": 10},
+            headers=H,
+        ).status_code
+        == 200
+    )
+    client = owner
+    h = s["auth"]
+    mgr_id, mgr_h = _add_member(client, h, "mgr@secintel.test", "manager")
+    mgr2_id, mgr2_h = _add_member(client, h, "mgr2@secintel.test", "manager")
+    ag1_id, ag1_h = _add_member(client, h, "ag1@secintel.test", "agent")
+    _ag2_id, ag2_h = _add_member(client, h, "ag2@secintel.test", "agent")
+
+    # 1) Manager without team assignment initially only sees agents+self (never admin calls).
+    for i in range(3):
+        adm_cid = f"adm-{i}"
+        _start_call(client, h, adm_cid)
+        assert (
+            client.post(
+                "/api/v1/intelligence/signals",
+                json={
+                    "call_id": adm_cid,
+                    "playbook_gaps": [
+                        {
+                            "scrubbed_question": "Admin confidential question?",
+                            "confidence": 0.9,
+                            "confirmed": True,
+                        }
+                    ],
+                },
+                headers=h,
+            ).status_code
+            == 200
+        )
+    mgr_no_team = client.get("/api/v1/intelligence", headers=mgr_h).json()
+    assert all(
+        "Admin confidential" not in g["canonical_title"] for g in mgr_no_team["playbook_gaps"]
+    )
+
+    # Assign ag1 -> mgr_id; now mgr2 (unassigned while coaching_team exists) sees only self.
+    assert (
+        client.put(
+            f"/api/v1/coaching/team/{mgr_id}", json={"agents": [ag1_id]}, headers=h
+        ).status_code
+        == 200
+    )
+    assert mgr2_id != mgr_id
+    for i in range(3):
+        _start_call(client, ag1_h, f"m1-{i}")
+        client.post(
+            "/api/v1/intelligence/signals",
+            json={
+                "call_id": f"m1-{i}",
+                "objection_clusters": [
+                    {
+                        "theme": "Shared pricing concern",
+                        "scrubbed_phrase": "Budget constraint",
+                        "confidence": 0.9,
+                        "confirmed": True,
+                    }
+                ],
+            },
+            headers=ag1_h,
+        )
+    for i in range(4):
+        _start_call(client, ag2_h, f"m2-{i}")
+        client.post(
+            "/api/v1/intelligence/signals",
+            json={
+                "call_id": f"m2-{i}",
+                "objection_clusters": [
+                    {
+                        "theme": "Shared pricing concern",
+                        "scrubbed_phrase": "Budget too high",
+                        "confidence": 0.9,
+                        "confirmed": True,
+                    }
+                ]
+                if i == 0
+                else [
+                    {
+                        "theme": "Other team exclusive topic",
+                        "scrubbed_phrase": "Team 2 only",
+                        "confidence": 0.9,
+                        "confirmed": True,
+                    }
+                ],
+            },
+            headers=ag2_h,
+        )
+    mgr2_intel = client.get("/api/v1/intelligence", headers=mgr2_h).json()
+    assert mgr2_intel["summary"]["confirmed_trends_count"] == 0
+
+    adm_intel = client.get("/api/v1/intelligence", headers=h).json()
+    shared_c = next(
+        o for o in adm_intel["objections"] if o["canonical_title"] == "Shared pricing concern"
+    )
+    team2_c = next(
+        o for o in adm_intel["objections"] if o["canonical_title"] == "Other team exclusive topic"
+    )
+
+    # Team-scoped manager gets 404 on out-of-team add/dismiss, and 403 on multi-team dismiss.
+    assert (
+        client.post(
+            f"/api/v1/intelligence/clusters/{team2_c['id']}/add-to-playbook",
+            json={"question": "Out of scope?", "answer": "No."},
+            headers=mgr_h,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/v1/intelligence/clusters/{team2_c['id']}/dismiss",
+            json={},
+            headers=mgr_h,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/v1/intelligence/clusters/{shared_c['id']}/dismiss",
+            json={},
+            headers=mgr_h,
+        ).status_code
+        == 403
+    )
+
+    # 2) Non-finite min_confidence & bad JSON & role order checks
+    assert client.get("/api/v1/intelligence?min_confidence=nan", headers=h).status_code == 400
+    assert client.get("/api/v1/intelligence?min_confidence=inf", headers=h).status_code == 400
+    assert (
+        client.post(
+            f"/api/v1/intelligence/clusters/{shared_c['id']}/add-to-playbook",
+            content=b"{bad json",
+            headers={**ag1_h, "content-type": "application/json"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"/api/v1/intelligence/clusters/{shared_c['id']}/add-to-playbook",
+            content=b"{bad json",
+            headers={**h, "content-type": "application/json"},
+        ).status_code
+        == 400
+    )
+
+    # 3) Empty-token topic_key collision merges cleanly without IntegrityError
+    for i in range(3):
+        et_cid = f"empty-tok-{i}"
+        _start_call(client, ag1_h, et_cid)
+        r = client.post(
+            "/api/v1/intelligence/signals",
+            json={
+                "call_id": et_cid,
+                "playbook_gaps": [
+                    {"scrubbed_question": "?! ???", "confidence": 0.9, "confirmed": True}
+                ],
+            },
+            headers=ag1_h,
+        )
+        assert r.status_code == 200, r.text
+
+    # 4) Extended PII scrubbing: SSN, UAE EID, Amex, unspaced/Arabic currency, Arabic honorific,
+    #    and call contact_json name, plus allowlist/scrubbed source & >40 combined cap.
+    import time
+
+    pii_cid = "pii-ext-1"
+    r_usage = client.post(
+        "/api/v1/usage",
+        json={
+            "call_id": pii_cid,
+            "started_at": int(time.time() * 1000),
+            "duration_s": 60,
+            "cards": 1,
+            "playbook_cards": 0,
+            "ai_cards": 1,
+            "holding_lines": 0,
+            "escalations": 0,
+            "contact": {"name": "Fatima Almansoor"},
+        },
+        headers=ag2_h,
+    )
+    assert r_usage.status_code == 200, r_usage.text
+    r_pii = client.post(
+        "/api/v1/intelligence/signals",
+        json={
+            "call_id": pii_cid,
+            "objection_clusters": [
+                {
+                    "theme": "SSN 123-45-6789 EID 784-1990-1234567-1 Amex 3782 822463 10005",
+                    "scrubbed_phrase": (
+                        "Fatima Almansoor offered AED5000 or 5000 \u062f\u0631\u0647\u0645 via "
+                        "\u0627\u0644\u0633\u064a\u062f "
+                        "\u0623\u062d\u0645\u062f \u0639\u0644\u064a"
+                    ),
+                    "source": "BAD<script>",
+                    "confidence": 0.9,
+                    "confirmed": True,
+                }
+            ],
+        },
+        headers=ag2_h,
+    )
+    assert r_pii.status_code == 200, r_pii.text
+    obs_rows = store._q(
+        "SELECT title, scrubbed_text, source FROM intelligence_observations WHERE call_id = ?",
+        (pii_cid,),
+    )
+    blob = str(obs_rows)
+    for leaked in (
+        "123-45-6789",
+        "784-1990-1234567-1",
+        "3782 822463 10005",
+        "AED5000",
+        "5000 \u062f\u0631\u0647\u0645",
+        "Fatima Almansoor",
+        "\u0623\u062d\u0645\u062f \u0639\u0644\u064a",
+        "<script>",
+    ):
+        assert leaked not in blob
+
+    # Combined total > 40 signals rejected 400
+    assert (
+        client.post(
+            "/api/v1/intelligence/signals",
+            json={
+                "call_id": pii_cid,
+                "objection_clusters": [{"theme": f"t{i}"} for i in range(15)],
+                "recurring_questions": [{"scrubbed_question": f"q{i}"} for i in range(15)],
+                "playbook_gaps": [{"scrubbed_question": f"g{i}"} for i in range(15)],
+            },
+            headers=ag2_h,
+        ).status_code
+        == 400
+    )
+
+    # 5) RateLimit enforces 429 after 35 submissions per user
+    _start_call(client, mgr2_h, "rl-call")
+    statuses = [
+        client.post(
+            "/api/v1/intelligence/signals",
+            json={
+                "call_id": "rl-call",
+                "objection_clusters": [{"theme": "Rate limit probe"}],
+            },
+            headers=mgr2_h,
+        ).status_code
+        for _ in range(37)
+    ]
+    assert 429 in statuses

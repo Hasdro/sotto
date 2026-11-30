@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -36,6 +37,8 @@ def _float_param(request: Request, name: str, *, lo: float, hi: float) -> float 
         val = float(raw)
     except ValueError as err:
         raise CloudError("invalid", f"{name} must be a number") from err
+    if not math.isfinite(val):
+        raise CloudError("invalid", f"{name} must be a finite number")
     return max(lo, min(val, hi))
 
 
@@ -45,12 +48,15 @@ def make_routes(
     app_route: Callable[[Inner], Handler],
     body: Callable[[Request], Awaitable[dict[str, Any]]],
     ip_of: Callable[[Request], str],
+    signal_limit: Callable[[str], bool] | None = None,
 ) -> list[Route]:
     """Build `/api/v1/intelligence*` tenant-isolated routes."""
     api = "/api/v1/intelligence"
 
     @app_route
     async def signals_post(request: Request, who: Principal) -> Response:
+        if signal_limit is not None and not signal_limit(f"{who.company}:{who.user_id}"):
+            raise CloudError("rate_limited", "too many intelligence submissions; slow down")
         return JSONResponse(
             intel.ingest_signals(who, await body(request)),
             headers=NO_STORE,
@@ -79,8 +85,9 @@ def make_routes(
 
     @app_route
     async def cluster_add_to_playbook(request: Request, who: Principal) -> Response:
-        raw = await request.body()
-        payload: dict[str, Any] = await body(request) if raw else {}
+        who.require("admin", "manager")
+        intel.s.require_feature(who, "company_intelligence")
+        payload = await body(request)
         return JSONResponse(
             intel.add_to_playbook(
                 who,

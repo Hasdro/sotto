@@ -1933,8 +1933,20 @@ function companyEngineInput(s) {
   const inp = h("input", attrs);
   return {
     el: inp,
-    read: () => (s.value_type === "integer" ? Number.parseInt(inp.value, 10) : Number(inp.value)),
+    read: () => {
+      const val = Number(inp.value);
+      return Number.isNaN(val) ? inp.value : val;
+    },
   };
+}
+
+async function refreshCompanyAudit() {
+  try {
+    c = await api(`/api/owner/companies/${encodeURIComponent(id)}`);
+    renderAudit();
+  } catch {
+    // Non-fatal: keep existing audit entries if company refresh fails.
+  }
 }
 
 async function loadEngineConfig() {
@@ -1987,6 +1999,7 @@ function renderEngineConfig(data) {
                   body: { [s.key]: ctrl.read() },
                 },
               );
+              await refreshCompanyAudit();
               renderEngineConfig(next);
               toast(`Saved ${s.key}`);
             } catch (err) {
@@ -2008,6 +2021,7 @@ function renderEngineConfig(data) {
                 `/api/owner/companies/${encodeURIComponent(id)}/engine-config/${encodeURIComponent(s.key)}`,
                 { method: "DELETE" },
               );
+              await refreshCompanyAudit();
               renderEngineConfig(next);
               toast(`Reset ${s.key} to platform default`);
             } catch (err) {
@@ -2094,6 +2108,7 @@ function renderEngineConfig(data) {
             body: { [key]: integToggle.value === "true" },
           });
           integInput.value = "";
+          await refreshCompanyAudit();
           renderEngineConfig(next);
           toast(`Saved ${key}`);
         } catch (err) {
