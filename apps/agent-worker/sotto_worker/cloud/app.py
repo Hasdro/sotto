@@ -77,6 +77,7 @@ from sotto_worker.cloud.store import CloudError, CloudStore, Principal, now_ms, 
 from sotto_worker.cloud.zoho import lookup as zoho_lookup
 from sotto_worker.cloud.zoho import routes as zoho_routes
 from sotto_worker.cloud.zoho import webhooks as zoho_webhooks
+from sotto_worker.company import empty_dna, format_company_dna
 from sotto_worker.contracts import LLMAdapter, LLMRequest, Message
 from sotto_worker.outbox import EmailMessage, EmailSender
 from sotto_worker.server.catalog import apply_overrides
@@ -1447,6 +1448,30 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             ]
         return JSONResponse({"calls": calls})
 
+    def _company_dna_payload(who: Principal, fields: dict[str, str] | None = None) -> dict[str, Any]:
+        ai_state = store.feature_state(who, "ai_knowledge")
+        ai_enabled = ai_state.state == "available"
+        dna_fields = (fields if fields is not None else store.dna(who.company)) if ai_enabled else empty_dna()
+        return {
+            **dna_fields,
+            "dna_fields": dna_fields,
+            "dna": format_company_dna(dna_fields) if ai_enabled else "",
+            "ai_knowledge": ai_enabled,
+            "ai_knowledge_state": ai_state.out(),
+        }
+
+    @app_route
+    async def company_dna_get(_request: Request, who: Principal) -> Response:
+        who.require("admin")
+        return JSONResponse(_company_dna_payload(who), headers={"Cache-Control": "no-store"})
+
+    @app_route
+    async def company_dna_put(request: Request, who: Principal) -> Response:
+        who.require("admin")
+        store.require_feature(who, "ai_knowledge")
+        merged = store.set_dna(who, await body(request), ip=ip_of(request))
+        return JSONResponse(_company_dna_payload(who, merged), headers={"Cache-Control": "no-store"})
+
     @app_route
     async def settings_get(_request: Request, who: Principal) -> Response:
         who.require("admin")
@@ -2177,6 +2202,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         Route(f"{api}/calls/{{call_id}}/brief", call_brief_get),
         Route(f"{api}/recordings/{{call_id}}", recording_put, methods=["PUT"]),
         Route(f"{api}/recordings/{{call_id}}", recording_get),
+        Route(f"{api}/company/dna", company_dna_get),
+        Route(f"{api}/company/dna", company_dna_put, methods=["PUT"]),
         Route(f"{api}/company/settings", settings_get),
         Route(f"{api}/company/settings", settings_put, methods=["PUT"]),
         Route(f"{api}/playbook", playbook_get),
