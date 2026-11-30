@@ -1,11 +1,11 @@
 # Zero-Nonsense Intelligence — Execution Checklist & Resume State
 
 ## Resume Checkpoint
-- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence` (`5b04588`)
+- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence` (`ea735a6` + checkpoint)
 - **LAST_COMPLETED_SLICE:** `Wave 0 / Slice 1 (merged into phase9/zero-nonsense-intelligence @ 5b04588; tenancy-guardian PASS WITH NOTES + code-reviewer APPROVE)`
-- **OPEN_WORKTREES:** `Launching Wave 1 parallel streams (Child A, Child B, Child C)`
+- **OPEN_WORKTREES:** `None (Wave 1 A/B/C initial launch hit HTTP 429 individual quota limit on parallel inherit subagents; pruned clean worktrees at ea735a6 with zero lost work)`
 - **VERIFIED_CHECKS:** `pnpm gen` zero drift; `pnpm typecheck` clean (5 TS pkgs + mypy 276 files); `ruff` + `check-boundaries.sh` + `scripts/tests/run.sh` pass; `@sotto/shared` 29/29, `@sotto/engine` 77/77 (91.54% stmts / 81.05% branches), `@sotto/ui` 305/305, `@sotto/app` 728/728, `apps/agent-worker` 971/971 (90% coverage floors ok); `supabase test db` blocked local-only (no Docker/Postgres)
-- **NEXT_RESUME_ACTION:** Review and merge Wave 1 branches (`phase9/zni-wave1-backend`, `phase9/zni-wave1-prompts-py`, `phase9/zni-wave1-ts-engine`) sequentially after specialist reviews.
+- **NEXT_RESUME_ACTION:** Launch Wave 1 parallel/sequential child streams (`phase9/zni-wave1-backend`, `phase9/zni-wave1-prompts-py`, `phase9/zni-wave1-ts-engine`) from `phase9/zero-nonsense-intelligence` once quota resets or user specifies model/concurrency (`pro` / `flash` / sequential).
 
 ---
 
