@@ -146,3 +146,130 @@ def test_tenant_auth_research_covers_every_catalogue_vendor() -> None:
     for vendor, row in research.items():
         assert row["mode"] in ("short_token", "sub_key", "console_only", "none"), vendor
         assert row["source"].startswith("https://"), vendor
+
+
+def test_suggest_prompt_has_static_prefix_cache_split_and_four_verdicts() -> None:
+    meta, body = _split(SEED / "prompts" / "suggest.md")
+    assert meta["version"] >= 6
+    assert body.count("---turn---") == 1
+    prefix, _, turn = body.partition("---turn---")
+    expected_prefix_vars = {
+        "company.name",
+        "company.dna",
+        "company.override_prompt",
+        "agent.tone",
+        "company.tone",
+        "company.call_goal",
+        "agent.style_memory",
+        "tone.banned",
+        "call.game_plan",
+        "call.context_brief",
+    }
+    expected_turn_vars = {
+        "turn.kind",
+        "card.language",
+        "call.allowed_verdicts",
+        "call.state",
+        "playbook.match",
+        "call.recent_cards",
+        "transcript.last_60s",
+        "turn.text",
+    }
+    assert set(VARIABLE.findall(prefix)) == expected_prefix_vars
+    assert set(VARIABLE.findall(turn)) == expected_turn_vars
+    assert "company.context" not in meta["variables"]
+    for tag in (
+        "<company_dna>",
+        "<company_addendum>",
+        "<game_plan>",
+        "<call_context>",
+        "SKIP",
+        "SAY:",
+        "TIP:",
+        "WARNING:",
+        "NO_SAFE_ANSWER",
+        "Gulf Arabic",
+        "MSA",
+        "CRM",
+        "API",
+    ):
+        assert tag in prefix, tag
+    for tag in (
+        "<call_state>",
+        "<playbook>",
+        "<recent_cards>",
+        "<conversation>",
+        "<customer_turn>",
+    ):
+        assert tag in turn, tag
+
+
+def test_slice4_and_slice5_prompts_exist_and_follow_contracts() -> None:
+    keys = {p.stem for p in _prompt_files()}
+    assert {
+        "call_state",
+        "policy_watch",
+        "context_merge",
+        "company_dna_draft",
+        "intelligence_extract",
+        "review",
+        "followup",
+    } <= keys
+
+    cs_meta, cs_body = _split(SEED / "prompts" / "call_state.md")
+    assert cs_meta["version"] >= 2
+    for heading in (
+        "Stage",
+        "Customer Need & Pain",
+        "Qualification",
+        "Objections",
+        "Agent Promises",
+        "Next Sales Move",
+    ):
+        assert heading in cs_body
+    assert "[Confirmed]" in cs_body
+    assert "[Inferred]" in cs_body
+    assert "120" in cs_body
+
+    pw_meta, pw_body = _split(SEED / "prompts" / "policy_watch.md")
+    assert pw_meta["stage"] == "quality_judge"
+    assert pw_body.count("---turn---") == 1
+    assert "SAFE" in pw_body
+    assert "WARNING:" in pw_body
+
+    cm_meta, cm_body = _split(SEED / "prompts" / "context_merge.md")
+    assert cm_meta["stage"] == "context_merge"
+    assert "180" in cm_body
+
+    dna_meta, dna_body = _split(SEED / "prompts" / "company_dna_draft.md")
+    assert dna_meta["stage"] == "summary"
+    for field in (
+        "product_offer",
+        "target_buyer_icp",
+        "differentiators_proof",
+        "pricing_terms_bounds",
+        "never_promise_rules",
+        "default_call_goal",
+    ):
+        assert field in dna_body
+
+    ie_meta, ie_body = _split(SEED / "prompts" / "intelligence_extract.md")
+    assert ie_meta["stage"] in ("quality_judge", "summary")
+    for field in (
+        "objection_clusters",
+        "recurring_questions",
+        "missed_opportunities",
+        "playbook_gaps",
+        "confidence",
+    ):
+        assert field in ie_body
+
+    for key in ("review", "followup"):
+        meta, body = _split(SEED / "prompts" / f"{key}.md")
+        assert "company.dna" in meta["variables"]
+        assert "company.context" not in meta["variables"]
+        assert "{{company.dna}}" in body
+
+    for retired in ("crm_brief", "learned_instructions"):
+        meta, _ = _split(SEED / "prompts" / f"{retired}.md")
+        assert "retired" in meta["description"].lower()
