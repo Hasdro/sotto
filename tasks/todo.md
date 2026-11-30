@@ -10,14 +10,14 @@
 ---
 
 ## Wave 0 — Slice 1: Governance ADRs, Schemas, Migration & Shared Protocol
-**Owner:** Child 0 (`phase9/zni-wave0-slice1`) | **Status:** `[~] ready to dispatch`
-- [ ] Record ADRs `D-138`, `D-139`, `D-140`, `D-141` in `docs/DECISIONS.md`
-- [ ] Update `packages/shared/src/card.ts` (`CardMessage.presentation`) + `ContextSource` schema/types + regenerate (`pnpm gen` -> schema, `sotto_worker/protocol/card.py`, engine fixtures, zero drift)
-- [ ] Add SQLite + Supabase migrations/RLS tests for `company_dna`, enriched `playbook` (`details`, `follow_up`, `kind`), `platform_engine_config`, `company_engine_overrides`, and structured `audit` diffs (`previous_value`, `new_value`, `setting_key`)
-- [ ] Implement idempotent `migrate_legacy_context()` (preserving `company_settings["context"]` & `text_defaults["call_goal"]` + retiring `context` without silent data loss)
-- [ ] Update `bundle.py` (`CLIENT_STAGES`, `build_bundle()` DNA + `engine_config` + `company_addendum`, respecting `ai_knowledge` flag), `company.py`, `cloud/app.py` (`needed_keys`), and `packages/engine/src/types.ts`
-- [ ] Tests: `test_isolation.py`, migration preservation tests, `test_card_protocol.py`, `pnpm gen` drift check, `pnpm typecheck`
-- [ ] Specialist Reviews before merge: `tenancy-guardian` + `code-reviewer`
+**Owner:** Child 0 (`phase9/zni-wave0-slice1`) | **Status:** `[x] review fixes complete (ready for final merge)`
+- [x] Record ADRs `D-138`, `D-139`, `D-140`, `D-141` in `docs/DECISIONS.md` and update `docs/ARCHITECTURE.md` §3 tenant/global table registry
+- [x] Update `packages/shared/src/card.ts` (`CardMessage.presentation`) + `packages/shared/src/context.ts` (`ContextSource` + lowercase integration pattern) + regenerate (`pnpm gen` -> schema, `sotto_worker/protocol/card.py`, `packages/engine/src/__tests__/bundle.json`, zero drift)
+- [x] Add SQLite (`cloud/store.py`) + Supabase (`supabase/migrations/20261130000000_company_dna_and_engine_config.sql` + `supabase/tests/rls_isolation.test.sql` 332 assertions, local-only until Docker/pgTAP) for `company_dna`, enriched `playbook` (`details`, `follow_up`, `kind`), `platform_engine_config`, `company_engine_overrides`, and structured `audit` diffs (`previous_value`, `new_value`, `setting_key`)
+- [x] Implement idempotent `migrate_legacy_context()` (preserving `company_settings["context"]` & `text_defaults["call_goal"]`, non-resurrecting `dna_row()` semantics on cleared legacy context, + retiring `context` in `RETIRED_SETTINGS` with transitional read/write-through compatibility)
+- [x] Update `bundle.py` (`CLIENT_STAGES` via `company.py` shared `base_stage_params`, `build_bundle()` DNA + `engine_config` + `company_addendum` defaulting unset `prompt_mode` to `inherit`, respecting `ai_knowledge`), `company.py`, `cloud/app.py` (`needed_keys`, `settings_put`), and `packages/engine/src/types.ts`
+- [x] Specialist review fixes (`tenancy-guardian` + `code-reviewer`): `prompt_mode` `"inherit"` default, cleared `legacy_migrated_context` non-resurrection, `owner.dna.updated` audit split, `settings_put` feature gate, shared `stage_params` helper, Supabase `id`/`created_at`/`dna_read`/`app.audit()`/`btrim` fixes + 10 extra pgTAP/SQLite isolation tests
+- [x] Tests: `test_isolation.py`, `test_dna_migration.py`, `test_company.py`, `test_card_protocol.py`, `@sotto/shared` (29), `@sotto/engine` (77), `apps/agent-worker` (971, 90% coverage floors ok), `scripts/tests/run.sh`, `pnpm typecheck`, `ruff` + scoped `biome` + `check-boundaries`, `pnpm gen` drift check
 - [ ] Merged into `phase9/zero-nonsense-intelligence` + checkpoint updated
 
 ---

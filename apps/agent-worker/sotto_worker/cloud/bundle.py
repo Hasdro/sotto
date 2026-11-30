@@ -8,13 +8,24 @@ Built from the same seed files the Python worker uses, so both engines share one
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from sotto_worker.company import CompanyProfile
+from sotto_worker.company import (
+    CLIENT_STAGES as CLIENT_STAGES,
+)
+from sotto_worker.company import (
+    CompanyProfile,
+    base_stage_params,
+    default_engine_config,
+    empty_dna,
+    format_company_dna,
+    normalize_dna,
+)
 from sotto_worker.playbook import PlaybookIndex
 from sotto_worker.router import RoutingConfig
 from sotto_worker.runtime import SEED
@@ -22,7 +33,6 @@ from sotto_worker.scenarios import Scenario, load_all
 from sotto_worker.server.catalog import Catalog, apply_overrides
 
 BUNDLE_VERSION = 1
-CLIENT_STAGES = ("stt", "stt_backup", "suggest", "suggest_backup", "summary")
 
 
 @dataclass(frozen=True)
@@ -113,6 +123,9 @@ def build_bundle(
     prompts: dict[str, dict[str, Any]] | None = None,
     demoted: dict[str, int] | None = None,
     local_model: dict[str, Any] | None = None,
+    dna: Mapping[str, Any] | None = None,
+    engine_config: Mapping[str, Any] | None = None,
+    company_addendum: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """`routes` are the effective choices (AGN's platform routes, plus the company's own under
     BYO). `prompts`: the effective prompt versions (DD-2); `demoted`: vendors demoted for
@@ -125,11 +138,38 @@ def build_bundle(
     routing = apply_overrides(seed.routing, seed.catalog, routes)
     profile = seed.demo_company if samples else seed.company
     card_language = settings.get("card_language", "en")
+
+    resolved_engine = (
+        {
+            "verdicts": dict(engine_config.get("verdicts") or {}),
+            "context_sources": dict(engine_config.get("context_sources") or {}),
+            "timing": dict(engine_config.get("timing") or {}),
+            "stage_params": {
+                k: dict(v) for k, v in (engine_config.get("stage_params") or {}).items()
+            },
+            "prompt_mode": dict(engine_config.get("prompt_mode") or {}),
+        }
+        if engine_config is not None
+        else default_engine_config()
+    )
+    stage_overrides: dict[str, dict[str, Any]] = resolved_engine["stage_params"]
+    if engine_config is None:
+        stage_overrides.update(base_stage_params(routing))
+
     stages: dict[str, dict[str, Any]] = {}
     for name, route in routing.stages.items():
         if name not in CLIENT_STAGES:
             continue
         entry = {k: v for k, v in dataclasses.asdict(route).items() if v not in (None, {})}
+        override = stage_overrides.get(name) or {}
+        if override.get("first_token_ms") is not None:
+            entry["first_token_ms"] = int(override["first_token_ms"])
+        merged_settings = dict(entry.get("settings") or {})
+        for k in ("temperature", "max_tokens", "reasoning_effort"):
+            if override.get(k) is not None:
+                merged_settings[k] = override[k]
+        if merged_settings:
+            entry["settings"] = merged_settings
         vendor = vendor_of(seed.catalog, route)
         if vendor is not None:
             entry["vendor"] = vendor
@@ -155,23 +195,55 @@ def build_bundle(
     own = [
         {
             "id": e["id"],
-            "kind": "faq",
+            "kind": str(e.get("kind") or "faq"),
             "question": e["question"],
             "short_answer": e["answer"],
-            "details": "",
-            "follow_up": "",
+            "details": str(e.get("details") or ""),
+            "follow_up": str(e.get("follow_up") or ""),
             "tags": e["tags"],
             "sample": False,
         }
         for e in own_playbook
     ]
+
+    legacy_setting_ctx = str(settings.get("context") or "").strip()
+    if dna is None:
+        dna_fields = empty_dna()
+        if legacy_setting_ctx:
+            dna_fields["differentiators_proof"] = legacy_setting_ctx
+            dna_fields["legacy_migrated_context"] = legacy_setting_ctx
+    else:
+        dna_fields = normalize_dna(dna)
+
+    formatted_dna = format_company_dna(dna_fields)
+    structured_non_legacy = any(
+        dna_fields[k]
+        for k in (
+            "product_offer",
+            "target_buyer_icp",
+            "pricing_terms_bounds",
+            "never_promise_rules",
+        )
+    ) or (
+        bool(dna_fields["differentiators_proof"])
+        and dna_fields["differentiators_proof"] != dna_fields["legacy_migrated_context"]
+    )
+    if dna is None:
+        transitional_context = legacy_setting_ctx
+    elif not structured_non_legacy and dna_fields["legacy_migrated_context"]:
+        transitional_context = dna_fields["legacy_migrated_context"]
+    else:
+        transitional_context = formatted_dna
+
     return {
         "v": BUNDLE_VERSION,
         "company": {
             "name": company_name,
             # The company's own tone and goal (Company defaults, ZC-11c), else the seed's.
             "tone": settings.get("tone") or profile.tone,
-            "call_goal": settings.get("call_goal") or profile.call_goal,
+            "call_goal": settings.get("call_goal")
+            or dna_fields["default_call_goal"]
+            or profile.call_goal,
             "holding_line": profile.holding_line,
             "escalation_label": profile.escalation_label,
             "card_language": card_language if card_language in ("en", "ar") else "auto",
@@ -179,7 +251,10 @@ def build_bundle(
             # D-062: a platform default from the seed, not a company setting.
             "agent_context": profile.agent_context,
             "backup_disabled": backup_off,
-            "context": settings.get("context", ""),
+            "dna": formatted_dna,
+            "dna_fields": dna_fields,
+            # Transitional alias until Wave 1/2 updates all prompt consumers to company.dna (D-138).
+            "context": transitional_context,
         },
         "stages": stages,
         # D-079: always empty — the client no longer shows model configuration.
@@ -189,6 +264,8 @@ def build_bundle(
             s.id: {"kind": s.kind, "label": s.label} for s in seed.catalog.stages.values()
         },
         "prompts": seed.prompts if prompts is None else prompts,
+        "engine_config": resolved_engine,
+        "company_addendum": dict(company_addendum) if company_addendum else {},
         "playbook": own + (seed.playbook if samples else []),
         "scenarios": seed.scenarios if samples else [],
         "practice": seed.practice,
