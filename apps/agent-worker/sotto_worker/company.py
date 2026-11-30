@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -15,6 +16,92 @@ from sotto_worker.router import CompanyRouting
 # not among them (D-062); backups are switched with `backup_allowed` (R2).
 COMPANY_SETTINGS = ("ai_answers_allowed", "card_language")
 PLATFORM_DEFAULTS = {"agent_context": True}
+
+DNA_FIELDS = (
+    "product_offer",
+    "target_buyer_icp",
+    "differentiators_proof",
+    "pricing_terms_bounds",
+    "never_promise_rules",
+    "default_call_goal",
+    "legacy_migrated_context",
+)
+
+_DNA_SECTIONS: tuple[tuple[str, str], ...] = (
+    ("product_offer", "What we sell"),
+    ("target_buyer_icp", "Target buyer & problems"),
+    ("differentiators_proof", "Differentiators & verified proof"),
+    ("pricing_terms_bounds", "Pricing, plans & bounds"),
+    ("never_promise_rules", "Never promise"),
+    ("default_call_goal", "Default call goal"),
+)
+
+DEFAULT_VERDICTS: dict[str, bool] = {
+    "skip": True,
+    "say": True,
+    "tip": True,
+    "warning": True,
+    "agent_policy_watch": True,
+    "no_safe_answer": True,
+}
+
+DEFAULT_CONTEXT_SOURCES: dict[str, bool] = {
+    "company_dna": True,
+    "playbook": True,
+    "call_state": True,
+    "agent_note": True,
+    "prior_calls": True,
+    "game_plan": True,
+    "crm:zoho": True,
+}
+
+DEFAULT_TIMING_MS: dict[str, int] = {
+    "complete_silence_ms": 350,
+    "mid_thought_silence_ms": 650,
+    "flush_after_ms": 1500,
+    "holding_at_ms": 1400,
+    "late_answer_until_ms": 5000,
+}
+
+PROMPT_MODES = ("inherit", "addendum", "replace")
+STAGE_PARAM_KEYS = ("temperature", "max_tokens", "reasoning_effort", "first_token_ms")
+
+
+def empty_dna() -> dict[str, str]:
+    """Return an empty structured Company DNA mapping."""
+    return dict.fromkeys(DNA_FIELDS, "")
+
+
+def normalize_dna(raw: Mapping[str, Any] | None) -> dict[str, str]:
+    """Coerce an arbitrary mapping into clean string DNA fields."""
+    out = empty_dna()
+    if not raw:
+        return out
+    for key in DNA_FIELDS:
+        val = raw.get(key)
+        out[key] = str(val).strip() if val is not None else ""
+    return out
+
+
+def format_company_dna(dna: Mapping[str, Any] | None) -> str:
+    """Format structured company DNA concisely, preserving legacy text without duplication."""
+    fields = normalize_dna(dna)
+    lines = [f"{label}: {fields[key]}" for key, label in _DNA_SECTIONS if fields[key]]
+    legacy = fields["legacy_migrated_context"]
+    if legacy and legacy != fields["differentiators_proof"]:
+        lines.append(f"Legacy context: {legacy}")
+    return "\n".join(lines)
+
+
+def default_engine_config() -> dict[str, Any]:
+    """Canonical platform defaults for the live AI & engine configuration (D-140)."""
+    return {
+        "verdicts": dict(DEFAULT_VERDICTS),
+        "context_sources": dict(DEFAULT_CONTEXT_SOURCES),
+        "timing": dict(DEFAULT_TIMING_MS),
+        "stage_params": {},
+        "prompt_mode": {},
+    }
 
 
 @dataclass(frozen=True)
@@ -33,7 +120,12 @@ class CompanyProfile:
     # the seed config, not a company setting (D-062): COMPANY_SETTINGS leaves it out.
     agent_context: bool = True
     backup_disabled: tuple[str, ...] = ()
-    context: str = ""  # company knowledge the AI reads (owner, 22 Oct 2026)
+    # Transitional alias for legacy callers until Wave 1/2 switches to dna (D-138).
+    context: str = ""
+    dna: str = ""
+    dna_fields: dict[str, str] = field(default_factory=empty_dna)
+    engine_config: dict[str, Any] = field(default_factory=default_engine_config)
+    company_addendum: dict[str, str] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -42,6 +134,8 @@ class CompanyProfile:
         known = {f.name for f in dataclasses.fields(cls)}
         data = {k: v for k, v in raw.items() if k in known}
         data["backup_disabled"] = tuple(raw.get("backup_disabled") or ())
+        if "dna_fields" in data:
+            data["dna_fields"] = normalize_dna(data["dna_fields"])
         data["extra"] = {k: v for k, v in raw.items() if k not in known}
         return cls(**data)
 

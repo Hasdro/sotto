@@ -17,6 +17,16 @@
    "ai_answers_allowed": true,
    "agent_context": true,
    "backup_disabled": [],
+   "dna": "",
+   "dna_fields": {
+    "product_offer": "",
+    "target_buyer_icp": "",
+    "differentiators_proof": "",
+    "pricing_terms_bounds": "",
+    "never_promise_rules": "",
+    "default_call_goal": "",
+    "legacy_migrated_context": ""
+   },
    "context": ""
   },
   "stages": {
@@ -65,6 +75,25 @@
     "base_url": "https://api.groq.com/openai/v1",
     "api_key_env": "GROQ_API_KEY",
     "vendor": "groq"
+   },
+   "call_state": {
+    "provider": "openai_compatible",
+    "model": "openai/gpt-oss-20b",
+    "settings": {
+     "max_tokens": 220,
+     "temperature": 0.1,
+     "reasoning_effort": "low"
+    },
+    "base_url": "https://api.groq.com/openai/v1",
+    "api_key_env": "GROQ_API_KEY",
+    "vendor": "groq"
+   },
+   "quality_judge": {
+    "provider": "openai_compatible",
+    "model": "gemini-2.5-flash",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "api_key_env": "GEMINI_API_KEY",
+    "vendor": "gemini"
    }
   },
   "overrides": [],
@@ -425,6 +454,56 @@
     "body": "Summarise this sales call for {{company.name}} in at most 6 short lines, in English:\n1. What the customer wants (product, size, budget, timing).\n2. Objections raised and how they were handled.\n3. Questions left open (include these escalations: {{call.escalations}}).\n4. Next step agreed, measured against the call goal: {{company.call_goal}}.\nNever invent facts that are not in the transcript.\n\nTranscript:\n{{call.transcript}}\n"
    }
   },
+  "engine_config": {
+   "verdicts": {
+    "skip": true,
+    "say": true,
+    "tip": true,
+    "warning": true,
+    "agent_policy_watch": true,
+    "no_safe_answer": true
+   },
+   "context_sources": {
+    "company_dna": true,
+    "playbook": true,
+    "call_state": true,
+    "agent_note": true,
+    "prior_calls": true,
+    "game_plan": true,
+    "crm:zoho": true
+   },
+   "timing": {
+    "complete_silence_ms": 350,
+    "mid_thought_silence_ms": 650,
+    "flush_after_ms": 1500,
+    "holding_at_ms": 1400,
+    "late_answer_until_ms": 5000
+   },
+   "stage_params": {
+    "suggest": {
+     "first_token_ms": 1150,
+     "temperature": 0.2,
+     "max_tokens": 300,
+     "reasoning_effort": "low"
+    },
+    "suggest_backup": {
+     "first_token_ms": 700,
+     "temperature": 0.2,
+     "max_tokens": 120,
+     "reasoning_effort": "none"
+    },
+    "summary": {
+     "reasoning_effort": "medium"
+    },
+    "call_state": {
+     "temperature": 0.1,
+     "max_tokens": 220,
+     "reasoning_effort": "low"
+    }
+   },
+   "prompt_mode": {}
+  },
+  "company_addendum": {},
   "playbook": [
    {
     "id": "faq.md#what-is-the-payment-plan",

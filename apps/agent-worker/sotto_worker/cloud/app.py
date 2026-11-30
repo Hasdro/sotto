@@ -1082,15 +1082,19 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
 
     def needed_keys(who: Principal) -> set[str]:
         """The model keys the company's current routes use. Speech keys never leave the server:
-        devices get short-lived tokens for them instead (security review H1). The after-call
-        model's key goes only to people who may review or draft follow-ups (D-036)."""
+        devices get short-lived tokens for them instead (security review H1). Feature-gated
+        live/after-call stage keys go only to people whose org/role may use them (D-036, D-140)."""
         cseed = platform.company_seed(store, seed, who.company)
         routing = apply_overrides(
             cseed.routing, cseed.catalog, platform.effective_routes(store, who.company)
         )
-        stages = ["suggest", "suggest_backup"]
+        stages = ["suggest", "suggest_backup", "context_merge"]
+        if store.feature_state(who, "call_state").state == "available":
+            stages.append("call_state")
         if any(store.feature_state(who, f).state == "available" for f in AFTER_CALL):
             stages.append("summary")
+        if store.feature_state(who, "call_review").state == "available":
+            stages.append("quality_judge")
         names: set[str] = set()
         for stage in stages:
             route = routing.stages.get(stage)
@@ -1107,7 +1111,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         company = store.company_row(who.company)
         state = plan_state(company, store.minutes_used(who.company), int(time.time() * 1000))
         settings = store.settings(who.company)
-        if not store.org_feature_on(who.company, "ai_knowledge"):
+        ai_knowledge_on = store.org_feature_on(who.company, "ai_knowledge")
+        if not ai_knowledge_on:
             settings.pop("context", None)  # D-036: the knowledge is withheld, not just hidden
         settings.update(store.text_defaults(who.company))  # ZC-11c tone and call goal
         local_dec = lm_mod.decide_live_route(store, who.company, who.user_id, kind="text")
@@ -1124,15 +1129,21 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             if local_dec.mode != "cloud"
             else None
         )
+        cseed = platform.company_seed(store, seed, who.company)
+        eff_routes = platform.effective_routes(store, who.company)
+        eff_routing = apply_overrides(cseed.routing, cseed.catalog, eff_routes)
         out = build_bundle(
-            platform.company_seed(store, seed, who.company),
+            cseed,
             company_name=str(company["name"]),
             settings=settings,
-            routes=platform.effective_routes(store, who.company),
+            routes=eff_routes,
             prompts=platform.effective_prompts(store, seed, who.company),
             demoted=platform.demotions(store),
             own_playbook=store.playbook(who.company),
             local_model=local_cfg,
+            dna=store.dna(who.company) if ai_knowledge_on else None,
+            engine_config=store.effective_engine_config(who.company, routing=eff_routing),
+            company_addendum=store.effective_company_addenda(who.company),
             keys=(
                 store.keys_for_call(
                     who,
@@ -1165,6 +1176,10 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             out["card_tone"] = None
         if store.feature_state(who, "call_state").state != "available":
             out["prompts"] = {k: v for k, v in dict(out["prompts"]).items() if k != "call_state"}
+            out["stages"] = {k: v for k, v in dict(out["stages"]).items() if k != "call_state"}
+            out["company_addendum"] = {
+                k: v for k, v in dict(out["company_addendum"]).items() if k != "call_state"
+            }
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     @app_route

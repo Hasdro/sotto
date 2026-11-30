@@ -3,6 +3,8 @@
  * own device. These types mirror sotto_worker.contracts and the management server's bundle.
  */
 
+export type { ContextSource, ContextSourceKind } from "@sotto/shared";
+
 export type Speaker = "customer" | "agent";
 
 export type TranscriptEvent = {
@@ -84,6 +86,50 @@ export type PromptRecord = {
   body: string;
 };
 
+export type CompanyDna = {
+  product_offer: string;
+  target_buyer_icp: string;
+  differentiators_proof: string;
+  pricing_terms_bounds: string;
+  never_promise_rules: string;
+  default_call_goal: string;
+  legacy_migrated_context: string;
+};
+
+export type EngineVerdictConfig = {
+  skip: boolean;
+  say: boolean;
+  tip: boolean;
+  warning: boolean;
+  agent_policy_watch: boolean;
+  no_safe_answer: boolean;
+};
+
+export type EngineTimingConfig = {
+  complete_silence_ms: number;
+  mid_thought_silence_ms: number;
+  flush_after_ms: number;
+  holding_at_ms: number;
+  late_answer_until_ms: number;
+};
+
+export type EngineStageParams = {
+  temperature?: number;
+  max_tokens?: number;
+  reasoning_effort?: string;
+  first_token_ms?: number;
+};
+
+export type PromptMode = "inherit" | "addendum" | "replace";
+
+export type EngineConfig = {
+  verdicts: EngineVerdictConfig;
+  context_sources: Record<string, boolean>;
+  timing: EngineTimingConfig;
+  stage_params: Record<string, EngineStageParams>;
+  prompt_mode?: Record<string, PromptMode>;
+};
+
 export type CompanyProfile = {
   name: string;
   tone: string;
@@ -94,7 +140,11 @@ export type CompanyProfile = {
   ai_answers_allowed: boolean;
   agent_context: boolean;
   backup_disabled: string[];
-  /** Company knowledge the AI reads on every card and review (owner, 22 Oct 2026). */
+  /** Structured company sales DNA formatted for prompt injection (D-138). */
+  dna?: string;
+  /** Structured company sales DNA fields (D-138). */
+  dna_fields?: CompanyDna;
+  /** Transitional compatibility alias until Wave 1/2 prompt consumers switch to `dna` (D-138). */
   context?: string;
 };
 
@@ -167,6 +217,10 @@ export type CallBundle = {
   game_plan?: string | null;
   /** L6 / D-096: per-user local model policy & routing decision for live calls. */
   local_model?: LocalModelBundleConfig | null;
+  /** D-140: resolved platform + per-company engine config (verdicts, sources, timing, stage_params). */
+  engine_config?: EngineConfig;
+  /** D-140: per-company prompt addenda keyed by prompt key (e.g. `suggest`). */
+  company_addendum?: Record<string, string>;
 };
 
 export function newId(): string {
