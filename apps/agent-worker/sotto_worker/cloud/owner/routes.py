@@ -588,7 +588,9 @@ def make_routes(
                 company_id=str(data["company_id"]) if data.get("company_id") else None,
                 scope=str(data["scope"]) if data.get("scope") else None,
                 body_override=str(data["body"]) if data.get("body") is not None else None,
-                addendum_override=str(data["addendum"]) if data.get("addendum") is not None else None,
+                addendum_override=str(data["addendum"])
+                if data.get("addendum") is not None
+                else None,
                 mode_override=str(data["mode"]) if data.get("mode") else None,
             ),
             headers=NO_STORE,
@@ -596,8 +598,8 @@ def make_routes(
 
     # --- Slice 2: owner platform engine defaults & per-company engine config ----------------------
     def _engine_changes(data: dict[str, Any]) -> dict[str, Any]:
-        raw = data.get("changes") if "changes" in data and isinstance(data["changes"], dict) else data
-        return dict(raw)
+        nested = data.get("changes")
+        return dict(nested) if isinstance(nested, dict) else dict(data)
 
     async def o_engine_defaults(_r: Request, _who: Principal) -> Response:
         return JSONResponse(platform.engine_defaults_out(store, seed), headers=NO_STORE)
@@ -617,7 +619,9 @@ def make_routes(
             name = integ.strip()
             if name:
                 extra.append(
-                    name if name.startswith("context_sources.") else f"context_sources.integration:{name}"
+                    name
+                    if name.startswith("context_sources.")
+                    else f"context_sources.integration:{name}"
                 )
         return extra
 

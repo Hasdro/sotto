@@ -51,9 +51,7 @@ def test_company_dna_crud_audit_and_immediate_bundle_reflection(
     assert bundle["company"]["call_goal"] == "Book technical site survey"
 
     # Audited with structured previous_value -> new_value
-    audits = [
-        a for a in store.owner_audit(cid) if a.get("setting_key") == "company_dna"
-    ]
+    audits = [a for a in store.owner_audit(cid) if a.get("setting_key") == "company_dna"]
     assert len(audits) == 1
     assert audits[0]["action"] == "dna.updated"
     assert audits[0]["previous_value"] is not None
@@ -83,18 +81,20 @@ def test_company_dna_respects_ai_knowledge_flag_and_admin_only_role(
             "/api/v1/auth/login", json={"email": f"{role}@gateco.test", "password": pw}
         ).json()["token"]
         rh = {"authorization": f"Bearer {tok}"}
-        client.post(
-            "/api/v1/auth/password", json={"current": pw, "new": PASSWORD}, headers=rh
-        )
+        client.post("/api/v1/auth/password", json={"current": pw, "new": PASSWORD}, headers=rh)
         assert client.get("/api/v1/company/dna", headers=rh).status_code == 403
         assert (
-            client.put("/api/v1/company/dna", json={"product_offer": "hack"}, headers=rh).status_code
+            client.put(
+                "/api/v1/company/dna", json={"product_offer": "hack"}, headers=rh
+            ).status_code
             == 403
         )
 
     # Disabling ai_knowledge withholds DNA fields on GET and blocks PUT (403 feature_unavailable)
     assert (
-        client.put("/api/v1/company/features/ai_knowledge", json={"enabled": False}, headers=h).status_code
+        client.put(
+            "/api/v1/company/features/ai_knowledge", json={"enabled": False}, headers=h
+        ).status_code
         == 200
     )
     g_off = client.get("/api/v1/company/dna", headers=h)

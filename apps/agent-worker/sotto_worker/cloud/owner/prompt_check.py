@@ -77,9 +77,13 @@ MOCK_VARIABLES: dict[str, str] = {
     "card.language": "English",
     "call.allowed_verdicts": "SKIP, SAY, TIP, WARNING, NO_SAFE_ANSWER",
     "call.state": "- Goal: evaluate CRM integration\n- Objections: none yet",
-    "playbook.match": "Q: What is the onboarding timeline?\nA: Standard onboarding takes two weeks.",
+    "playbook.match": (
+        "Q: What is the onboarding timeline?\nA: Standard onboarding takes two weeks."
+    ),
     "call.recent_cards": "(none yet)",
-    "transcript.last_60s": "Customer: Do you integrate with Zoho CRM?\nAgent: Yes, two-way sync is built in.",
+    "transcript.last_60s": (
+        "Customer: Do you integrate with Zoho CRM?\nAgent: Yes, two-way sync is built in."
+    ),
     "turn.text": "How long does onboarding take for a 20-seat team?",
     "company.context": "Enterprise B2B SaaS platform with two-week onboarding.",
     # Existing seed prompt variables across all stages

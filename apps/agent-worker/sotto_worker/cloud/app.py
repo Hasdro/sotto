@@ -50,6 +50,8 @@ from sotto_worker.cloud.export.routes import weekly_export_job
 from sotto_worker.cloud.features import FeatureUnavailable
 from sotto_worker.cloud.gallabox import routes as gallabox_routes
 from sotto_worker.cloud.gallabox import webhook as gallabox_webhook
+from sotto_worker.cloud.intelligence import IntelligenceStore
+from sotto_worker.cloud.intelligence import routes as intelligence_routes
 from sotto_worker.cloud.learning import routes as learning_routes
 from sotto_worker.cloud.learning.store import LearningStore
 from sotto_worker.cloud.mail import render_escalation, send_with_retries
@@ -257,6 +259,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     static_root = config.static_dir.resolve() if config.static_dir else None
     scheduler = Scheduler(store, clock=config.clock, log=config.log)
     coaching = CoachingStore(store)
+    intel = IntelligenceStore(store)
     card_tone = CardToneStore(store)
     memory = MemoryStore(store)
     memory_api.configure(memory)
@@ -1448,10 +1451,16 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             ]
         return JSONResponse({"calls": calls})
 
-    def _company_dna_payload(who: Principal, fields: dict[str, str] | None = None) -> dict[str, Any]:
+    def _company_dna_payload(
+        who: Principal, fields: dict[str, str] | None = None
+    ) -> dict[str, Any]:
         ai_state = store.feature_state(who, "ai_knowledge")
         ai_enabled = ai_state.state == "available"
-        dna_fields = (fields if fields is not None else store.dna(who.company)) if ai_enabled else empty_dna()
+        dna_fields = (
+            (fields if fields is not None else store.dna(who.company))
+            if ai_enabled
+            else empty_dna()
+        )
         return {
             **dna_fields,
             "dna_fields": dna_fields,
@@ -1470,7 +1479,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         who.require("admin")
         store.require_feature(who, "ai_knowledge")
         merged = store.set_dna(who, await body(request), ip=ip_of(request))
-        return JSONResponse(_company_dna_payload(who, merged), headers={"Cache-Control": "no-store"})
+        return JSONResponse(
+            _company_dna_payload(who, merged), headers={"Cache-Control": "no-store"}
+        )
 
     @app_route
     async def settings_get(_request: Request, who: Principal) -> Response:
@@ -2333,6 +2344,12 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             ip_of=ip_of,
             origin=config.public_origin or "http://localhost:8788",
             mailer=config.mailer,
+        ),
+        *intelligence_routes.make_routes(
+            intel=intel,
+            app_route=app_route,
+            body=body,
+            ip_of=ip_of,
         ),
         *memory_routes.make_routes(
             memory=memory,

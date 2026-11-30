@@ -632,9 +632,11 @@ class CloudStore:
         """T-079 tables (owner platform). On the first start after the upgrade, every company that
         already has its own keys or model routes keeps them working: BYO is switched on for it
         (D-059 BYO, so nothing a company set up stops working; the owner may switch it off)."""
+        from sotto_worker.cloud.intelligence.store import INTELLIGENCE_SCHEMA
         from sotto_worker.cloud.owner.platform import SCHEMA as PLATFORM_SCHEMA
 
         self._db.executescript(PLATFORM_SCHEMA)
+        self._db.executescript(INTELLIGENCE_SCHEMA)
         done = self._db.execute(
             "SELECT 1 FROM platform_settings WHERE key = 'byo_migrated'"
         ).fetchone()

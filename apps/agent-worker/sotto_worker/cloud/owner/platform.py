@@ -2127,7 +2127,11 @@ def _engine_key_meta(key: str) -> tuple[str, str, str, dict[str, Any] | None]:
         stage = parts[1] if len(parts) > 1 else ""
         param = parts[2] if len(parts) > 2 else ""
         bounds = _ENGINE_BOUNDS.get(f"stage_params.*.{param}")
-        vtype = "select" if param == "reasoning_effort" else ("number" if param == "temperature" else "integer")
+        vtype = (
+            "select"
+            if param == "reasoning_effort"
+            else ("number" if param == "temperature" else "integer")
+        )
         return ("stage_params", f"{stage} · {param}", vtype, bounds)
     if key.startswith("prompt_mode."):
         name = key.removeprefix("prompt_mode.")
@@ -2292,7 +2296,7 @@ def set_company_prompt_addendum(
     mode: object = None,
     ip: str = "",
 ) -> dict[str, Any]:
-    """Validate and save a per-company prompt addendum + mode (`addendum` | `inherit` | `replace`)."""
+    """Validate and save a per-company prompt addendum (`addendum` | `inherit` | `replace`)."""
     from sotto_worker.cloud.owner.prompt_check import allowed_variables_for
 
     _owner(owner)
@@ -2333,9 +2337,7 @@ def delete_company_prompt_addendum(
     if key not in seed.prompts:
         raise CloudError("not_found", "unknown prompt")
     store.company_row(company_id)
-    store.delete_company_engine_override(
-        owner, company_id, f"company_prompt_addendum.{key}", ip=ip
-    )
+    store.delete_company_engine_override(owner, company_id, f"company_prompt_addendum.{key}", ip=ip)
     store.delete_company_engine_override(owner, company_id, f"prompt_mode.{key}", ip=ip)
     return {"company_id": company_id, "key": key, "mode": "inherit", "addendum": ""}
 
@@ -2451,7 +2453,8 @@ def preview_prompt(
     if addendum_used:
         rendered_addendum = _render_safe(addendum_used).strip()
         compiled_system = (
-            f"{compiled_system}\n\n<company_instructions>\n{rendered_addendum}\n</company_instructions>"
+            f"{compiled_system}\n\n"
+            f"<company_instructions>\n{rendered_addendum}\n</company_instructions>"
         )
     compiled_user = _render_safe(turn_tpl).strip()
     return {

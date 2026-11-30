@@ -44,12 +44,17 @@ def test_decoupled_company_routing_uses_agn_key_unless_byo_has_own_key(
     assert b1["keys"]["GEMINI_API_KEY"] == PLAT_GEMINI
 
     # Turn BYO on WITHOUT a company GEMINI key -> still falls back to AGN platform key.
-    assert owner.put(f"/api/owner/companies/{cid}/byo", json={"enabled": True}, headers=H).status_code == 200
+    assert (
+        owner.put(f"/api/owner/companies/{cid}/byo", json={"enabled": True}, headers=H).status_code
+        == 200
+    )
     b2 = owner.get("/api/v1/bundle", headers=s["auth"]).json()
     assert b2["keys"]["GEMINI_API_KEY"] == PLAT_GEMINI
     routes_byo_no_key = owner.get(f"/api/owner/companies/{cid}/routes").json()
     assert (
-        next(st for st in routes_byo_no_key["stages"] if st["id"] == "suggest")["key_source"]["source"]
+        next(st for st in routes_byo_no_key["stages"] if st["id"] == "suggest")["key_source"][
+            "source"
+        ]
         == "platform"
     )
 
@@ -59,7 +64,9 @@ def test_decoupled_company_routing_uses_agn_key_unless_byo_has_own_key(
     assert b3["keys"]["GEMINI_API_KEY"] == COMP_GEMINI
     routes_byo_with_key = owner.get(f"/api/owner/companies/{cid}/routes").json()
     assert (
-        next(st for st in routes_byo_with_key["stages"] if st["id"] == "suggest")["key_source"]["source"]
+        next(st for st in routes_byo_with_key["stages"] if st["id"] == "suggest")["key_source"][
+            "source"
+        ]
         == "company"
     )
 
@@ -143,7 +150,9 @@ def test_owner_engine_defaults_and_strict_bounds_validation(
     assert bundle["engine_config"]["verdicts"]["tip"] is False
 
     # Audit row recorded
-    audits = [a for a in store.owner_audit() if a.get("setting_key") == "timing.complete_silence_ms"]
+    audits = [
+        a for a in store.owner_audit() if a.get("setting_key") == "timing.complete_silence_ms"
+    ]
     assert audits
     assert audits[0]["new_value"] == "150"
 
@@ -152,7 +161,9 @@ def test_owner_engine_defaults_and_strict_bounds_validation(
     owner.cookies.clear()
     assert owner.get("/api/owner/engine-defaults", headers=s["auth"]).status_code == 401
     assert (
-        owner.patch("/api/owner/engine-defaults", json={"verdicts.tip": True}, headers={**H, **s["auth"]}).status_code
+        owner.patch(
+            "/api/owner/engine-defaults", json={"verdicts.tip": True}, headers={**H, **s["auth"]}
+        ).status_code
         == 401
     )
     for k, v in jar.items():
@@ -296,12 +307,16 @@ def test_company_prompt_addendum_preview_and_prompt_audits(
     assert tested.status_code == 200, tested.text
     assert tested.json()["test"]["passed"] is True
     assert owner.post(f"/api/owner/prompts/{v2_id}/publish", json={}, headers=H).status_code == 200
-    assert owner.post(f"/api/owner/prompts/{v2_id}/unpublish", json={}, headers=H).status_code == 200
+    assert (
+        owner.post(f"/api/owner/prompts/{v2_id}/unpublish", json={}, headers=H).status_code == 200
+    )
 
     prompt_audits = [a for a in store.owner_audit() if a.get("setting_key") == "prompt.suggest"]
     actions = [a["action"] for a in prompt_audits]
     assert {"prompt.created", "prompt.published", "prompt.unpublished"} <= set(actions)
-    assert all(a["new_value"] is not None or a["action"] == "prompt.unpublished" for a in prompt_audits)
+    assert all(
+        a["new_value"] is not None or a["action"] == "prompt.unpublished" for a in prompt_audits
+    )
 
 
 def test_owner_console_pages_carry_live_ai_engine_and_prompt_studio_controls(

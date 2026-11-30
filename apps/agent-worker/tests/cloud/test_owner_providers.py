@@ -481,7 +481,10 @@ def test_custom_route_reaches_the_bundle_from_the_db(
     assert stage["api_key_env"] == "ENDPOINT_CUSTOMACMELLM_KEY"
     assert stage["vendor"] == pid
     # The key itself travels only through the keys allow-list, while BYO is on.
-    assert owner.put(f"/api/owner/companies/{cid}/byo", json={"enabled": True}, headers=H).status_code == 200
+    assert (
+        owner.put(f"/api/owner/companies/{cid}/byo", json={"enabled": True}, headers=H).status_code
+        == 200
+    )
     row = store._q("SELECT id, email, name FROM users WHERE company_id = ?", (cid,))[0]
     who = Principal(
         user_id=str(row["id"]),
@@ -494,7 +497,10 @@ def test_custom_route_reaches_the_bundle_from_the_db(
     assert store.keys_for_call(who, {"ENDPOINT_CUSTOMACMELLM_KEY"}) == {
         "ENDPOINT_CUSTOMACMELLM_KEY": CUSTOM_KEY
     }
-    assert owner.put(f"/api/owner/companies/{cid}/byo", json={"enabled": False}, headers=H).status_code == 200
+    assert (
+        owner.put(f"/api/owner/companies/{cid}/byo", json={"enabled": False}, headers=H).status_code
+        == 200
+    )
     assert store.keys_for_call(who, {"ENDPOINT_CUSTOMACMELLM_KEY"}) == {}
 
 
