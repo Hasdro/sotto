@@ -23,14 +23,30 @@ import json
 import re
 import secrets
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from sotto_worker.cloud import features
 from sotto_worker.cloud.bootstrap.store import SCHEMA as BOOTSTRAP_SCHEMA
 from sotto_worker.cloud.metering.store import SCHEMA as METERING_SCHEMA
 from sotto_worker.cloud.routing.store import SCHEMA as ROUTING_SCHEMA
-from sotto_worker.cloud.store import KEY_ENV, CloudError, Principal, now_ms
+from sotto_worker.cloud.store import (
+    _INTELLIGENCE_DEFAULTS,
+    KEY_ENV,
+    CloudError,
+    Principal,
+    now_ms,
+)
+from sotto_worker.company import (
+    CLIENT_LLM_STAGES,
+    DEFAULT_CONTEXT_SOURCES,
+    DEFAULT_TIMING_MS,
+    DEFAULT_VERDICTS,
+    PROMPT_MODES,
+    base_stage_params,
+    format_company_dna,
+)
+from sotto_worker.prompts.registry import VARIABLE
 from sotto_worker.server.vault import VaultError
 
 if TYPE_CHECKING:
@@ -540,6 +556,11 @@ def write_route(
         )
     t = now_ms()
     with store._tx() as db:
+        prev_row = db.execute(
+            "SELECT provider_id, model FROM platform_routes WHERE stage = ?",
+            (stage,),
+        ).fetchone()
+        prev_val = f"{prev_row['provider_id']}/{prev_row['model']}" if prev_row else None
         db.execute(
             "INSERT INTO platform_routes(stage, provider_id, model, updated_at) VALUES (?,?,?,?)"
             " ON CONFLICT(stage) DO UPDATE SET provider_id = excluded.provider_id,"
@@ -551,20 +572,43 @@ def write_route(
             " VALUES (?,?,?,?,?)",
             (stage, provider_id, model, t, actor.user_id if actor else None),
         )
-        store.audit(db, action, f"{stage}={provider_id}/{model}", actor=actor, ip=ip)
+        store.audit(
+            db,
+            action,
+            f"{stage}={provider_id}/{model}",
+            actor=actor,
+            ip=ip,
+            setting_key=f"route.{stage}",
+            previous_value=prev_val,
+            new_value=f"{provider_id}/{model}",
+        )
 
 
 def reset_route(store: CloudStore, owner: Principal, stage: str, *, ip: str) -> None:
     _owner(owner)
     t = now_ms()
     with store._tx() as db:
+        prev_row = db.execute(
+            "SELECT provider_id, model FROM platform_routes WHERE stage = ?",
+            (stage,),
+        ).fetchone()
+        prev_val = f"{prev_row['provider_id']}/{prev_row['model']}" if prev_row else None
         db.execute("DELETE FROM platform_routes WHERE stage = ?", (stage,))
         db.execute(
             "INSERT INTO platform_route_history(stage, provider_id, model, at, actor_id)"
             " VALUES (?,NULL,NULL,?,?)",
             (stage, t, owner.user_id),
         )
-        store.audit(db, "owner.route.reset", stage, actor=owner, ip=ip)
+        store.audit(
+            db,
+            "owner.route.reset",
+            stage,
+            actor=owner,
+            ip=ip,
+            setting_key=f"route.{stage}",
+            previous_value=prev_val,
+            new_value=None,
+        )
 
 
 def route_history(store: CloudStore, stage: str, limit: int = 20) -> list[dict[str, Any]]:
@@ -603,13 +647,12 @@ def rollback_route(
 
 
 def effective_routes(store: CloudStore, company_id: str) -> dict[str, tuple[str, str]]:
-    """Seed ← AGN's platform routes ← the company's own (only while AGN allows BYO)."""
+    """Seed ← AGN's platform routes ← canary ← company's own routes (independent of BYO, D-140)."""
     from sotto_worker.cloud.routing.store import canary_routes
 
     routes = platform_routes(store)
     routes.update(canary_routes(store, company_id))  # ZC-05: only AGN's demo org runs a canary
-    if byo_on(store, company_id):
-        routes.update(store.routes(company_id))
+    routes.update(store.routes(company_id))
     return routes
 
 
@@ -700,9 +743,9 @@ def set_company_route(
     *,
     ip: str,
 ) -> None:
-    """The vendor sets one company's route from the company profile. Setting a route also turns
-    BYO on for the company, so `effective_routes` applies it — the company's own keys pay for
-    its own model choice (D-079)."""
+    """The vendor sets one company's route from the company profile. Routing overrides are
+    decoupled from BYO billing: keys still come from AGN unless BYO is enabled and the company
+    supplied that provider's key (D-140)."""
     _owner(owner)
     store.company_row(company_id)
     catalog = company_catalog(store, seed, company_id)
@@ -714,6 +757,11 @@ def set_company_route(
             f"its last benchmark missed R1 (p95 {bench['p95_ms']} ms); benchmark it again first",
         )
     with store._tx() as db:
+        prev_row = db.execute(
+            "SELECT provider_id, model FROM company_routes WHERE company_id = ? AND stage = ?",
+            (company_id, stage),
+        ).fetchone()
+        prev_val = f"{prev_row['provider_id']}/{prev_row['model']}" if prev_row else None
         db.execute(
             "INSERT INTO company_routes(company_id, stage, provider_id, model, updated_at)"
             " VALUES (?,?,?,?,?) ON CONFLICT(company_id, stage) DO UPDATE SET"
@@ -728,9 +776,10 @@ def set_company_route(
             company_id=company_id,
             actor=owner,
             ip=ip,
+            setting_key=f"route.{stage}",
+            previous_value=prev_val,
+            new_value=f"{provider_id}/{model}",
         )
-    if not byo_on(store, company_id):
-        set_byo(store, owner, company_id, True, ip=ip)
 
 
 def reset_company_route(
@@ -740,11 +789,26 @@ def reset_company_route(
     _owner(owner)
     store.company_row(company_id)
     with store._tx() as db:
+        prev_row = db.execute(
+            "SELECT provider_id, model FROM company_routes WHERE company_id = ? AND stage = ?",
+            (company_id, stage),
+        ).fetchone()
+        prev_val = f"{prev_row['provider_id']}/{prev_row['model']}" if prev_row else None
         db.execute(
             "DELETE FROM company_routes WHERE company_id = ? AND stage = ?",
             (company_id, stage),
         )
-        store.audit(db, "owner.route.reset", stage, company_id=company_id, actor=owner, ip=ip)
+        store.audit(
+            db,
+            "owner.route.reset",
+            stage,
+            company_id=company_id,
+            actor=owner,
+            ip=ip,
+            setting_key=f"route.{stage}",
+            previous_value=prev_val,
+            new_value=None,
+        )
 
 
 def vendor_of(catalog: Catalog, route: StageRoute) -> str | None:
@@ -1579,9 +1643,8 @@ def create_version(
     note: object = "",
     ip: str,
 ) -> dict[str, Any]:
-    """A new draft. Variables must be ones the seed prompt already uses: an older app cannot
-    render a variable it does not know (D-037)."""
-    from sotto_worker.prompts.registry import VARIABLE
+    """A new draft. Variables must be declared in the seed prompt or platform allowlist."""
+    from sotto_worker.cloud.owner.prompt_check import allowed_variables_for
 
     if key not in seed.prompts:
         raise CloudError("not_found", "unknown prompt")
@@ -1592,7 +1655,7 @@ def create_version(
     text = str(body if body is not None else "").replace("\r\n", "\n").strip()
     if not 20 <= len(text) <= PROMPT_MAX_CHARS:
         raise CloudError("invalid", f"the prompt must be 20 to {PROMPT_MAX_CHARS} characters")
-    allowed = set(seed.prompts[key]["variables"])
+    allowed = allowed_variables_for(seed.prompts[key]["variables"])
     used = sorted(set(VARIABLE.findall(text)))
     unknown = [v for v in used if v not in allowed]
     if unknown:
@@ -1605,6 +1668,11 @@ def create_version(
         top = db.execute(
             "SELECT MAX(version) AS v FROM prompt_versions WHERE key = ? AND scope = ?"
             " AND scope_id = ? AND company_id IS ?",
+            (key, scope, stored_id, stored_company),
+        ).fetchone()
+        prev_pub = db.execute(
+            "SELECT version FROM prompt_versions WHERE key = ? AND scope = ?"
+            " AND scope_id = ? AND company_id IS ? AND status = 'published'",
             (key, scope, stored_id, stored_company),
         ).fetchone()
         version = max(int(top["v"] or 0), int(seed.prompts[key]["version"])) + 1
@@ -1633,6 +1701,9 @@ def create_version(
             company_id=stored_company,
             actor=who,
             ip=ip,
+            setting_key=f"prompt.{key}",
+            previous_value=f"v{int(prev_pub['version'])} ({scope})" if prev_pub else None,
+            new_value=f"v{version} ({scope}) [draft]",
         )
     return _get_version(store, who, vid)
 
@@ -1669,6 +1740,11 @@ def publish_version(
         raise CloudError("untested", "this version failed its test; fix it and test again")
     t = now_ms()
     with store._tx() as db:
+        prev_pub = db.execute(
+            "SELECT version FROM prompt_versions WHERE key = ? AND scope = ?"
+            " AND scope_id = ? AND company_id IS ? AND status = 'published'",
+            (v["key"], v["scope"], v["scope_id"] or "", v["company_id"]),
+        ).fetchone()
         db.execute(
             "UPDATE prompt_versions SET status = 'retired' WHERE key = ? AND scope = ?"
             " AND scope_id = ? AND company_id IS ? AND status = 'published'",
@@ -1685,6 +1761,9 @@ def publish_version(
             company_id=v["company_id"],
             actor=who,
             ip=ip,
+            setting_key=f"prompt.{v['key']}",
+            previous_value=f"v{int(prev_pub['version'])} ({v['scope']})" if prev_pub else None,
+            new_value=f"v{v['version']} ({v['scope']})",
         )
     return _get_version(store, who, version_id)
 
@@ -1695,6 +1774,11 @@ def unpublish_slot(
     """Back to the level above (seed or platform) for this slot: rollback past the first version."""
     v = _get_version(store, who, version_id)
     with store._tx() as db:
+        prev_pub = db.execute(
+            "SELECT version FROM prompt_versions WHERE key = ? AND scope = ?"
+            " AND scope_id = ? AND company_id IS ? AND status = 'published'",
+            (v["key"], v["scope"], v["scope_id"] or "", v["company_id"]),
+        ).fetchone()
         db.execute(
             "UPDATE prompt_versions SET status = 'retired' WHERE key = ? AND scope = ?"
             " AND scope_id = ? AND company_id IS ? AND status = 'published'",
@@ -1707,6 +1791,9 @@ def unpublish_slot(
             company_id=v["company_id"],
             actor=who,
             ip=ip,
+            setting_key=f"prompt.{v['key']}",
+            previous_value=f"v{int(prev_pub['version'])} ({v['scope']})" if prev_pub else None,
+            new_value=None,
         )
     return _get_version(store, who, version_id)
 
@@ -1721,7 +1808,8 @@ def effective_prompts(
 ) -> dict[str, dict[str, Any]]:
     """The prompts a call uses: seed, then platform, company, team and campaign published
     versions, the most specific winning (R6). Company levels apply only while BYO is on, or when
-    AGN wrote them (owner-only overrides, D-059)."""
+    AGN wrote them (owner-only overrides, D-059). When `prompt_mode.<key>` is `addendum`,
+    company-scope full override is skipped so platform prompt updates keep applying."""
     rows = store._q(
         "SELECT p.*, u.role AS author_role FROM prompt_versions p"
         " LEFT JOIN users u ON u.id = p.created_by"
@@ -1729,6 +1817,11 @@ def effective_prompts(
         (company_id,),
     )
     byo = byo_on(store, company_id)
+    modes = {
+        k.removeprefix("prompt_mode."): str(v)
+        for k, v in store.company_engine_overrides(company_id).items()
+        if k.startswith("prompt_mode.")
+    }
     wanted = {
         ("platform", ""): 0,
         ("company", company_id): 1,
@@ -1739,6 +1832,8 @@ def effective_prompts(
     for r in rows:
         rank = wanted.get((str(r["scope"]), str(r["scope_id"])))
         if rank is None:
+            continue
+        if rank == 1 and modes.get(str(r["key"])) == "addendum":
             continue
         if rank > 0 and r["author_role"] != "owner" and not byo:
             continue  # a company's own version stops applying when AGN switches BYO off
@@ -1997,3 +2092,375 @@ def signups(store: CloudStore) -> list[dict[str, Any]]:
         }
         for r in rows
     ]
+
+
+# --- Slice 2: platform engine defaults, per-company engine config, prompt addendum & preview ------
+_ENGINE_BOUNDS: dict[str, dict[str, Any]] = {
+    "timing.complete_silence_ms": {"min": 150, "max": 1500, "step": 10},
+    "timing.mid_thought_silence_ms": {"min": 250, "max": 3000, "step": 25},
+    "timing.flush_after_ms": {"min": 500, "max": 5000, "step": 50},
+    "timing.holding_at_ms": {"min": 500, "max": 5000, "step": 50},
+    "timing.late_answer_until_ms": {"min": 1000, "max": 15000, "step": 100},
+    "stage_params.*.temperature": {"min": 0.0, "max": 1.5, "step": 0.05},
+    "stage_params.*.max_tokens": {"min": 16, "max": 4096, "step": 16},
+    "stage_params.*.first_token_ms": {"min": 200, "max": 5000, "step": 50},
+    "intelligence.min_calls": {"min": 1, "max": 50, "step": 1},
+    "intelligence.min_confidence": {"min": 0.0, "max": 1.0, "step": 0.05},
+}
+
+_STAGE_PARAM_ORDER = ("temperature", "max_tokens", "first_token_ms")
+
+
+def _engine_key_meta(key: str) -> tuple[str, str, str, dict[str, Any] | None]:
+    """Return (category, label, value_type, bounds) for an engine config leaf key."""
+    if key.startswith("verdicts."):
+        name = key.removeprefix("verdicts.")
+        return ("verdicts", name.replace("_", " "), "boolean", None)
+    if key.startswith("context_sources."):
+        name = key.removeprefix("context_sources.")
+        return ("context_sources", name.replace("_", " "), "boolean", None)
+    if key.startswith("timing."):
+        name = key.removeprefix("timing.")
+        return ("timing", name.replace("_", " "), "integer", _ENGINE_BOUNDS.get(key))
+    if key.startswith("stage_params."):
+        parts = key.split(".")
+        stage = parts[1] if len(parts) > 1 else ""
+        param = parts[2] if len(parts) > 2 else ""
+        bounds = _ENGINE_BOUNDS.get(f"stage_params.*.{param}")
+        vtype = "select" if param == "reasoning_effort" else ("number" if param == "temperature" else "integer")
+        return ("stage_params", f"{stage} · {param}", vtype, bounds)
+    if key.startswith("prompt_mode."):
+        name = key.removeprefix("prompt_mode.")
+        return ("prompt_mode", f"{name} prompt mode", "select", {"options": list(PROMPT_MODES)})
+    if key.startswith("company_prompt_addendum."):
+        name = key.removeprefix("company_prompt_addendum.")
+        return ("prompt_mode", f"{name} addendum", "text", None)
+    if key.startswith("intelligence."):
+        name = key.removeprefix("intelligence.")
+        vtype = "number" if name == "min_confidence" else "integer"
+        return ("intelligence", name.replace("_", " "), vtype, _ENGINE_BOUNDS.get(key))
+    return ("other", key, "text", None)
+
+
+def _ordered_engine_keys(
+    seed: Seed,
+    *,
+    platform_layer: Mapping[str, Any],
+    company_layer: Mapping[str, Any] | None = None,
+    extra_keys: Iterable[str] = (),
+    include_company_prompt_modes: bool = False,
+) -> list[str]:
+    keys: list[str] = [f"verdicts.{k}" for k in DEFAULT_VERDICTS]
+    keys.extend(f"context_sources.{k}" for k in DEFAULT_CONTEXT_SOURCES)
+    extra_sources = {
+        k
+        for k in (
+            *platform_layer.keys(),
+            *(company_layer.keys() if company_layer else ()),
+            *extra_keys,
+        )
+        if k.startswith("context_sources.") and k not in keys
+    }
+    keys.extend(sorted(extra_sources))
+    keys.extend(f"timing.{k}" for k in DEFAULT_TIMING_MS)
+    seed_stage_params = base_stage_params(seed.routing)
+    for stage in CLIENT_LLM_STAGES:
+        for param in _STAGE_PARAM_ORDER:
+            keys.append(f"stage_params.{stage}.{param}")
+        if (
+            "reasoning_effort" in seed_stage_params.get(stage, {})
+            or f"stage_params.{stage}.reasoning_effort" in platform_layer
+            or (company_layer and f"stage_params.{stage}.reasoning_effort" in company_layer)
+        ):
+            keys.append(f"stage_params.{stage}.reasoning_effort")
+    if include_company_prompt_modes:
+        for pkey in sorted(seed.prompts):
+            keys.append(f"prompt_mode.{pkey}")
+    keys.extend(f"intelligence.{k}" for k in _INTELLIGENCE_DEFAULTS)
+    return keys
+
+
+def engine_defaults_out(store: CloudStore, seed: Seed) -> dict[str, Any]:
+    """Return effective platform defaults (`verdicts`, `context_sources`, `timing`, `stage_params`,
+    `intelligence`) plus flat per-key setting rows for the Owner UI."""
+    plat = store.platform_engine_config()
+    plat_meta = store.platform_engine_metadata()
+    seed_stage_params = base_stage_params(seed.routing)
+    defaults: dict[str, Any] = {
+        "verdicts": dict(DEFAULT_VERDICTS),
+        "context_sources": dict(DEFAULT_CONTEXT_SOURCES),
+        "timing": dict(DEFAULT_TIMING_MS),
+        "stage_params": {st: dict(vals) for st, vals in seed_stage_params.items()},
+        "intelligence": dict(_INTELLIGENCE_DEFAULTS),
+    }
+    store._apply_engine_layer(defaults, plat)
+    for k, v in plat.items():
+        if k == "intelligence.min_calls":
+            defaults["intelligence"]["min_calls"] = int(v)
+        elif k == "intelligence.min_confidence":
+            defaults["intelligence"]["min_confidence"] = float(v)
+
+    settings: list[dict[str, Any]] = []
+    for key in _ordered_engine_keys(seed, platform_layer=plat):
+        category, label, vtype, bounds = _engine_key_meta(key)
+        default_val: Any = None
+        if key.startswith("verdicts."):
+            default_val = DEFAULT_VERDICTS.get(key.removeprefix("verdicts."))
+        elif key.startswith("context_sources."):
+            kind = key.removeprefix("context_sources.")
+            default_val = DEFAULT_CONTEXT_SOURCES.get(
+                kind, True if kind.startswith("integration:") else None
+            )
+        elif key.startswith("timing."):
+            default_val = DEFAULT_TIMING_MS.get(key.removeprefix("timing."))
+        elif key.startswith("stage_params."):
+            parts = key.split(".")
+            default_val = seed_stage_params.get(parts[1], {}).get(parts[2])
+        elif key.startswith("intelligence."):
+            default_val = _INTELLIGENCE_DEFAULTS.get(key.removeprefix("intelligence."))
+        eff_val = plat.get(key, default_val)
+        settings.append(
+            {
+                "key": key,
+                "category": category,
+                "label": label,
+                "value_type": vtype,
+                "bounds": bounds,
+                "effective_value": eff_val,
+                "default_value": default_val,
+                "source": "platform" if key in plat else "default",
+                "updated_at": plat_meta.get(key),
+            }
+        )
+    return {"defaults": defaults, "settings": settings}
+
+
+def resolved_company_engine_config(
+    store: CloudStore, seed: Seed, company_id: str, *, extra_keys: Iterable[str] = ()
+) -> dict[str, Any]:
+    """Resolve every engine setting for `company_id` with platform/company provenance."""
+    store.company_row(company_id)
+    plat = store.platform_engine_config()
+    plat_meta = store.platform_engine_metadata()
+    comp = store.company_engine_overrides(company_id)
+    comp_meta = store.company_engine_override_metadata(company_id)
+
+    rows: list[dict[str, Any]] = []
+    keys = _ordered_engine_keys(
+        seed,
+        platform_layer=plat,
+        company_layer=comp,
+        extra_keys=extra_keys,
+        include_company_prompt_modes=True,
+    )
+    for key in keys:
+        resolved = store.resolve_engine_key(company_id, key, routing=seed.routing)
+        category, label, vtype, bounds = _engine_key_meta(key)
+        is_company = resolved["source"] == "company"
+        c_meta = comp_meta.get(key, {})
+        rows.append(
+            {
+                "key": key,
+                "category": category,
+                "label": label,
+                "value_type": vtype,
+                "bounds": bounds,
+                "effective_value": resolved["effective_value"],
+                "platform_value": resolved["platform_value"],
+                "source": "company" if is_company else "platform",
+                "updated_at": c_meta.get("updated_at") if is_company else plat_meta.get(key),
+                "updated_by": (c_meta.get("updated_by") or "owner")
+                if is_company
+                else ("platform" if key in plat_meta else None),
+            }
+        )
+    return {
+        "company_id": company_id,
+        "settings": rows,
+        "effective": store.effective_engine_config(company_id, routing=seed.routing),
+    }
+
+
+def set_company_prompt_addendum(
+    store: CloudStore,
+    seed: Seed,
+    owner: Principal,
+    company_id: str,
+    *,
+    key: str,
+    addendum: object,
+    mode: object = None,
+    ip: str = "",
+) -> dict[str, Any]:
+    """Validate and save a per-company prompt addendum + mode (`addendum` | `inherit` | `replace`)."""
+    from sotto_worker.cloud.owner.prompt_check import allowed_variables_for
+
+    _owner(owner)
+    if key not in seed.prompts:
+        raise CloudError("not_found", "unknown prompt")
+    store.company_row(company_id)
+    text = str(addendum if addendum is not None else "").replace("\r\n", "\n").strip()
+    allowed = allowed_variables_for(seed.prompts[key]["variables"])
+    unknown = sorted({v for v in VARIABLE.findall(text) if v not in allowed})
+    if unknown:
+        raise CloudError("invalid", f"unknown variable(s): {', '.join(unknown)}")
+    target_mode = str(mode) if mode is not None else ("addendum" if text else "inherit")
+    if target_mode not in PROMPT_MODES:
+        raise CloudError("invalid", f"bad prompt mode {target_mode!r}")
+    store.set_company_engine_override(
+        owner,
+        company_id,
+        {
+            f"prompt_mode.{key}": target_mode,
+            f"company_prompt_addendum.{key}": text,
+        },
+        ip=ip,
+    )
+    return {"company_id": company_id, "key": key, "mode": target_mode, "addendum": text}
+
+
+def delete_company_prompt_addendum(
+    store: CloudStore,
+    seed: Seed,
+    owner: Principal,
+    company_id: str,
+    *,
+    key: str,
+    ip: str = "",
+) -> dict[str, Any]:
+    """Remove a company's prompt addendum and revert its prompt mode to `inherit`."""
+    _owner(owner)
+    if key not in seed.prompts:
+        raise CloudError("not_found", "unknown prompt")
+    store.company_row(company_id)
+    store.delete_company_engine_override(
+        owner, company_id, f"company_prompt_addendum.{key}", ip=ip
+    )
+    store.delete_company_engine_override(owner, company_id, f"prompt_mode.{key}", ip=ip)
+    return {"company_id": company_id, "key": key, "mode": "inherit", "addendum": ""}
+
+
+def _live_published_prompt(
+    store: CloudStore,
+    seed: Seed,
+    key: str,
+    *,
+    company_id: str | None,
+    mode: str,
+    prefer_platform: bool = False,
+) -> tuple[str, str]:
+    """Return `(scope_used, body)` for previewing `key` matching live inheritance rules."""
+    if company_id and not prefer_platform and mode != "addendum":
+        comp_rows = store._q(
+            "SELECT body FROM prompt_versions WHERE key = ? AND scope = 'company'"
+            " AND company_id = ? AND status = 'published' ORDER BY version DESC LIMIT 1",
+            (key, company_id),
+        )
+        if comp_rows:
+            return ("company", str(comp_rows[0]["body"]))
+    plat_rows = store._q(
+        "SELECT body FROM prompt_versions WHERE key = ? AND scope = 'platform'"
+        " AND company_id IS NULL AND status = 'published' ORDER BY version DESC LIMIT 1",
+        (key,),
+    )
+    if plat_rows:
+        return ("platform", str(plat_rows[0]["body"]))
+    return ("seed", str(seed.prompts[key]["body"]))
+
+
+def preview_prompt(
+    store: CloudStore,
+    seed: Seed,
+    *,
+    key: str,
+    company_id: str | None = None,
+    scope: str | None = None,
+    body_override: str | None = None,
+    addendum_override: str | None = None,
+    mode_override: str | None = None,
+) -> dict[str, Any]:
+    """Compile exact System (before `---turn---`) + Turn (after `---turn---`) prompt payload."""
+    from sotto_worker.cloud.owner.prompt_check import MOCK_VARIABLES
+
+    if key not in seed.prompts:
+        raise CloudError("not_found", "unknown prompt")
+
+    vars_map = dict(MOCK_VARIABLES)
+    mode = mode_override or "inherit"
+    addendum_used = ""
+    prefer_platform = scope == "platform"
+
+    if company_id:
+        crow = store.company_row(company_id)
+        vars_map["company.name"] = str(crow["name"])
+        comp_overrides = store.company_engine_overrides(company_id)
+        if mode_override is None:
+            mode = str(comp_overrides.get(f"prompt_mode.{key}", "inherit"))
+        if addendum_override is not None:
+            addendum_used = str(addendum_override).strip() if mode == "addendum" else ""
+        elif not prefer_platform and mode == "addendum":
+            addendum_used = store.effective_company_addenda(company_id).get(key, "")
+
+        dna_fields = store.dna(company_id)
+        dna_text = format_company_dna(dna_fields).strip()
+        if dna_text:
+            vars_map["company.dna"] = dna_text
+            vars_map["company.context"] = dna_text
+        if dna_fields.get("default_call_goal"):
+            vars_map["company.call_goal"] = str(dna_fields["default_call_goal"])
+
+        settings = store.settings(company_id)
+        if settings.get("tone"):
+            vars_map["company.tone"] = str(settings["tone"])
+        if settings.get("goal") and not dna_fields.get("default_call_goal"):
+            vars_map["company.call_goal"] = str(settings["goal"])
+
+        eff_cfg = store.effective_engine_config(company_id, routing=seed.routing)
+        allowed_v = [v.upper() for v, enabled in eff_cfg["verdicts"].items() if enabled]
+        vars_map["call.allowed_verdicts"] = ", ".join(allowed_v) if allowed_v else "SKIP"
+    elif addendum_override is not None and mode_override == "addendum":
+        addendum_used = str(addendum_override).strip()
+
+    if body_override is not None:
+        base_body = str(body_override).replace("\r\n", "\n")
+        scope_used = scope or "draft"
+    else:
+        scope_used, base_body = _live_published_prompt(
+            store,
+            seed,
+            key,
+            company_id=company_id,
+            mode=mode,
+            prefer_platform=prefer_platform,
+        )
+
+    unresolved: list[str] = []
+
+    def _render_safe(template: str) -> str:
+        def _sub(match: re.Match[str]) -> str:
+            name = match.group(1)
+            if name in vars_map:
+                return vars_map[name]
+            unresolved.append(name)
+            return match.group(0)
+
+        return VARIABLE.sub(_sub, template)
+
+    sys_tpl, _sep, turn_tpl = base_body.partition("---turn---")
+    compiled_system = _render_safe(sys_tpl).strip()
+    if addendum_used:
+        rendered_addendum = _render_safe(addendum_used).strip()
+        compiled_system = (
+            f"{compiled_system}\n\n<company_instructions>\n{rendered_addendum}\n</company_instructions>"
+        )
+    compiled_user = _render_safe(turn_tpl).strip()
+    return {
+        "key": key,
+        "company_id": company_id,
+        "scope_used": scope_used,
+        "mode": mode,
+        "addendum_used": addendum_used,
+        "compiled_system": compiled_system,
+        "compiled_user": compiled_user,
+        "unresolved_hidden_appends": sorted(set(unresolved)),
+    }

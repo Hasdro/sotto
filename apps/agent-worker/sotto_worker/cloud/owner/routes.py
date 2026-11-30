@@ -22,7 +22,7 @@ from sotto_worker.cloud.bootstrap.store import BootstrapStore
 from sotto_worker.cloud.bundle import Seed
 from sotto_worker.cloud.metering.store import Metering
 from sotto_worker.cloud.owner import platform
-from sotto_worker.cloud.owner.prompt_check import check_prompt
+from sotto_worker.cloud.owner.prompt_check import ALLOWED_PLATFORM_VARIABLES, check_prompt
 from sotto_worker.cloud.routing import job as routing_job
 from sotto_worker.cloud.routing import store as routing_store
 from sotto_worker.cloud.store import CloudError, CloudStore, Principal
@@ -469,7 +469,8 @@ def make_routes(
         versions = platform.prompt_versions(
             store, company_id=company_id if not who.is_owner else None, owner=who.is_owner
         )
-        return {
+        out: dict[str, Any] = {
+            "platform_variables": sorted(ALLOWED_PLATFORM_VARIABLES),
             "prompts": [
                 {
                     "key": key,
@@ -479,11 +480,25 @@ def make_routes(
                     "versions": [v for v in versions if v["key"] == key],
                 }
                 for key, p in sorted(seed.prompts.items())
-            ]
+            ],
         }
+        if company_id and who.is_owner:
+            overrides = store.company_engine_overrides(company_id)
+            out["company_modes"] = {
+                k.removeprefix("prompt_mode."): str(v)
+                for k, v in overrides.items()
+                if k.startswith("prompt_mode.")
+            }
+            out["company_addenda"] = {
+                k.removeprefix("company_prompt_addendum."): str(v)
+                for k, v in overrides.items()
+                if k.startswith("company_prompt_addendum.")
+            }
+        return out
 
-    async def o_prompts(_r: Request, who: Principal) -> Response:
-        return JSONResponse(prompts_out(who), headers=NO_STORE)
+    async def o_prompts(r: Request, who: Principal) -> Response:
+        cid = r.query_params.get("company_id") or None
+        return JSONResponse(prompts_out(who, cid), headers=NO_STORE)
 
     async def create(r: Request, who: Principal) -> dict[str, Any]:
         data = await body(r)
@@ -517,6 +532,122 @@ def make_routes(
 
     async def o_prompt_unpublish(r: Request, who: Principal) -> Response:
         return JSONResponse(platform.unpublish_slot(store, who, r.path_params["id"], ip=ip_of(r)))
+
+    async def o_company_prompt_addendum_put(r: Request, who: Principal) -> Response:
+        data = await body(r)
+        return JSONResponse(
+            platform.set_company_prompt_addendum(
+                store,
+                seed,
+                who,
+                r.path_params["id"],
+                key=str(data.get("key") or ""),
+                addendum=data.get("addendum", ""),
+                mode=data.get("mode"),
+                ip=ip_of(r),
+            ),
+            headers=NO_STORE,
+        )
+
+    async def o_company_prompt_addendum_delete(r: Request, who: Principal) -> Response:
+        key = str(r.query_params.get("key") or "")
+        if not key:
+            raw = await r.body()
+            if raw:
+                data = json.loads(raw)
+                key = str(data.get("key") or "")
+        return JSONResponse(
+            platform.delete_company_prompt_addendum(
+                store, seed, who, r.path_params["id"], key=key, ip=ip_of(r)
+            ),
+            headers=NO_STORE,
+        )
+
+    async def o_prompt_preview(r: Request, _who: Principal) -> Response:
+        qp = r.query_params
+        return JSONResponse(
+            platform.preview_prompt(
+                store,
+                seed,
+                key=str(qp.get("key") or "suggest"),
+                company_id=qp.get("company_id") or None,
+                scope=qp.get("scope") or None,
+                addendum_override=qp.get("addendum"),
+                mode_override=qp.get("mode") or None,
+            ),
+            headers=NO_STORE,
+        )
+
+    async def o_prompt_preview_post(r: Request, _who: Principal) -> Response:
+        data = await body(r)
+        return JSONResponse(
+            platform.preview_prompt(
+                store,
+                seed,
+                key=str(data.get("key") or "suggest"),
+                company_id=str(data["company_id"]) if data.get("company_id") else None,
+                scope=str(data["scope"]) if data.get("scope") else None,
+                body_override=str(data["body"]) if data.get("body") is not None else None,
+                addendum_override=str(data["addendum"]) if data.get("addendum") is not None else None,
+                mode_override=str(data["mode"]) if data.get("mode") else None,
+            ),
+            headers=NO_STORE,
+        )
+
+    # --- Slice 2: owner platform engine defaults & per-company engine config ----------------------
+    def _engine_changes(data: dict[str, Any]) -> dict[str, Any]:
+        raw = data.get("changes") if "changes" in data and isinstance(data["changes"], dict) else data
+        return dict(raw)
+
+    async def o_engine_defaults(_r: Request, _who: Principal) -> Response:
+        return JSONResponse(platform.engine_defaults_out(store, seed), headers=NO_STORE)
+
+    async def o_engine_defaults_patch(r: Request, who: Principal) -> Response:
+        changes = _engine_changes(await body(r))
+        store.set_platform_engine_config(who, changes, ip=ip_of(r))
+        return JSONResponse(platform.engine_defaults_out(store, seed), headers=NO_STORE)
+
+    async def o_engine_defaults_delete(r: Request, who: Principal) -> Response:
+        store.delete_platform_engine_config(who, r.path_params["key"], ip=ip_of(r))
+        return JSONResponse(platform.engine_defaults_out(store, seed), headers=NO_STORE)
+
+    def _extra_engine_keys(r: Request) -> list[str]:
+        extra = list(r.query_params.getlist("key"))
+        for integ in r.query_params.getlist("integration"):
+            name = integ.strip()
+            if name:
+                extra.append(
+                    name if name.startswith("context_sources.") else f"context_sources.integration:{name}"
+                )
+        return extra
+
+    async def o_company_engine_get(r: Request, _who: Principal) -> Response:
+        return JSONResponse(
+            platform.resolved_company_engine_config(
+                store, seed, r.path_params["id"], extra_keys=_extra_engine_keys(r)
+            ),
+            headers=NO_STORE,
+        )
+
+    async def o_company_engine_patch(r: Request, who: Principal) -> Response:
+        cid = r.path_params["id"]
+        changes = _engine_changes(await body(r))
+        store.set_company_engine_override(who, cid, changes, ip=ip_of(r))
+        return JSONResponse(
+            platform.resolved_company_engine_config(
+                store, seed, cid, extra_keys=list(changes.keys())
+            ),
+            headers=NO_STORE,
+        )
+
+    async def o_company_engine_delete(r: Request, who: Principal) -> Response:
+        cid = r.path_params["id"]
+        key = r.path_params["key"]
+        store.delete_company_engine_override(who, cid, key, ip=ip_of(r))
+        return JSONResponse(
+            platform.resolved_company_engine_config(store, seed, cid),
+            headers=NO_STORE,
+        )
 
     def byo_admin(who: Principal) -> None:
         who.require("admin")
@@ -892,9 +1023,19 @@ def make_routes(
         o("health/{id}/demote", o_restore, "DELETE"),
         o("prompts", o_prompts),
         o("prompts", o_prompt_post, "POST"),
+        o("prompts/preview", o_prompt_preview),
+        o("prompts/preview", o_prompt_preview_post, "POST"),
         o("prompts/{id}/test", o_prompt_test, "POST"),
         o("prompts/{id}/publish", o_prompt_publish, "POST"),
         o("prompts/{id}/unpublish", o_prompt_unpublish, "POST"),
+        o("companies/{id}/prompts/addendum", o_company_prompt_addendum_put, "PUT"),
+        o("companies/{id}/prompts/addendum", o_company_prompt_addendum_delete, "DELETE"),
+        o("engine-defaults", o_engine_defaults),
+        o("engine-defaults", o_engine_defaults_patch, "PATCH"),
+        o("engine-defaults/{key:path}", o_engine_defaults_delete, "DELETE"),
+        o("companies/{id}/engine-config", o_company_engine_get),
+        o("companies/{id}/engine-config", o_company_engine_patch, "PATCH"),
+        o("companies/{id}/engine-config/{key:path}", o_company_engine_delete, "DELETE"),
         o("byo", o_byo_list),
         o("companies/{id}/byo", o_byo, "PUT"),
         o("zoho/clients", o_zoho),

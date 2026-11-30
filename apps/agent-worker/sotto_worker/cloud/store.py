@@ -118,6 +118,17 @@ _ENGINE_STAGE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 # INTEGRATION_SOURCE_SUFFIX_PATTERN in packages/shared/src/context.ts.
 _INTEGRATION_SOURCE_RE = re.compile(r"^integration:[a-z0-9][a-z0-9_.:-]{0,63}$")
 _REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high"})
+_TIMING_BOUNDS: dict[str, tuple[int, int]] = {
+    "complete_silence_ms": (150, 1500),
+    "mid_thought_silence_ms": (250, 3000),
+    "flush_after_ms": (500, 5000),
+    "holding_at_ms": (500, 5000),
+    "late_answer_until_ms": (1000, 15000),
+}
+_INTELLIGENCE_DEFAULTS: dict[str, int | float] = {
+    "min_calls": 3,
+    "min_confidence": 0.7,
+}
 _UNSET = object()
 # ZC-11c: tone and call goal in the company defaults (the bundle uses them over the seed's).
 TEXT_DEFAULTS = {"tone": 300, "call_goal": 300}
@@ -4060,7 +4071,7 @@ class CloudStore:
             )
         return merged
 
-    # --- Slice 1: platform & per-company engine config inheritance (D-140) -----------------------
+    # --- Slice 1 & 2: platform & per-company engine config inheritance (D-140) -------------------
     @staticmethod
     def _validate_engine_kv(key: str, value: Any, *, company_only: bool) -> Any:
         if key.startswith("verdicts."):
@@ -4077,8 +4088,10 @@ class CloudStore:
             return value
         if key.startswith("timing."):
             name = key.removeprefix("timing.")
-            if name not in DEFAULT_TIMING_MS or type(value) is not int or not 50 <= value <= 60_000:
-                raise CloudError("invalid", f"bad timing config for {key!r}")
+            bounds = _TIMING_BOUNDS.get(name)
+            if bounds is None or type(value) is not int or not bounds[0] <= value <= bounds[1]:
+                lo, hi = bounds or (150, 15000)
+                raise CloudError("invalid", f"{key} must be an integer between {lo} and {hi}")
             return value
         if key.startswith("stage_params."):
             parts = key.split(".")
@@ -4089,17 +4102,17 @@ class CloudStore:
                 if (
                     not isinstance(value, (int, float))
                     or isinstance(value, bool)
-                    or not 0.0 <= float(value) <= 2.0
+                    or not 0.0 <= float(value) <= 1.5
                 ):
-                    raise CloudError("invalid", "temperature must be between 0.0 and 2.0")
+                    raise CloudError("invalid", "temperature must be between 0.0 and 1.5")
                 return float(value)
             if param == "max_tokens":
-                if type(value) is not int or not 1 <= value <= 32768:
-                    raise CloudError("invalid", "max_tokens must be between 1 and 32768")
+                if type(value) is not int or not 16 <= value <= 4096:
+                    raise CloudError("invalid", "max_tokens must be between 16 and 4096")
                 return value
             if param == "first_token_ms":
-                if type(value) is not int or not 50 <= value <= 30_000:
-                    raise CloudError("invalid", "first_token_ms must be between 50 and 30000")
+                if type(value) is not int or not 200 <= value <= 5000:
+                    raise CloudError("invalid", "first_token_ms must be between 200 and 5000")
                 return value
             if param == "reasoning_effort":
                 if not isinstance(value, str) or value not in _REASONING_EFFORTS:
@@ -4111,6 +4124,20 @@ class CloudStore:
             if not _ENGINE_STAGE_RE.fullmatch(pkey) or value not in PROMPT_MODES:
                 raise CloudError("invalid", f"bad prompt_mode for {key!r}")
             return str(value)
+        if key == "intelligence.min_calls":
+            if type(value) is not int or not 1 <= value <= 50:
+                raise CloudError("invalid", "intelligence.min_calls must be between 1 and 50")
+            return value
+        if key == "intelligence.min_confidence":
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not 0.0 <= float(value) <= 1.0
+            ):
+                raise CloudError(
+                    "invalid", "intelligence.min_confidence must be between 0.0 and 1.0"
+                )
+            return float(value)
         if company_only and key.startswith("company_prompt_addendum."):
             pkey = key.removeprefix("company_prompt_addendum.")
             if not _ENGINE_STAGE_RE.fullmatch(pkey) or not isinstance(value, str):
@@ -4126,11 +4153,18 @@ class CloudStore:
         rows = self._q("SELECT key, value_json FROM platform_engine_config ORDER BY key")
         return {str(r["key"]): json.loads(r["value_json"]) for r in rows}
 
+    def platform_engine_metadata(self) -> dict[str, int]:
+        """Return updated_at timestamps per stored platform engine config key."""
+        rows = self._q("SELECT key, updated_at FROM platform_engine_config ORDER BY key")
+        return {str(r["key"]): int(r["updated_at"]) for r in rows}
+
     def set_platform_engine_config(
         self, owner: Principal, changes: Mapping[str, Any], *, ip: str = ""
     ) -> dict[str, Any]:
         if not owner.is_owner:
             raise CloudError("forbidden", "only the platform owner can do this")
+        if not changes:
+            raise CloudError("invalid", "provide at least one setting to update")
         clean = {k: self._validate_engine_kv(k, v, company_only=False) for k, v in changes.items()}
         prev = self.platform_engine_config()
         t = now_ms()
@@ -4180,6 +4214,23 @@ class CloudStore:
         )
         return {str(r["key"]): json.loads(r["value_json"]) for r in rows}
 
+    def company_engine_override_metadata(self, company_id: str) -> dict[str, dict[str, Any]]:
+        """Return updated_at and actor email/id per sparse company engine override."""
+        rows = self._q(
+            "SELECT o.key, o.updated_at, COALESCE(u.email, o.updated_by) AS updated_by"
+            " FROM company_engine_overrides o"
+            " LEFT JOIN users u ON u.id = o.updated_by"
+            " WHERE o.company_id = ? ORDER BY o.key",
+            (company_id,),
+        )
+        return {
+            str(r["key"]): {
+                "updated_at": int(r["updated_at"]),
+                "updated_by": str(r["updated_by"]) if r["updated_by"] is not None else None,
+            }
+            for r in rows
+        }
+
     def _require_company_engine_actor(self, actor: Principal, company_id: str) -> None:
         if actor.is_owner:
             return
@@ -4197,6 +4248,8 @@ class CloudStore:
     ) -> dict[str, Any]:
         self._require_company_engine_actor(actor, company_id)
         self.company_row(company_id)
+        if not changes:
+            raise CloudError("invalid", "provide at least one setting to update")
         clean = {k: self._validate_engine_kv(k, v, company_only=True) for k, v in changes.items()}
         prev = self.company_engine_overrides(company_id)
         t = now_ms()
@@ -4326,6 +4379,8 @@ class CloudStore:
                 default_val = base_stage_params(routing).get(parts[1], {}).get(parts[2])
         elif key.startswith("prompt_mode."):
             default_val = "inherit"
+        elif key.startswith("intelligence."):
+            default_val = _INTELLIGENCE_DEFAULTS.get(key.removeprefix("intelligence."))
 
         plat_val = plat.get(key, default_val)
         if key in comp:

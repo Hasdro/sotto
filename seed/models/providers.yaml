@@ -129,7 +129,10 @@ stages:
   trigger: {kind: llm, label: Question detector}
   suggest: {kind: llm, label: Live suggestion (main)}
   suggest_backup: {kind: llm, label: Live suggestion (backup)}
+  call_state: {kind: llm, label: Live call state}
+  context_merge: {kind: llm, label: Context merge}
   summary: {kind: llm, label: After-call summary}
+  quality_judge: {kind: llm, label: Live card quality judge}
   judge: {kind: llm, label: Quality judge}
 
 # Self-hosted / local model templates (L6, D-096; http://localhost or LAN allowed)
