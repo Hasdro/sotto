@@ -1,54 +1,32 @@
-# Mac round 1 — owner's list of 21 Oct 2026
+# Zero-Nonsense Cards, Owner Control Plane & Company Intelligence — Master Plan
 
-> For agentic workers: implement batch by batch, tests first, one slice per commit. After each batch: rebuild the Mac app (`cd apps/desktop && npm run web && npm run dist:mac`), replace /Applications/Sotto.app, ask the owner to test. Server changes: back up `/var/lib/sotto/cloud.db`, then `deploy/push.sh root@104.168.48.116`.
+**Specification:** [docs/plans/zero-nonsense-intelligence-plan.md](../docs/plans/zero-nonsense-intelligence-plan.md) (§0–§7)
+**Integration Branch:** `phase9/zero-nonsense-intelligence` (branched from `main` @ `373828e`; `main` untouched until owner merge)
+**Previous Plan Archived:** [tasks/archive/round1-mac/plan.md](archive/round1-mac/plan.md)
 
-**Goal:** make the macOS app feel alive and complete: automatic call pick-up, a card for every customer message, a call review at the end, recordings, a busy home page, settings, reports, and the first integrations (Zoho CRM, Gallabox, Google sign-in, Resend).
+## Orchestration Rules (§1 & §6)
+1. **Master Coordinator:** Plans, delegates, verifies, orchestrates specialist reviews, merges child branches sequentially, and checkpoints `tasks/todo.md` + `docs/TRACKER.md`. Does NOT execute multi-file feature implementation directly.
+2. **Isolation & File Ownership:** Every child works in its own branch (`phase9/zni-*`) inside an isolated worktree, strictly within its Owned Files. Cross-boundary needs are reported back to Master rather than edited across boundaries.
+3. **Contract Lock First:** Wave 0 (Slice 1) merges before Wave 1 fan-out. Wave 1 merges before Wave 2. Wave 2 merges before Wave 3.
+4. **Specialist Reviews (`.claude/agents/`):** Fresh-context subagent reviews run BEFORE every merge:
+   - Slice 1: `tenancy-guardian`, `code-reviewer`
+   - Slice 2 + 7 API (Child A): `tenancy-guardian`, `security-auditor`, `code-reviewer`
+   - Slice 4 + 5 PY (Child B): `latency-guardian`, `code-reviewer`
+   - Slice 3/4/5/7 TS Engine (Child C): `latency-guardian`, `test-engineer`, `code-reviewer`
+   - Slice 3/6/7 UI (Child D): `web-performance-auditor`, `code-reviewer` (+ `pnpm a11y` & `check_bundle_size.py`)
+   - Slice 8 (Child E): `latency-guardian`, `test-engineer` (+ pause for owner permission before live paid spend on `pnpm replay:live`)
+5. **Repo Invariants:**
+   - R1 (`p95 <= 1500 ms`), R4 (customer track triggers normal cards; `agent_policy_watch` strictly scoped to `WARNING:` via `D-139`).
+   - Provider SDKs only in `adapters/`; zero model IDs or `\bYou are\b` prose in app/worker code; `packages/ui` tokens only; `pnpm gen` zero drift; zero suppressions/skips without `T-NNN`.
+   - Environment note (`doctor.sh` 2026-11-30): Docker is not running locally, so Supabase migrations + pgTAP RLS assertions must be authored in full and `supabase test db` recorded `blocked: local-only` until Docker runs.
 
-**Architecture:** unchanged (D-022). Calls and AI run in the app; the us3 server keeps accounts, keys, playbook, recordings and integration tokens. Mac-only native work lives in `apps/desktop` (Electron main + a small Swift helper). Third-party APIs go through `adapters/` (server) or `packages/engine/src/adapters` (client).
+## Wave & Stream Map
 
-**Owner decisions applied (hub, 21 Oct):** first-token budget raised (T-029); lazy-load the call screen (T-044); manager email through Resend (T-035); a practice tutorial popup inside the app with "Don't show this again" and a replay option (T-038, owner note); plan an off-server backup, usage analytics and pricing (Batch 7).
-
-## Global constraints
-- Mac first: only the Electron Mac app is built and tested this round; other platforms wait (owner rule, 21 Oct).
-- R1 still holds: p95 ≤ 1500 ms on `pnpm replay --all` after any engine, prompt or model change.
-- R4 still holds: only customer speech creates cards.
-- No model names or prompt text in app code; new prompts go in `seed/prompts/`.
-- UI uses `packages/ui` tokens; light, dark and Arabic.
-- No owner secrets in chat or git. Keys go in through the app's Keys panel or a silent prompt on the server.
-
-## Review focus
-1. Auto pick-up starts on something that is not a call (a voice memo, a YouTube video) → only listed call apps start a call, and the agent can dismiss it.
-2. A call app keeps the microphone after hanging up (Zoom keeps it in the waiting room) → end after 20 s of no customer audio as well as when the mic is released.
-3. A card for every message floods the screen → short statements get a small "note" card; the card list keeps the last 3 expanded.
-4. Recording upload on a slow line → upload only when idle, resumable, never during a call.
-5. CRM contact not found or the token expired → the sidebar says so plainly and the call still works.
-
-## Batches (in order)
-
-### A — Fast, alive, clear (no outside accounts needed)
-- A1 Instant tabs: cache every server read (stale-while-revalidate), prefetch after sign-in, load `/me` and `/bundle` in parallel. Test: second visit renders with zero requests.
-- A2 First-token budget raised to the decided value + replay (T-029). Decision record.
-- A3 Home page: remove the two mode cards; show user, company, plan, models in use, today's calls/minutes/cards, last call link, open questions, playbook size. Small "Start manually" link stays as a fallback while auto pick-up is off.
-- A4 Look and feel: Claude-desktop-style right panel and cards; status colours on buttons and numbers; "listening" and "thinking" highlight effects; "Powered by AGN IT Services" footer; the Sotto mascot (animated SVG with states: idle, listening, thinking, suggesting, reviewing, offline).
-- A5 Profile popup (from the avatar) and a Settings section: theme (system/light/dark), language, sounds, microphone choice, auto pick-up, recording, tutorial replay, About (version, server, licences), sign out of other devices.
-- A6 Practice tutorial popup on first sign-in with "Don't show this again" and replay from Settings (T-038).
-- A7 Playbook help popup (animated walkthrough) + 2 sample entries for every new company and for Zylker (server seed + one-off insert).
-- A8 Keys & providers: collapsible vendor sections, search, "Add a provider" pick list instead of the full list.
-
-### B — Call intelligence
-- B1 A card for every customer message: new kinds `statement`, `buying_signal`, `small_talk` beside `question`/`objection`, each with its own colour. Prompt in seed. Replay must stay ≤ 1500 ms p95.
-- B2 Call review after End: scores (opening, discovery, listening, objection handling, clarity, next step), talk ratio, sentiment line, success chance %, one coaching tip. Sliders/gauges, no emoji. Prompt in seed; runs once after the call.
-- B3 Auto pick-up on Mac: Swift helper polls Core Audio process objects (macOS 14.2+) for call apps using the microphone (Zoom, Teams, Webex, Chrome/Safari/Edge for Meet, 3CX, Yeastar Linkus); start on, end on release or 20 s silence. `sotto://call?number=…` link for 3CX/Yeastar "open URL on call" to pass the caller's number.
-- B4 Recording: both sides recorded to a local file during the call; playback in History; upload to the server when idle; 30-day retention on the server; space check.
-
-### C — Integrations (need the owner's accounts; code first, switch on when the key is in)
-- C1 Resend manager email (T-035): key entered on the server by the owner through a silent prompt; sender address; one email per question.
-- C2 Google sign-in: server OAuth flow, app opens the browser and returns via `sotto://`. Needs a Google Cloud OAuth client from the owner.
-- C3 Zoho CRM: company admin connects Zoho (OAuth, data centre picked); server keeps the refresh token encrypted; contact search by phone/name, account and deals; call sidebar with a contact pick list; contact details go into the AI context.
-- C4 Gallabox: Settings → Integrations; API key, secret and channel; list templates, pick one, send to the current contact.
-- C5 Local speech-to-text: OpenAI-compatible `/v1/audio/transcriptions` (whisper.cpp server, Speaches) with utterance chunking.
-
-### D — Admin and reports
-- D1 Reports section: calls per day, cards per call, answer speed p50/p95, holding-line rate, top questions, review scores over time, per agent.
-- D2 More admin tools: company profile, call policy (AI guesses, recording on/off and retention, auto pick-up default), audit log, devices, usage limits, data export.
-- D3 Owner Batch 7 picks: off-server backup plan (needs a storage account), usage analytics, pricing page plan.
+| Wave | Stream / Branch | Slices | Owned Files |
+|---|---|---|---|
+| **Wave 0** | Child 0 (`phase9/zni-wave0-slice1`) | Slice 1: ADRs `D-138`–`D-141`, shared card/context contracts, `pnpm gen`, SQLite + Supabase schemas, `migrate_legacy_context()`, `bundle.py`/`company.py`/`needed_keys()`, `packages/engine/src/types.ts` | `docs/DECISIONS.md`, `packages/shared/src/*`, `packages/shared/schema/*`, `apps/agent-worker/sotto_worker/cloud/store.py`, `company.py`, `cloud/bundle.py`, `cloud/app.py` (`needed_keys`/DNA), `packages/engine/src/types.ts`, `supabase/migrations/`, `supabase/tests/`, Wave 0 tests |
+| **Wave 1A** | Child A (`phase9/zni-wave1-backend`) | Slice 2 + Slice 7 API: Owner control plane, BYO decoupling, `providers.yaml` stages, Prompt Studio live/preview/addendum, `cloud/intelligence/*`, `features.json` | `apps/agent-worker/sotto_worker/cloud/owner/*`, `cloud/intelligence/*`, `cloud/coaching/*`, `seed/models/providers.yaml`, `cloud/features.json`, `apps/agent-worker/tests/cloud/*`, `scripts/owner-platform-stubs.mjs`, `supabase/migrations/` (if needed for intelligence) |
+| **Wave 1B** | Child B (`phase9/zni-wave1-prompts-py`) | Slice 4 + Slice 5 PY: Zero hidden appends, `suggest.md` `---turn---` split, `call_state.md` v2, `policy_watch.md`, `context_merge.md`, `intelligence_extract.md`, `review.md`/`followup.md`, Python pipeline/VAD/EchoGate/Playbook/PolicyWatch/Quota/LLM cache telemetry | `seed/prompts/*`, `apps/agent-worker/sotto_worker/pipeline/*`, `playbook/*`, `prompts/*`, `server/audio.py`, `adapters/llm/*`, `router/*`, `apps/agent-worker/tests/pipeline/*`, `apps/agent-worker/tests/test_*.py` (non-cloud) |
+| **Wave 1C** | Child C (`phase9/zni-wave1-ts-engine`) | Slice 3 engine + Slice 4/5/7 TS Engine: `context.ts`, `call_state.ts`, `echo_gate.ts`, `turns.ts`, `playbook.ts`, `spoken.ts`, `policy_watch.ts`, `quota.ts`, `session.ts`, `call.ts`, `review.ts`, `router.ts`, `adapters/llm.ts` + vitest tests | `packages/engine/src/*` and `packages/engine` test/config files |
+| **Wave 2** | Child D (`phase9/zni-wave2-ui`) | Slice 3 UI + Slice 6 + Slice 7 UI: `cardFormat.ts`, `SuggestionCard.tsx`, `Knowledge.tsx`, `attached.ts`, `reducer.ts`, `CardStack.tsx`, `call.tsx`, `mini.tsx`, `history/*`, `learning/*`, `coaching/*`, `intelligence/*`, `app/intelligence.tsx`, shell/nav/i18n | `packages/shared/src/cardFormat.ts`, `packages/shared/src/index.ts`, `packages/ui/src/components/SuggestionCard.tsx`, `apps/app/*` (excluding `packages/engine`) |
+| **Wave 3** | Child E (`phase9/zni-wave3-bakeoff`) | Slice 8: Golden scenarios `04–08`, replay harness upgrades, **owner confirmation before `pnpm replay:live`**, lock `seed/models/default.yaml` & tuned prompts | `seed/demo/calls/*`, `apps/agent-worker/replay/*`, `seed/models/default.yaml`, tuned `seed/prompts/*`, `apps/agent-worker/tests/test_replay.py`, `test_live_replay.py` |
