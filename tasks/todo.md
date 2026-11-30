@@ -1,16 +1,16 @@
 # Zero-Nonsense Intelligence — Execution Checklist & Resume State
 
 ## Resume Checkpoint
-- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence`
-- **LAST_COMPLETED_SLICE:** `None (initialized plan, todo, and branch from main @ 373828e)`
-- **OPEN_WORKTREES:** `None`
-- **VERIFIED_CHECKS:** `scripts/doctor.sh` (Node 24.11, pnpm 10.28, Python 3.13.7, uv 0.12.23; Docker not running -> supabase test db local-only)
-- **NEXT_RESUME_ACTION:** Launch Wave 0 (Child 0: `phase9/zni-wave0-slice1`) for Slice 1 (ADRs D-138..D-141, shared protocol + `pnpm gen`, DB schemas/migrations, `migrate_legacy_context()`, `bundle.py`/`company.py`/`needed_keys()`, engine `types.ts`).
+- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence` (`5b04588`)
+- **LAST_COMPLETED_SLICE:** `Wave 0 / Slice 1 (merged into phase9/zero-nonsense-intelligence @ 5b04588; tenancy-guardian PASS WITH NOTES + code-reviewer APPROVE)`
+- **OPEN_WORKTREES:** `Launching Wave 1 parallel streams (Child A, Child B, Child C)`
+- **VERIFIED_CHECKS:** `pnpm gen` zero drift; `pnpm typecheck` clean (5 TS pkgs + mypy 276 files); `ruff` + `check-boundaries.sh` + `scripts/tests/run.sh` pass; `@sotto/shared` 29/29, `@sotto/engine` 77/77 (91.54% stmts / 81.05% branches), `@sotto/ui` 305/305, `@sotto/app` 728/728, `apps/agent-worker` 971/971 (90% coverage floors ok); `supabase test db` blocked local-only (no Docker/Postgres)
+- **NEXT_RESUME_ACTION:** Review and merge Wave 1 branches (`phase9/zni-wave1-backend`, `phase9/zni-wave1-prompts-py`, `phase9/zni-wave1-ts-engine`) sequentially after specialist reviews.
 
 ---
 
 ## Wave 0 — Slice 1: Governance ADRs, Schemas, Migration & Shared Protocol
-**Owner:** Child 0 (`phase9/zni-wave0-slice1`) | **Status:** `[x] review fixes complete (ready for final merge)`
+**Owner:** Child 0 (`phase9/zni-wave0-slice1`) | **Status:** `[x] merged @ 5b04588`
 - [x] Record ADRs `D-138`, `D-139`, `D-140`, `D-141` in `docs/DECISIONS.md` and update `docs/ARCHITECTURE.md` §3 tenant/global table registry
 - [x] Update `packages/shared/src/card.ts` (`CardMessage.presentation`) + `packages/shared/src/context.ts` (`ContextSource` + lowercase integration pattern) + regenerate (`pnpm gen` -> schema, `sotto_worker/protocol/card.py`, `packages/engine/src/__tests__/bundle.json`, zero drift)
 - [x] Add SQLite (`cloud/store.py`) + Supabase (`supabase/migrations/20261130000000_company_dna_and_engine_config.sql` + `supabase/tests/rls_isolation.test.sql` 332 assertions, local-only until Docker/pgTAP) for `company_dna`, enriched `playbook` (`details`, `follow_up`, `kind`), `platform_engine_config`, `company_engine_overrides`, and structured `audit` diffs (`previous_value`, `new_value`, `setting_key`)
@@ -18,7 +18,7 @@
 - [x] Update `bundle.py` (`CLIENT_STAGES` via `company.py` shared `base_stage_params`, `build_bundle()` DNA + `engine_config` + `company_addendum` defaulting unset `prompt_mode` to `inherit`, respecting `ai_knowledge`), `company.py`, `cloud/app.py` (`needed_keys`, `settings_put`), and `packages/engine/src/types.ts`
 - [x] Specialist review fixes (`tenancy-guardian` + `code-reviewer`): `prompt_mode` `"inherit"` default, cleared `legacy_migrated_context` non-resurrection, `owner.dna.updated` audit split, `settings_put` feature gate, shared `stage_params` helper, Supabase `id`/`created_at`/`dna_read`/`app.audit()`/`btrim` fixes + 10 extra pgTAP/SQLite isolation tests
 - [x] Tests: `test_isolation.py`, `test_dna_migration.py`, `test_company.py`, `test_card_protocol.py`, `@sotto/shared` (29), `@sotto/engine` (77), `apps/agent-worker` (971, 90% coverage floors ok), `scripts/tests/run.sh`, `pnpm typecheck`, `ruff` + scoped `biome` + `check-boundaries`, `pnpm gen` drift check
-- [ ] Merged into `phase9/zero-nonsense-intelligence` + checkpoint updated
+- [x] Merged into `phase9/zero-nonsense-intelligence` (`5b04588`) + checkpoint updated
 
 ---
 
