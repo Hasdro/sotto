@@ -30,13 +30,13 @@ class MissingCredentials(RuntimeError):
 
 
 def demo_fake_text(req: LLMRequest) -> str:
-    """Offline demo behaviour: objections get a generic coaching line; factual questions the
-    playbook does not cover get NO_SAFE_ANSWER, which shows the holding line + escalation (R2)."""
+    """Offline demo behaviour: objections get a concise SAY: coaching cue (no banned openers);
+    factual questions the playbook does not cover get NO_SAFE_ANSWER (holding + escalation, R2)."""
     prompt = (req.messages[-1].content if req.messages else "") + req.system
-    if "Kind of turn: objection" in prompt:
-        if "in Arabic" in prompt:
-            return "ANSWER: أفهمك تماماً. ما الذي يجعل هذا القرار مريحاً لك؟"
-        return "ANSWER: I hear you. What would make this feel like the right decision for you?"
+    if "Turn kind: objection" in prompt or "Kind of turn: objection" in prompt:
+        if "Target language: Arabic" in prompt or "in Arabic" in prompt:
+            return "SAY: نقطة وجيهة. ما الذي يجعل هذا الخيار أنسب لك الآن؟"
+        return "SAY: Fair point. What would make the monthly structure feel comfortable for you?"
     return "NO_SAFE_ANSWER"
 
 

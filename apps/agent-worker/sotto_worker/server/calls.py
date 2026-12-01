@@ -120,7 +120,8 @@ class Call:
         await self.send({"type": "escalation", "question": escalation.question})
 
     def _timing(self, record: CardTimingRecord) -> None:
-        self.timings.append(record)
+        if record.turn_kind != "agent_policy_watch":
+            self.timings.append(record)
         self._log(
             f"card {record.source:<8} {record.turn_kind:<9} "
             f"first word {record.first_delta_ms:>5} ms"
@@ -153,6 +154,9 @@ class Call:
         for line in scenario.lines:
             await self._clock.sleep((line.gap_ms + line.duration_ms) * speed)
             await self.say(line.speaker, line.text, line.duration_ms)
+            if speed <= 0:
+                # Scripted instant playback steps sequentially rather than racing adjacent lines.
+                await self.session.drain()
 
     # --- spoken customer track ---------------------------------------------------------------
     async def audio_start(self) -> bool:
@@ -178,6 +182,7 @@ class Call:
             on_turn=self.turn,
             on_partial=partial,
             on_notice=notice,
+            engine_config=self._runtime.company.engine_config,
         )
         self.audio.start()
         self._log(f"microphone on ({self._runtime.stt_routes[0].provider})")

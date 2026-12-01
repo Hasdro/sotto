@@ -11,7 +11,7 @@ import pytest
 from sotto_worker.adapters.llm.fake import FakeLLM, FakeLLMError
 from sotto_worker.clock import FakeClock
 from sotto_worker.company import CompanyProfile
-from sotto_worker.contracts import LLMAdapter, Speaker, TranscriptEvent
+from sotto_worker.contracts import LLMAdapter, LLMRequest, Speaker, TranscriptEvent
 from sotto_worker.pipeline.session import CallSession, Escalation
 from sotto_worker.playbook import PlaybookIndex
 from sotto_worker.prompts import PromptRegistry
@@ -116,14 +116,33 @@ def make(
 
 async def test_playbook_hit_streams_the_short_answer_without_a_model() -> None:
     h = make()
-    await h.say("customer", "Another company quoted us 20% less.", at_ms=1000)
+    # Qualifying FAQ >= 0.72, non-objection, not yet in recent_cards -> bypasses LLM.
+    await h.say("customer", "How much is a two-bedroom apartment?", at_ms=1000)
     [(card_id, source, text)] = h.texts()
     assert source == "playbook"
-    assert text.startswith("Fair point. What does their quote include?")
-    assert h.cards[0].type == "objection"
+    assert text.startswith("Two-bedroom apartments start from 1.9 million dirhams")
+    assert h.cards[0].type == "answer"
+    assert h.cards[0].presentation == "say"
     assert h.cards[-1].done
     assert h.primary.requests == []
     assert h.first_delta_ms(card_id) <= 150
+
+
+async def test_contextual_bypass_gate_blocks_objections_and_repeats() -> None:
+    h = make(primary_text="SAY: Let's compare service charges line by line.")
+    # Objections NEVER bypass statically to playbook even when text matches closely.
+    await h.say("customer", "Another company quoted us 20% less.", at_ms=1000)
+    [(_, source, text)] = h.texts()
+    assert source == "ai"
+    assert text == "Let's compare service charges line by line."
+    assert "Another company quoted us less." in h.primary.requests[0].messages[0].content
+
+    # First FAQ hit bypasses to playbook; second identical FAQ in <recent_cards> routes to suggest.
+    await h.say("customer", "How much is a two-bedroom apartment?", at_ms=9000)
+    assert h.texts()[-1][1] == "playbook"
+    h.primary._text = "SAY: Starting from 1.9M AED depending on view."
+    await h.say("customer", "How much is a two-bedroom apartment?", at_ms=17000)
+    assert h.texts()[-1][1] == "ai"
 
 
 async def test_no_playbook_match_gives_a_labelled_ai_card() -> None:
@@ -375,3 +394,291 @@ async def test_drain_returns_when_turns_finished_but_were_not_yet_removed(
     await finished
     h.session._tasks.add(finished)  # a finished turn whose done-callback has not run yet
     await asyncio.wait_for(h.session.drain(), 1)
+
+
+async def test_skip_and_malformed_verdicts_emit_zero_cards_holding_or_escalations() -> None:
+    for bad_text in ("SKIP", "Sure, I can answer without any verdict prefix."):
+        h = make(primary_text=bad_text)
+        await h.say("customer", "Do you allow pets in the building?", at_ms=1000)
+        assert h.cards == []
+        assert h.escalations == []
+        assert h.timings == []
+
+
+async def test_card_presentations_and_recent_cards_window() -> None:
+    h = make(primary_text="TIP: Ask about their move-in date.")
+    await h.say("customer", "Do you allow pets in the building?", at_ms=1000)
+    assert h.cards[0].seq == 0
+    assert h.cards[0].presentation == "tip"
+    assert all(c.presentation is None for c in h.cards[1:])
+
+    h.primary._text = "WARNING: Do not guarantee approval."
+    await h.say("customer", "Is there a school nearby?", at_ms=9000)
+    w_cards = [c for c in h.cards if c.type == "warning"]
+    assert w_cards[0].presentation == "warning"
+
+    h.primary._text = "SAY: Let me check on the metro distance."
+    await h.say("customer", "How far is the metro?", at_ms=17000)
+    h.primary._text = "SAY: Covered EV charging is included."
+    await h.say("customer", "Do you support EV chargers?", at_ms=25000)
+    h.primary._text = "SAY: Let me confirm rooftop rules."
+    await h.say("customer", "Can I install solar panels?", at_ms=33000)
+
+    # Fifth AI request sees only the rolling last 3 cards in <recent_cards>.
+    turn_msg = h.primary.requests[-1].messages[0].content
+    assert "Ask about their move-in date." not in turn_msg
+    assert "Do not guarantee approval." in turn_msg
+    assert "Let me check on the metro distance." in turn_msg
+    assert "Covered EV charging is included." in turn_msg
+
+
+async def test_disabled_verdicts_suppress_tip_and_no_safe_answer_and_no_hidden_appends() -> None:
+    from sotto_worker.company import default_engine_config
+    from sotto_worker.prompts import PromptVersion
+
+    cfg = default_engine_config()
+    cfg["verdicts"] = {**cfg["verdicts"], "tip": False, "no_safe_answer": False}
+    cfg["prompt_mode"] = {"suggest": "addendum"}
+    h = make(
+        primary_text="TIP: Stay brief.",
+        dna="What we sell: Solar roofs.\nNever promise: Zero grid fees.",
+        engine_config=cfg,
+        company_addendum={"suggest": "Prioritize annual contract."},
+    )
+    h.session._context_brief = "Follow-up with CFO."
+    h.session._learned = ("Keep under 12 words.",)
+    await h.say("customer", "Do you allow pets in the building?", at_ms=1000)
+    assert h.cards == []
+    assert h.escalations == []
+    req = h.primary.requests[0]
+    assert "Solar roofs." in req.system
+    assert "Prioritize annual contract." in req.system
+    assert "Follow-up with CFO." in req.system
+    assert "Keep under 12 words." in req.system
+    assert "TIP" not in req.messages[0].content.split("Allowed verdicts:")[1].splitlines()[0]
+
+    # Custom prompt omitting agent.style_memory MUST NOT silently append learned_instructions.
+    h2 = make(primary_text="SAY: Happy to check.")
+    h2.session._learned = ("Secret silent append",)
+    h2.session._prompts.add(
+        PromptVersion(
+            key="suggest",
+            version=99,
+            scope="company",
+            scope_id=h2.session.company.company_id,
+            stage="suggest",
+            variables=("turn.text",),
+            body="Static prefix\n---turn---\n{{turn.text}}",
+        ),
+        publish=True,
+    )
+    await h2.say("customer", "Do you allow pets in the building?", at_ms=1000)
+    assert "Secret silent append" not in h2.primary.requests[0].system
+
+
+async def test_card_timing_records_usage_and_cache_hit_ratio() -> None:
+    from sotto_worker.contracts import LLMUsage
+
+    h = make(primary_text="SAY: Confirmed for Thursday.")
+    h.primary._usage = LLMUsage(
+        prompt_tokens=400,
+        completion_tokens=16,
+        cached_tokens=300,
+        cache_read_input_tokens=300,
+        cache_creation_input_tokens=50,
+    )
+    await h.say("customer", "Do you allow pets in the building?", at_ms=1000)
+    [rec] = h.timings
+    assert rec.prompt_tokens == 400
+    assert rec.completion_tokens == 16
+    assert rec.cached_tokens == 300
+    assert rec.cache_read_input_tokens == 300
+    assert rec.cache_creation_input_tokens == 50
+    assert rec.cache_hit_ratio == pytest.approx(0.75)
+
+
+async def test_sticky_auto_language_ignores_english_tech_loanwords_in_arabic_call() -> None:
+    h = make(primary_text="SAY: نعم ندعم التكامل.", card_language="auto")
+    await h.say("customer", "مرحبا، نبحث عن نظام مبيعات لفريقنا.", at_ms=1000)
+    assert "Target language: Arabic" in h.primary.requests[-1].messages[0].content
+
+    # Mixed Arabic + English tech terms stays Arabic.
+    await h.say("customer", "هل يدعم الربط مع CRM و API و cloud؟", at_ms=9000)
+    assert "Target language: Arabic" in h.primary.requests[-1].messages[0].content
+
+    # Isolated loanword-only turn inside an Arabic call NEVER flips to English.
+    await h.say("customer", "CRM API cloud ERP?", at_ms=17000)
+    assert "Target language: Arabic" in h.primary.requests[-1].messages[0].content
+
+
+async def test_pending_turn_aborts_when_new_turn_arrives_before_first_delta() -> None:
+    h = make(primary_text="SAY: Answer for turn B.", primary_ms=400)
+    await h.clock.advance(1000)
+    t1 = TranscriptEvent(
+        speaker="customer",
+        text="Do you allow pets in the building?",
+        final=True,
+        start_ms=0,
+        end_ms=900,
+    )
+    t2 = TranscriptEvent(
+        speaker="customer", text="Is there a school nearby?", final=True, start_ms=950, end_ms=1100
+    )
+    await h.session.on_transcript(t1, t0_ms=900)
+    await h.clock.advance(200)  # Turn 1 still waiting on LLM (writer is None)
+    await h.session.on_transcript(t2, t0_ms=1100)
+    await h.clock.advance(6000)
+
+    # Turn 1 was aborted cleanly before streaming; only Turn 2 produces a card.
+    assert [text for _, _, text in h.texts()] == ["Answer for turn B."]
+    assert h.escalations == []
+
+
+async def test_already_streaming_turn_finishes_naturally_when_new_turn_arrives() -> None:
+    h = make(primary_text="SAY: First streaming card words.", primary_ms=100)
+    h.primary._chunk_ms = 80
+    await h.clock.advance(1000)
+    t1 = TranscriptEvent(
+        speaker="customer",
+        text="Do you allow pets in the building?",
+        final=True,
+        start_ms=0,
+        end_ms=900,
+    )
+    await h.session.on_transcript(t1, t0_ms=900)
+    await h.clock.advance(250)  # Turn 1 has already emitted deltas (writer is not None)
+    assert any(c.seq == 0 for c in h.cards)
+
+    h.primary._text = "SAY: Second card."
+    t2 = TranscriptEvent(
+        speaker="customer", text="Is there a school nearby?", final=True, start_ms=1000, end_ms=1250
+    )
+    await h.session.on_transcript(t2, t0_ms=1250)
+    await h.clock.advance(6000)
+
+    texts = [text for _, _, text in h.texts()]
+    assert len(texts) == 2
+    assert texts[0] == "First streaming card words."
+    assert texts[1] == "Second card."
+
+
+async def test_session_language_switching_tail_flush_and_memory_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sotto_worker.cloud.memory import api as memory_api
+
+    h = make(primary_text="SAY: Sure", card_language="auto")
+    # Short unpunctuated streamed response flushes only on finish() (tail branch).
+    h.primary._chunk_ms = 5
+    await h.say("customer", "Is there a gym?", at_ms=1000)
+    assert any(text == "Sure" for _, _, text in h.texts())
+
+    # Sticky auto transitions when sustained opposite-script sentences outweigh prior score.
+    assert h.session.language_for("...") == "en"
+    assert h.session.language_for("مرحبا نبحث عن شقة مناسبة للاستثمار اليوم") == "ar"
+    assert (
+        h.session.language_for("We really want detailed contract options tomorrow please") == "en"
+    )
+    assert h.session.language_for("نريد تفاصيل خطة الدفع الكاملة اليوم من فضلك") == "ar"
+
+    # Style-memory loader handles store lookup failure without crashing warm().
+    monkeypatch.setattr(memory_api, "_default_store", object())
+
+    def _boom(*_a: object, **_kw: object) -> list[str]:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(memory_api, "get_style_memory", _boom)
+    h2 = make(primary_text="SAY: Ok.")
+    h2.session.user_id = "user-1"
+    await h2.session.warm()
+    assert h2.session._style_memory == []
+
+
+async def test_turn_with_holding_sent_is_not_aborted_and_still_escalates() -> None:
+    def _reply(req: LLMRequest) -> str:
+        turn_part = req.messages[0].content.split("<customer_turn>")[-1]
+        if "pets" in turn_part:
+            return "NO_SAFE_ANSWER"
+        return "SAY: Nearby schools available."
+
+    h = make(primary_text="", backup_text="", primary_ms=4000, backup_ms=4000)
+    h.primary._text = _reply
+    h.backup._text = _reply
+    await h.clock.advance(1000)
+    t1 = TranscriptEvent(
+        speaker="customer",
+        text="Do you allow pets in the building?",
+        final=True,
+        start_ms=0,
+        end_ms=900,
+    )
+    await h.session.on_transcript(t1, t0_ms=900)
+    await h.clock.advance(1500)  # Holding card has been rendered (t0 + 1400ms)
+    assert [c.type for c in h.cards if c.seq == 0] == ["holding"]
+
+    h.primary._first_token_ms = 50
+    h.backup._first_token_ms = 50
+    t2 = TranscriptEvent(
+        speaker="customer", text="Is there a school nearby?", final=True, start_ms=1600, end_ms=2400
+    )
+    await h.session.on_transcript(t2, t0_ms=2400)
+    await h.clock.advance(6000)
+
+    # Turn 1 had holding_sent=True so it was NOT aborted; it finished and escalated once!
+    assert [e.question for e in h.escalations] == ["Do you allow pets in the building?"]
+    assert any(text == "Nearby schools available." for _, _, text in h.texts())
+
+
+async def test_fast_burst_aborts_unstarted_turn_and_verdict_say_off_skips_bypass() -> None:
+    h = make(primary_text="SAY: Delayed answer.", primary_ms=200)
+    t1 = TranscriptEvent("customer", "Do you allow pets?", final=True, start_ms=0, end_ms=500)
+    t2 = TranscriptEvent("customer", "Is there a school?", final=True, start_ms=505, end_ms=505)
+    await h.session.on_transcript(t1, t0_ms=500)
+    await h.clock.advance(5)  # Even 5 ms apart: unstarted Turn 1 aborts cleanly with no orphan!
+    await h.session.on_transcript(t2, t0_ms=505)
+    await h.clock.advance(6000)
+    assert [text for _, _, text in h.texts()] == ["Delayed answer."]
+
+    # verdicts.say = False disables static playbook bypass while passing nearest to suggest.
+    h2 = make(primary_text="TIP: Pivot to budget qualification.", primary_ms=50)
+    cfg = dict(h2.session.company.engine_config)
+    cfg["verdicts"] = {**cfg["verdicts"], "say": False}
+    h2.session.company = h2.session.company.with_overrides(engine_config=cfg)
+    await h2.say("customer", "What is the payment plan?", at_ms=1000)
+    assert h2.primary.requests != []
+    assert "Ten percent" in h2.primary.requests[0].messages[0].content
+    assert [c.presentation for c in h2.cards if c.seq == 0] == ["tip"]
+
+
+async def test_recent_cards_strips_why_context_sources_and_allcaps_language() -> None:
+    h = make(
+        primary_text="SAY: Ten percent down.\nWHY: Anchors the schedule.",
+        card_language="auto",
+    )
+    h.session._game_plan = "Close the tour."
+    # ALL-CAPS non-loanword English transcript stays English.
+    assert h.session.language_for("CAN WE SEE THE FLOOR PLAN TODAY?") == "en"
+    await h.say("customer", "Do you allow pets in the building?", at_ms=1000)
+    await h.say("customer", "Is there a school nearby?", at_ms=8000)
+    turn2_user = h.primary.requests[-1].messages[0].content
+    assert "- [say] Ten percent down." in turn2_user
+    assert "WHY:" not in turn2_user.split("<recent_cards>")[1].split("</recent_cards>")[0]
+
+    # context_sources toggles hide company_dna, playbook, call_state, game_plan.
+    cfg = dict(h.session.company.engine_config)
+    cfg["context_sources"] = {
+        "company_dna": False,
+        "playbook": False,
+        "call_state": False,
+        "game_plan": False,
+    }
+    h3 = make(primary_text="TIP: Ask their timeline.")
+    h3.session._game_plan = "Secret plan text."
+    h3.session.company = h3.session.company.with_overrides(
+        dna="Unique Secret DNA Fact", engine_config=cfg
+    )
+    await h3.say("customer", "What is the payment plan?", at_ms=1000)
+    req = h3.primary.requests[-1]
+    assert "Unique Secret DNA Fact" not in req.system
+    assert "Secret plan text" not in req.system
+    assert "Ten percent on booking" not in req.messages[0].content

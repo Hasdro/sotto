@@ -3,12 +3,17 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
 HEADING = re.compile(r"^##\s+(?:Q|Objection):\s*(.+?)\s*$")
 FIELD = re.compile(r"^-\s+([^:(]+?)\s*(?:\([^)]*\))?\s*:\s*(.*)$")
 WORD = re.compile(r"[a-z0-9]+|[\u0600-\u06ff]+")
+_AR_TASHKEEL = re.compile(r"[\u064b-\u065f\u0670\u0640]")
+_AR_CHAR_NORM = str.maketrans(
+    {"أ": "\u0627", "إ": "\u0627", "آ": "\u0627", "ى": "\u064a", "ة": "\u0647"}
+)
 STOPWORDS = frozenset(
     [
         "a",
@@ -31,12 +36,11 @@ STOPWORDS = frozenset(
         "have",
         "how",
         "i",
-        "i'm",
+        "im",
         "if",
         "in",
         "is",
         "it",
-        "it's",
         "its",
         "just",
         "like",
@@ -60,7 +64,7 @@ STOPWORDS = frozenset(
         "was",
         "we",
         "what",
-        "what's",
+        "whats",
         "when",
         "where",
         "which",
@@ -80,10 +84,69 @@ STOPWORDS = frozenset(
         "well",
     ]
 )
+AR_STOPWORDS = frozenset(
+    {
+        "من",
+        "في",
+        "علي",
+        "عن",
+        "مع",
+        "الي",
+        "او",
+        "و",
+        "ال",
+        "هل",
+        "كم",
+        "كيف",
+        "متي",
+        "اين",
+        "ماذا",
+        "لماذا",
+        "ما",
+        "لا",
+        "نعم",
+        "اي",
+        "ايوه",
+        "طيب",
+        "تمام",
+        "هذا",
+        "هذه",
+        "ذلك",
+        "تلك",
+        "الذي",
+        "التي",
+        "الذين",
+        "هو",
+        "هي",
+        "هم",
+        "نحن",
+        "انا",
+        "انت",
+        "انتم",
+        "ان",
+        "كان",
+        "يكون",
+        "بس",
+        "يعني",
+        "عشان",
+        "عشن",
+        "لو",
+        "حتي",
+        "اذا",
+        "قد",
+        "لم",
+        "لن",
+        "كل",
+        "بعض",
+        "عند",
+        "بين",
+        "عبر",
+    }
+)
 KIND_BY_FILE = {"faq.md": "faq", "objections.md": "objection", "products.md": "product"}
-# Minimum cosine similarity for a "high-confidence" playbook answer (R2 step 1). Tuned on the
-# demo playbook tests; re-tune on the owner's playbook + golden calls in P2.8.
-CONFIDENT = 0.42
+# Contextual Bypass Gate threshold (Slice 5): high-confidence non-objection FAQ hits bypass LLM;
+# lower matches and all objections pass top NEAR_ENTRIES into contextual suggest.
+CONFIDENT = 0.72
 
 
 @dataclass(frozen=True)
@@ -107,15 +170,47 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower().replace("'", "")).strip("-")
 
 
-def _tokens(text: str) -> list[str]:
-    out = []
-    for word in WORD.findall(text.lower().replace("'", "")):
-        if word in STOPWORDS:
-            continue
+def strip_ar_tashkeel(text: str) -> str:
+    """Strip Arabic diacritics (tashkeel and tatweel) without altering base letters."""
+    return _AR_TASHKEEL.sub("", text)
+
+
+def normalize_ar_text(text: str) -> str:
+    """Normalize Arabic diacritics and letter variants (alef, alef maksura, teh marbuta)."""
+    return _AR_TASHKEEL.sub("", text).translate(_AR_CHAR_NORM)
+
+
+def normalize_search_token(token: str) -> str:
+    """Normalize a single token for search matching only (never alters displayed text)."""
+    if not token:
+        return ""
+    if token.isascii():
+        word = token.lower().replace("'", "")
+        if not word or word in STOPWORDS:
+            return ""
         if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
             word = word[:-1]
-        out.append(word)
+        return "" if word in STOPWORDS else word
+    word = normalize_ar_text(token)
+    if not word or word in AR_STOPWORDS:
+        return ""
+    if word.startswith("و") and len(word) - 1 >= 3:
+        word = word[1:]
+    if word.startswith("ال") and len(word) - 2 >= 3:
+        word = word[2:]
+    return "" if word in AR_STOPWORDS else word
+
+
+def tokens(text: str) -> list[str]:
+    out: list[str] = []
+    for raw in WORD.findall(text.lower().replace("'", "")):
+        norm = normalize_search_token(raw)
+        if norm:
+            out.append(norm)
     return out
+
+
+_tokens = tokens
 
 
 def parse_playbook(text: str, *, source: str) -> list[PlaybookEntry]:
@@ -153,7 +248,13 @@ def parse_playbook(text: str, *, source: str) -> list[PlaybookEntry]:
 class PlaybookIndex:
     def __init__(self, entries: list[PlaybookEntry]) -> None:
         self.entries = entries
-        docs = [_tokens(e.question) + _tokens(" ".join(e.tags)) * 2 for e in entries]
+        docs = [
+            tokens(e.question) * 3
+            + tokens(" ".join(e.tags)) * 2
+            + tokens(e.short_answer)
+            + tokens(e.details)
+            for e in entries
+        ]
         df = Counter(token for doc in docs for token in set(doc))
         n = max(len(docs), 1)
         self._idf = {t: math.log((1 + n) / (1 + c)) + 1 for t, c in df.items()}
@@ -192,6 +293,20 @@ class PlaybookIndex:
     def lookup(self, text: str) -> PlaybookHit | None:
         best = self.nearest(text)
         return best if best is not None and best.score >= CONFIDENT else None
+
+
+def can_bypass_to_playbook(
+    hit: PlaybookHit | None,
+    *,
+    turn_kind: str,
+    recent_topics: Collection[str] = (),
+) -> bool:
+    """Contextual Bypass Gate: zero-LLM bypass ONLY for fresh, non-objection FAQ >= CONFIDENT."""
+    if hit is None or hit.score < CONFIDENT:
+        return False
+    if hit.entry.kind != "faq" or turn_kind == "objection":
+        return False
+    return hit.entry.id not in recent_topics
 
 
 MATCH_MAX_CHARS = 600  # how much playbook text the model gets in `playbook.match` (T-032)

@@ -37,7 +37,7 @@
       "text": "Off-plan feels risky to me, honestly.",
       "gap_ms": 2500,
       "duration_ms": 2200,
-      "expect": "playbook"
+      "expect": "ai_or_holding"
     }
   ]
 }

@@ -86,3 +86,17 @@ def test_seed_prompts_load_as_published_platform_versions() -> None:
     assert prompt.scope == "platform"
     assert "{{playbook.match}}" in prompt.body
     assert set(prompt.variables) >= {"playbook.match", "transcript.last_60s"}
+
+
+def test_split_turn_separates_cacheable_prefix_and_dynamic_turn() -> None:
+    from sotto_worker.prompts import split_turn
+
+    reg = PromptRegistry()
+    reg.add(
+        _v("platform", None, 1, "Static prefix {{a}}\n---turn---\nUser {{b}}", ("a", "b")),
+        publish=True,
+    )
+    rendered = reg.render("suggest", CTX, {"a": "co", "b": "hi---turn---there"})
+    assert rendered.system == "Static prefix co"
+    assert rendered.user == "User hi there"
+    assert split_turn("No marker here") == ("", "No marker here")

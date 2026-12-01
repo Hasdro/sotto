@@ -146,9 +146,10 @@ async def replay_synthetic(
             profile.chunk_ms,
             profile.providers_down,
         )
+        backup_rng = random.Random(f"{profile.seed}:{scenario.id}:backup")  # noqa: S311 - independent backup jitter
         backup = _JitterLLM(
             clock,
-            rng,
+            backup_rng,
             profile.backup_p50_ms,
             profile.spread,
             profile.chunk_ms,

@@ -9,6 +9,7 @@ from typing import Any, cast
 import yaml
 
 VARIABLE = re.compile(r"{{\s*([a-z0-9_.]+)\s*}}")
+TURN_MARKER = "---turn---"
 # Most specific first (R6: "the most specific wins").
 SCOPES = ("campaign", "team", "company", "platform")
 
@@ -48,12 +49,28 @@ class PromptContext:
         }[scope]
 
 
+def split_turn(rendered: str) -> tuple[str, str]:
+    """Split a rendered prompt on `---turn---` into `(system_prefix, user_turn)`."""
+    system, sep, user = rendered.partition(TURN_MARKER)
+    if not sep:
+        return "", system.strip()
+    return system.strip(), user.replace(TURN_MARKER, " ").strip()
+
+
 @dataclass(frozen=True)
 class RenderedPrompt:
     text: str
     prompt: PromptVersion
     # True when the most specific version failed to render and a platform version was used (F-11).
     fell_back: bool = False
+
+    @property
+    def system(self) -> str:
+        return split_turn(self.text)[0]
+
+    @property
+    def user(self) -> str:
+        return split_turn(self.text)[1]
 
 
 def render(body: str, variables: Mapping[str, str]) -> str:

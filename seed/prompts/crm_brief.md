@@ -1,9 +1,9 @@
 ---
 key: crm_brief
-version: 4
+version: 5
 scope: platform
 stage: suggest
-description: Appended to the live suggestion's per-turn message when the call has a brief — the CRM record the agent confirmed and/or the structured brief they wrote (context rail, R10, T-056). Clients without it simply skip the block.
+description: Retired standalone prompt append (Slice 4) — live context now enters suggest.md explicitly via {{call.context_brief}}; Zoho stage_guidance metadata remains here for cloud/zoho/lookup.py.
 variables:
   - crm.brief
 # INT-03 (D-048): one short line keyed by the Deal stage, added to {{crm.brief}} by the server

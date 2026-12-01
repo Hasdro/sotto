@@ -25,6 +25,15 @@ class CardTimingRecord:
     provider: str | None = None
     model: str | None = None
     fallback_reason: str | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cached_tokens: int = 0
+    cache_read_input_tokens: int = 0
+    cache_creation_input_tokens: int = 0
+
+    @property
+    def cache_hit_ratio(self) -> float:
+        return self.cached_tokens / self.prompt_tokens if self.prompt_tokens > 0 else 0.0
 
 
 def percentile(values: Sequence[int], pct: float) -> int:

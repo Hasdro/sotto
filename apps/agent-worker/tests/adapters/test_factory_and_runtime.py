@@ -114,19 +114,25 @@ def test_endpoint_without_a_key_name_gets_no_secret() -> None:
 
 
 def test_demo_fake_answers_objections_and_declines_unknown_facts() -> None:
-    def req(kind: str) -> LLMRequest:
+    def req(kind: str, *, lang: str = "English") -> LLMRequest:
         return LLMRequest(
-            system="", messages=[Message(role="user", content=f"Kind of turn: {kind}.")]
+            system="",
+            messages=[
+                Message(
+                    role="user",
+                    content=(
+                        f"Turn kind: {kind} | Target language: {lang} | Allowed verdicts: SKIP, SAY"
+                    ),
+                )
+            ],
         )
 
-    assert demo_fake_text(req("objection")).startswith("ANSWER: I hear you")
-    arabic = LLMRequest(
-        system="",
-        messages=[
-            Message(role="user", content="Kind of turn: objection. Write the card in Arabic.")
-        ],
-    )
-    assert demo_fake_text(arabic).startswith("ANSWER: أفهمك")
+    en_reply = demo_fake_text(req("objection"))
+    assert en_reply.startswith("SAY: Fair point.")
+    assert "I hear you" not in en_reply
+    ar_reply = demo_fake_text(req("objection", lang="Arabic"))
+    assert ar_reply.startswith("SAY: نقطة وجيهة.")
+    assert "أفهمك" not in ar_reply
     assert demo_fake_text(req("question")) == "NO_SAFE_ANSWER"
 
 
