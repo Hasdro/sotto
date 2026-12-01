@@ -50,3 +50,37 @@ def test_agent_track_context_is_a_platform_default_not_a_company_setting() -> No
     assert "agent_context" not in COMPANY_SETTINGS
     assert PLATFORM_DEFAULTS["agent_context"] is True
     assert CompanyProfile.load(DEMO / "company.yaml").agent_context is True
+
+
+def test_company_profile_dna_and_engine_config_defaults() -> None:
+    from sotto_worker.company import empty_dna, format_company_dna
+    from sotto_worker.runtime import DEMO
+
+    profile = CompanyProfile.load(DEMO / "company.yaml")
+    assert profile.dna == ""
+    assert profile.dna_fields == empty_dna()
+    assert profile.engine_config["verdicts"]["agent_policy_watch"] is True
+    assert profile.engine_config["timing"]["late_answer_until_ms"] == 5000
+    assert profile.company_addendum == {}
+
+    # Identical differentiators_proof and legacy_migrated_context emit once without duplication.
+    migrated = {
+        **empty_dna(),
+        "differentiators_proof": "DEWA certified installer.",
+        "legacy_migrated_context": "DEWA certified installer.",
+    }
+    formatted = format_company_dna(migrated)
+    assert formatted.count("DEWA certified installer.") == 1
+
+    # Distinct legacy context is preserved alongside updated differentiators_proof.
+    edited = {
+        **empty_dna(),
+        "product_offer": "Commercial solar roofs",
+        "differentiators_proof": "DEWA certified installer.",
+        "never_promise_rules": "Never promise zero grid fees.",
+        "legacy_migrated_context": "Legacy note: founded 2018.",
+    }
+    formatted_edited = format_company_dna(edited)
+    assert "Commercial solar roofs" in formatted_edited
+    assert "Never promise zero grid fees." in formatted_edited
+    assert "Legacy note: founded 2018." in formatted_edited

@@ -1222,3 +1222,43 @@ ul.plain li label {
 #companies tbody tr:hover td:first-child {
   background: var(--ss-surface-sunken);
 }
+.prompt-preview summary {
+  cursor: pointer;
+  font-weight: var(--ss-weight-semibold);
+}
+.prompt-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--ss-space-md);
+}
+.prompt-pre {
+  margin: var(--ss-space-xs) 0 0;
+  padding: var(--ss-space-md);
+  border-radius: var(--ss-radius-md);
+  background: var(--ss-surface-sunken);
+  border: 1px solid var(--ss-border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--ss-text-label);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-block-size: 320px;
+  overflow: auto;
+}
+.engine-groups {
+  display: grid;
+  gap: var(--ss-space-md);
+  margin-block-end: var(--ss-space-lg);
+}
+.engine-head {
+  padding: var(--ss-space-md) var(--ss-space-lg) 0;
+}
+.engine-group {
+  margin-block-end: var(--ss-space-lg);
+}
+.engine-integ-form {
+  margin-block-start: var(--ss-space-md);
+  flex-wrap: wrap;
+}
+.engine-audit-recent {
+  margin-block-start: var(--ss-space-lg);
+}

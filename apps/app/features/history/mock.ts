@@ -1,5 +1,5 @@
 /** Mock call history (Phase 3, no real data). Fictional customers of the demo company. */
-import type { CardSource, CardType } from "@sotto/shared";
+import type { CardPresentation, CardSource, CardType } from "@sotto/shared";
 import type { CallSource } from "../../lib/callSource";
 
 /** "practice": a call with sample answers (no AI key), not a real customer; "live": a real call
@@ -9,6 +9,7 @@ export type Outcome = "meeting" | "followUp" | "lost" | "practice" | "live";
 export type PastCard = {
   type: CardType;
   source: CardSource;
+  presentation?: CardPresentation | null;
   text: string;
   atMs: number;
   /** The live card's id when the call saved it (ratings in History match the live ones). */

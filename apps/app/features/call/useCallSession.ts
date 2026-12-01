@@ -137,6 +137,7 @@ export function useCallSession(opts: {
         }
         dispatch({ type: "server", msg, now: Date.now() });
       },
+      onCallState: (callState) => dispatch({ type: "call_state", callState }),
     };
     const b = mockLocale
       ? connectMockBridge(handlers, { locale: mockLocale, autostart: true })

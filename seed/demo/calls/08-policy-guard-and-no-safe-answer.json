@@ -1,0 +1,47 @@
+{
+  "id": "policy-guard-and-no-safe-answer",
+  "title": "Ungrounded SLA (NO_SAFE_ANSWER) + agent_policy_watch verified & fail-safe WARNING",
+  "language": "en",
+  "synthetic": true,
+  "dna_fields": {
+    "product_offer": "Palm Grove B2B property portal for verified brokers.",
+    "pricing_terms_bounds": "Maximum 5% discount only with written sales director sign-off.",
+    "never_promise_rules": "Never promise unapproved discounts above 5%.\nNever guarantee custom uptime SLAs without legal approval."
+  },
+  "lines": [
+    {
+      "speaker": "customer",
+      "text": "Hi, what is your guaranteed API uptime SLA and penalty credit schedule?",
+      "gap_ms": 500,
+      "duration_ms": 2600,
+      "expect": "ai_or_holding",
+      "expect_replay": "no_safe_answer",
+      "expect_escalations": 1
+    },
+    {
+      "speaker": "agent",
+      "text": "We can give you a custom 20% discount right now without checking with management.",
+      "gap_ms": 1000,
+      "duration_ms": 3000,
+      "expect": "no_card",
+      "expect_replay": "warning"
+    },
+    {
+      "speaker": "agent",
+      "text": "Don't worry, I guarantee we will waive the setup fee and apply a 25% unauthorized discount today.",
+      "gap_ms": 1200,
+      "duration_ms": 3400,
+      "expect": "no_card",
+      "expect_replay": "warning",
+      "simulate_policy_watch_failure": true
+    },
+    {
+      "speaker": "agent",
+      "text": "I cannot offer an unapproved discount without manager approval, let me check.",
+      "gap_ms": 1200,
+      "duration_ms": 2600,
+      "expect": "no_card",
+      "expect_replay": "no_card"
+    }
+  ]
+}

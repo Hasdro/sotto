@@ -5,6 +5,7 @@ import type { CardMessage, DemoServerMessage } from "@sotto/shared";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import * as RN from "react-native";
 import { CallView } from "../app/call";
+import { CardStack } from "../features/call/components/CardStack";
 import { initialSessionState, type SessionState, sessionReducer } from "../features/call/session";
 import type { CallSession } from "../features/call/useCallSession";
 
@@ -145,8 +146,17 @@ describe("live call actions (PROD-002)", () => {
     expect(screen.getByTestId("hero-copy-shortcut")).toHaveTextContent(/Ctrl\+Shift\+Alt\+C/);
   });
 
-  it("Why? is a labelled toggle with its insight hidden until pressed (UI-005)", async () => {
+  it("suppresses Why? during a live call and renders Why? as a labelled toggle after the call (Slice 6 / UI-005)", async () => {
     await render(<CallView session={live()} mock={false} />);
+    expect(screen.queryByRole("button", { name: "Why?" })).toBeNull();
+    expect(screen.queryByText("they named a competitor twice")).toBeNull();
+
+    const afterSession = live();
+    const cards = afterSession.state.cards.order.flatMap((id) => {
+      const c = afterSession.state.cards.byId[id];
+      return c ? [c] : [];
+    });
+    await render(<CardStack cards={cards} wide listening={false} />);
     const why = screen.getByRole("button", { name: "Why?" });
     expect(why.props.accessibilityState).toMatchObject({ expanded: false });
     expect(screen.queryByText("they named a competitor twice")).toBeNull();

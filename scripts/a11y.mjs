@@ -44,6 +44,7 @@ const PAGES = [
   "/admin/attachments",
   "/admin/company",
   "/coaching",
+  "/intelligence",
   "/gallery",
 ];
 // The owner console (a static page the server serves at /owner, UX-44b). Its API is stubbed here
@@ -56,6 +57,7 @@ const OWNER_VIEWS = [
   "providers",
   "routing",
   "prompts",
+  "engine",
   "health",
   "zoho",
   "signups",

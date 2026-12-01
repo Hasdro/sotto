@@ -1,8 +1,10 @@
 /** One past call: review, after-call items, transcript and the cards shown (R1, R3, UX-04);
  * AI cards can be rated here (UX-02h). */
+import { formatCardContent } from "@sotto/shared";
 import {
   Badge,
   Button,
+  Disclosure,
   EmptyState,
   Icon,
   layout,
@@ -19,6 +21,7 @@ import { StyleSheet, View } from "react-native";
 import { FeatureGate } from "../../components/FeatureGate";
 import { SourceChip } from "../../components/SourceChip";
 import { cardStrings, clock } from "../../features/call/components/strings";
+import { useCallText } from "../../features/call/strings";
 import { AfterCallList } from "../../features/history/AfterCallList";
 import { findCall } from "../../features/history/mock";
 import { OUTCOME_TONE } from "../../features/history/outcome";
@@ -36,6 +39,7 @@ import { useIsWide } from "../../lib/responsive";
 export default function CallDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t, locale } = useI18n();
+  const ct = useCallText();
   const wide = useIsWide();
   const { color } = useTheme();
   const sample = findCall(String(id));
@@ -91,6 +95,10 @@ export default function CallDetailScreen() {
       ) : null}
       {call.cards.map((c) => {
         const view = pastCardView(call.id, c);
+        const formatted = formatCardContent(c.text, {
+          presentation: c.presentation ?? null,
+          type: c.type,
+        });
         return (
           <View key={`${c.atMs}-${c.type}`} style={styles.cardRow}>
             <Text variant="label" tone="muted" style={styles.time}>
@@ -100,15 +108,24 @@ export default function CallDetailScreen() {
               {/* UX-010: the whole sentence, and its type in words (the colours have no legend). */}
               <SuggestionCard
                 variant="compact"
+                live={false}
+                presentation={c.presentation ?? null}
                 type={c.type}
                 source={c.source}
-                text={c.text}
+                text={formatted.displayText}
                 done
                 expanded
                 labelled
                 strings={cardStrings(t, c.type, c.source)}
                 testID={`history-card-${view.id}`}
               />
+              {formatted.why ? (
+                <Disclosure title={ct("card.why")} testID={`history-why-${view.id}`}>
+                  <Text variant="label" tone="muted" testID={`history-why-body-${view.id}`}>
+                    {formatted.why}
+                  </Text>
+                </Disclosure>
+              ) : null}
               {/* UX-02h, R11: AI advice cards are rateable here too; playbook and holding never. */}
               {sample ? null : <RatingControls card={view} labelled />}
             </View>

@@ -35,6 +35,7 @@ export const FEATURE_IDS = [
   "prep_coach",
   "voice_coach",
   "morning_brief",
+  "company_intelligence",
 ] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 

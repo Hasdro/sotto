@@ -15,7 +15,7 @@ from typing import Any
 import httpx2
 from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
 
-from sotto_worker.contracts import LLMChunk, LLMRequest, ModelCapabilities
+from sotto_worker.contracts import LLMChunk, LLMRequest, LLMUsage, ModelCapabilities
 
 KEEPALIVE_S = 120.0  # T-005: see adapters/llm/openai.py
 
@@ -66,9 +66,32 @@ class AnthropicLLM:
         if "thinking" in req.settings:
             kwargs["thinking"] = req.settings["thinking"]
         async with self._client.messages.stream(**kwargs) as stream:
+            emitted_text = False
             async for text in stream.text_stream:
                 if text:
+                    emitted_text = True
                     yield LLMChunk(text=text)
+            if emitted_text:
+                final = await stream.get_final_message()
+                usage = _extract_anthropic_usage(getattr(final, "usage", None))
+                if usage is not None:
+                    yield LLMChunk(text="", usage=usage)
+
+
+def _extract_anthropic_usage(usage: Any) -> LLMUsage | None:
+    if usage is None:
+        return None
+    raw_input = int(getattr(usage, "input_tokens", 0) or 0)
+    cache_read = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
+    cache_creation = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+    completion = int(getattr(usage, "output_tokens", 0) or 0)
+    return LLMUsage(
+        prompt_tokens=raw_input + cache_read + cache_creation,
+        completion_tokens=completion,
+        cached_tokens=cache_read,
+        cache_read_input_tokens=cache_read,
+        cache_creation_input_tokens=cache_creation,
+    )
 
 
 def _system_blocks(req: LLMRequest) -> list[dict[str, Any]]:

@@ -80,7 +80,7 @@ def test_scenario_playback_never_carries_agent_cards(make_client: MakeClient) ->
         ws.send_text(json.dumps({"type": "start", "scenario_id": "price-objection"}))
         msgs = collect(ws, 4, extra="escalation")
     first = [m["card"]["source"] for m in msgs if m["type"] == "card" and m["card"]["seq"] == 0]
-    assert sorted(first) == ["holding", "playbook", "playbook", "playbook"]
+    assert sorted(first) == ["holding", "holding", "holding", "playbook"]
 
 
 def test_invalid_message_gets_an_error_and_audio_without_stt_is_refused(

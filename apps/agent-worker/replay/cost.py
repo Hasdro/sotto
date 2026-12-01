@@ -6,11 +6,11 @@ step."""
 
 from __future__ import annotations
 
-import asyncio
+import logging
 import sys
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from replay.synthetic import LatencyProfile, ReplayReport, replay_synthetic
 from sotto_worker.cloud.metering.prices import (
     Price,
     PriceTable,
@@ -18,10 +18,16 @@ from sotto_worker.cloud.metering.prices import (
     max_tokens,
     token_cost,
 )
-from sotto_worker.router import RoutingConfig
+from sotto_worker.router import RoutingConfig, StageRoute
 from sotto_worker.runtime import DEMO, SEED
 from sotto_worker.scenarios import load_all
 from sotto_worker.server.catalog import Catalog
+
+if TYPE_CHECKING:
+    from replay.synthetic import ReplayReport
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -113,17 +119,120 @@ def format_rows(rows: list[Row], minutes: float) -> str:
     return "\n".join(out)
 
 
+def _stage_tokens(
+    stage: str,
+    route: StageRoute,
+    report: ReplayReport,
+    measured_by_stage: dict[str, tuple[int, int]],
+    table: PriceTable,
+    calls: int,
+    cpt: int,
+) -> tuple[float, float]:
+    """Resolve input and output token estimates for one active LLM stage."""
+    if stage == "summary":
+        return (
+            calls * table.usage.get("summary_in_tokens", 0),
+            calls * max_tokens(route, 600),
+        )
+    requests, in_chars, out_chars = report.llm_usage.get(stage, [0, 0, 0])
+    if stage in measured_by_stage and requests == 0:
+        return measured_by_stage[stage]
+    if requests > 0:
+        if stage in measured_by_stage:
+            m_in, m_out = measured_by_stage[stage]
+            tok_in = max(m_in, round(in_chars / cpt))
+            tok_out = max(m_out, round(out_chars / cpt)) if out_chars > 0 else m_out
+            return tok_in, tok_out
+        tok_in = round(in_chars / cpt)
+        tok_out = round(out_chars / cpt) if out_chars > 0 else requests * max_tokens(route)
+        return tok_in, tok_out
+    return 0, 0
+
+
+def estimate_per_call_token_cost(
+    report: ReplayReport,
+    table: PriceTable,
+    catalog: Catalog,
+    routing: RoutingConfig,
+    calls: int,
+) -> float | None:
+    """Estimated USD per call for all LLM stages (uses actual token usage when present)."""
+    if calls <= 0:
+        return None
+    cpt = table.usage.get("chars_per_token", 4)
+    total = 0.0
+    priced_any = False
+
+    # Prefer measured prompt/completion tokens from timing records when populated.
+    measured_by_stage: dict[str, tuple[int, int]] = {}
+    for rec in (*report.records, *report.policy_watch_records):
+        if rec.prompt_tokens > 0 or rec.completion_tokens > 0:
+            if rec.turn_kind == "agent_policy_watch":
+                stage_key = "quality_judge"
+            elif rec.source == "backup":
+                stage_key = "suggest_backup"
+            elif rec.source == "ai":
+                stage_key = "suggest"
+            else:
+                continue
+            prev_in, prev_out = measured_by_stage.get(stage_key, (0, 0))
+            measured_by_stage[stage_key] = (
+                prev_in + rec.prompt_tokens,
+                prev_out + rec.completion_tokens,
+            )
+
+    for stage in ("suggest", "suggest_backup", "call_state", "quality_judge", "summary"):
+        route = routing.stages.get(stage)
+        if route is None:
+            if stage == "suggest":
+                logger.warning(
+                    "no prices.yaml entry for suggest route unset; cost estimate unavailable"
+                )
+                return None
+            continue
+        if route.provider == "fake":
+            continue
+        price = table.for_route(catalog, route)
+        if price is None:
+            logger.warning(
+                "no prices.yaml entry for %s route %s/%s; cost estimate unavailable",
+                stage,
+                route.provider,
+                route.model,
+            )
+            return None
+        tok_in, tok_out = _stage_tokens(stage, route, report, measured_by_stage, table, calls, cpt)
+        stage_cost = token_cost(price, tok_in, tok_out)
+        if stage_cost is None:
+            logger.warning(
+                "non-token prices.yaml unit %s for %s route %s/%s; cost estimate unavailable",
+                price.unit,
+                stage,
+                route.provider,
+                route.model,
+            )
+            return None
+        total += stage_cost
+        priced_any = True
+
+    return total / calls if priced_any else None
+
+
 def main() -> int:
+    import asyncio
+
+    from replay.synthetic import LatencyProfile, replay_synthetic
+
     calls = load_all(DEMO / "calls")
     report = asyncio.run(replay_synthetic(calls, LatencyProfile()))
-    rows = estimate(
-        report,
-        PriceTable.load(),
-        Catalog.load(SEED / "models" / "providers.yaml"),
-        RoutingConfig.load(SEED / "models" / "default.yaml"),
-        len(calls),
-    )
+    table = PriceTable.load()
+    catalog = Catalog.load(SEED / "models" / "providers.yaml")
+    routing = RoutingConfig.load(SEED / "models" / "default.yaml")
+    rows = estimate(report, table, catalog, routing, len(calls))
     print(format_rows(rows, report.call_ms / 60_000))
+    per_call = estimate_per_call_token_cost(report, table, catalog, routing, len(calls))
+    if per_call is not None:
+        print(f"per-call token cost: ${per_call:.6f} USD/call ({len(calls)} calls)")
     return 0
 
 

@@ -3,6 +3,7 @@ campaign → team → company → platform, strict rendering. Prompt text lives 
 (DB from Phase 6), never in code."""
 
 from sotto_worker.prompts.registry import (
+    TURN_MARKER,
     PromptContext,
     PromptNotFound,
     PromptRegistry,
@@ -10,9 +11,11 @@ from sotto_worker.prompts.registry import (
     PromptVersion,
     RenderedPrompt,
     render,
+    split_turn,
 )
 
 __all__ = [
+    "TURN_MARKER",
     "PromptContext",
     "PromptNotFound",
     "PromptRegistry",
@@ -20,4 +23,5 @@ __all__ = [
     "PromptVersion",
     "RenderedPrompt",
     "render",
+    "split_turn",
 ]

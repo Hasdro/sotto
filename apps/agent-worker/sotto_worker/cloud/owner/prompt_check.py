@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import random
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,7 +20,7 @@ from sotto_worker.clock import Clock, FakeClock
 from sotto_worker.contracts import LLMChunk, LLMRequest, ModelCapabilities, TranscriptEvent
 from sotto_worker.pipeline.session import CallSession, Escalation
 from sotto_worker.prompts import PromptRegistry, PromptVersion
-from sotto_worker.prompts.registry import PromptRenderError, render
+from sotto_worker.prompts.registry import VARIABLE, PromptRenderError, render
 from sotto_worker.protocol import CardMessage
 from sotto_worker.router import ModelRouter, RoutingConfig, StageRoute
 from sotto_worker.runtime import DEMO, build_demo_runtime
@@ -36,6 +36,115 @@ SPREAD = 0.45
 # token (prefill). Shown with the result; real numbers come from the live replay.
 PREFILL_MS_PER_1K_TOKENS = 40
 LIVE_KEYS = ("suggest",)
+
+# Variables populated dynamically by CallSession._request() in the live Python pipeline.
+_SESSION_LIVE_VARIABLES = frozenset(
+    {
+        "company.name",
+        "company.tone",
+        "company.call_goal",
+        "company.context",
+        "company.dna",
+        "company.override_prompt",
+        "agent.tone",
+        "tone.banned",
+        "agent.style_memory",
+        "call.game_plan",
+        "call.context_brief",
+        "call.allowed_verdicts",
+        "call.recent_cards",
+        "call.state",
+        "playbook.match",
+        "transcript.last_60s",
+        "turn.kind",
+        "turn.text",
+        "card.language",
+    }
+)
+
+# Full mock/allowlist catalog: every existing seed prompt variable + all Slice 4/5 variables.
+MOCK_VARIABLES: dict[str, str] = {
+    # Slice 4/5 live & context variables
+    "company.dna": (
+        "What we sell: Enterprise B2B SaaS platform.\n"
+        "Target buyer & problems: Operations teams replacing manual workflows.\n"
+        "Never promise: Never guarantee custom delivery timelines without sign-off."
+    ),
+    "company.override_prompt": "(none)",
+    "agent.tone": "casual",
+    "company.tone": "Direct, practical, zero corporate fluff.",
+    "company.call_goal": "Qualify need and book the concrete next step.",
+    "agent.style_memory": "- Keep replies crisp under 15 words.",
+    "tone.banned": "Certainly, I understand, Great question, Thank you for sharing",
+    "call.game_plan": "Open with discovery on current tooling, confirm timeline, propose pilot.",
+    "call.context_brief": "Follow-up with operations lead; price-sensitive on annual tier.",
+    "turn.kind": "question",
+    "card.language": "English",
+    "call.allowed_verdicts": "SKIP, SAY, TIP, WARNING, NO_SAFE_ANSWER",
+    "call.state": "- Goal: evaluate CRM integration\n- Objections: none yet",
+    "playbook.match": (
+        "Q: What is the onboarding timeline?\nA: Standard onboarding takes two weeks."
+    ),
+    "call.recent_cards": "(none yet)",
+    "transcript.last_60s": (
+        "Customer: Do you integrate with Zoho CRM?\nAgent: Yes, two-way sync is built in."
+    ),
+    "turn.text": "How long does onboarding take for a 20-seat team?",
+    "company.context": "Enterprise B2B SaaS platform with two-week onboarding.",
+    # Existing seed prompt variables across all stages
+    "company.name": "Sample Co",
+    "company.playbook": "Q: Pricing?\nA: Starts at 990 AED/month.",
+    "call.state_previous": "(none yet)",
+    "call.transcript": "Customer: How fast is setup?\nAgent: Two weeks.",
+    "call.escalations": "(none)",
+    "call.summary": "Customer wants 20 seats next month; concerned about onboarding speed.",
+    "call.key_moment_quote": "Customer: We need this live before quarter end.",
+    "call.score": "82",
+    "call.packet": "Card 1 (thumbs_down): too_formal",
+    "crm.brief": "Account: Sample Corp; Deal stage: Qualification.",
+    "prep.notes": "Focus on security compliance and rollout timeline.",
+    "prep.chat": "Agent: Any blockers before pilot?",
+    "transcript.history": "Customer: Hi.\nAgent: Hi, how can I help?",
+    "card.text": "Standard onboarding finishes in two weeks with guided setup.",
+    "learning.current": "(none)",
+    "learning.max_items": "10",
+    "learning.instructions": "- Keep cards concise.",
+    "memory.current": "(none)",
+    "memory.max_rules": "12",
+    "memory.max_words": "18",
+    "memory.feedback": "too_formal: avoid stiff openers",
+    "bootstrap.source": "website",
+    "bootstrap.max_items": "10",
+    "bootstrap.material": "Sample product overview and FAQ.",
+    "suggestion.count": "4",
+    "suggestion.days": "30",
+    "digest.reader": "Manager",
+    "digest.scope": "company",
+    "digest.days": "7",
+    "digest.calls": "24",
+    "digest.not_helpful": "2",
+    "digest.objections": "- price: 4",
+    "digest.skills": "- discovery: 6.5",
+    "digest.instructions": "- Keep cards under 15 words.",
+    "digest.suggestions": "2",
+    "digest.link": "https://cloud.example.com/coaching",
+    "escalation.question": "Do you support custom SSO claims?",
+    "escalation.transcript": "Customer: Do you support custom SAML claims?",
+    "escalation.agent": "Alex Agent",
+    "escalation.customer": "the customer",
+    "escalation.crm_link": "(not connected)",
+    "escalation.inbox_link": "https://cloud.example.com/inbox",
+    "brief.meetings": "10:00 Discovery call with Sample Corp",
+    "brief.pending_reviews": "1 call pending review",
+    "brief.recent_tip_context": "Ask about decision timeline earlier.",
+}
+
+ALLOWED_PLATFORM_VARIABLES: frozenset[str] = frozenset(MOCK_VARIABLES.keys())
+
+
+def allowed_variables_for(seed_variables: Iterable[str]) -> set[str]:
+    """Return all permitted template variables (prompt-declared + platform mock catalog)."""
+    return set(seed_variables) | ALLOWED_PLATFORM_VARIABLES
 
 
 @dataclass
@@ -74,6 +183,16 @@ def _tokens(text: str) -> int:
 async def _run_live(key: str, body: str, variables: tuple[str, ...]) -> _Tally:
     tally = _Tally()
     prefill = _tokens(body) / 1000 * PREFILL_MS_PER_1K_TOKENS
+    # Substitute Slice 4/5 allowlisted variables not yet emitted by CallSession._request().
+    compat_body = VARIABLE.sub(
+        lambda m: (
+            m.group(0)
+            if m.group(1) in _SESSION_LIVE_VARIABLES
+            else MOCK_VARIABLES.get(m.group(1), m.group(0))
+        ),
+        body,
+    )
+    compat_vars = tuple(v for v in variables if v in _SESSION_LIVE_VARIABLES)
     for scenario in load_all(DEMO / "calls"):
         clock = FakeClock()
         rng = random.Random(f"prompt-test:{scenario.id}")  # noqa: S311 - latency simulation
@@ -86,8 +205,8 @@ async def _run_live(key: str, body: str, variables: tuple[str, ...]) -> _Tally:
                 scope="platform",
                 scope_id=None,
                 stage="suggest",
-                variables=variables,
-                body=body,
+                variables=compat_vars,
+                body=compat_body,
             ),
             publish=True,
         )
@@ -164,8 +283,8 @@ async def check_prompt(
     key: str, body: str, variables: list[str], seed_prompt: dict[str, Any]
 ) -> dict[str, Any]:
     """The result shown in the studio and stored on the version (quality + latency)."""
-    names = tuple(seed_prompt["variables"])
-    sample = {name: f"[{name}]" for name in names}
+    names = tuple(sorted(allowed_variables_for(seed_prompt["variables"])))
+    sample = {name: MOCK_VARIABLES.get(name, f"[{name}]") for name in names}
     try:
         render(body, sample)
     except PromptRenderError as e:

@@ -62,18 +62,48 @@ const stack = (cards: CardView[], listening = true) =>
     </LocaleProvider>,
   );
 
-describe("live hero (UX-02, UX-11, UX-12)", () => {
-  it("has no rating control and no timing line during the live call", async () => {
-    await stack([ai("h", "Hero.")]);
+describe("live hero (Slice 6 minimal live UI)", () => {
+  it("has no rating control, no Why? toggle, no notice, and no source footer during the live call", async () => {
+    await stack([ai("h", "SAY: Hero.\nWHY: Strong angle.")]);
+    expect(screen.getByText("Hero.")).toBeOnTheScreen();
     expect(screen.queryByTestId("rating-h")).toBeNull();
+    expect(screen.queryByTestId("hero-why-toggle-h")).toBeNull();
+    expect(screen.queryByText(/Strong angle/)).toBeNull();
+    expect(screen.queryByText(/Not in playbook/)).toBeNull();
+    expect(screen.queryByText("Answer")).toBeNull();
+    expect(screen.queryByText("AI answer")).toBeNull();
     expect(screen.queryByText(/after the customer stopped/)).toBeNull();
   });
 
-  it("an AI hero shows the short R2 line; the type is not printed", async () => {
-    await stack([ai("h", "Hero.")]);
-    expect(screen.getByText("Not in playbook — check first")).toBeOnTheScreen();
-    expect(screen.queryByText("Answer")).toBeNull();
-    expect(screen.queryByText("AI answer")).toBeNull();
+  it("formats live tip presentations calmly and shows warning caution labels", async () => {
+    const view = await stack([
+      ai("tip-1", "TIP: Ask about their Q3 deadline.\nWHY: Unlocks urgency.", {
+        presentation: "tip",
+        type: "question",
+      }),
+    ]);
+    expect(screen.getByText("[Tip: Ask about their Q3 deadline.]")).toBeOnTheScreen();
+    expect(screen.queryByTestId("hero-why-toggle-tip-1")).toBeNull();
+
+    await view.rerender(
+      <LocaleProvider>
+        <UIProvider direction="ltr">
+          <CardStack
+            cards={[
+              ai("warn-1", "WARNING: Do not promise custom SLA.", {
+                type: "warning",
+                presentation: "warning",
+                label: "Unverified policy caution",
+              }),
+            ]}
+            wide
+            listening
+          />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    expect(screen.getByText("Do not promise custom SLA.")).toBeOnTheScreen();
+    expect(screen.getByText("Unverified policy caution")).toBeOnTheScreen();
   });
 
   it("shows a small live dot, not the mascot, beside the listening line (UX-43a)", async () => {
@@ -83,25 +113,27 @@ describe("live hero (UX-02, UX-11, UX-12)", () => {
   });
 });
 
-describe("earlier cards: rating on hover/focus (UX-02)", () => {
-  it("a collapsed AI card exposes two named 44 pt buttons on focus, not before", async () => {
-    await stack([ai("b", "Newest."), ai("a", "Older.")]);
+describe("earlier cards and after-call coaching/ratings (Slice 6)", () => {
+  it("suppresses live rating buttons on collapsed earlier cards while listening", async () => {
+    await stack([ai("b", "Newest."), ai("a", "Older.")], true);
     expect(screen.queryByTestId("rating-a")).toBeNull();
     await fireEvent(screen.getByTestId("earlier-a"), "focus");
-    expect(screen.getByRole("button", { name: "Helpful" })).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: "Not helpful" })).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: "Helpful" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Not helpful" })).toBeNull();
   });
 
-  it("after the call every AI card is rateable; playbook and holding cards never are (R11)", async () => {
+  it("after the call every AI card shows source/notice, Why? toggle, and ratings; playbook and holding never rate", async () => {
     await stack(
       [
-        ai("c", "Newest."),
+        ai("c", "Newest.\nWHY: Builds momentum."),
         card("p", "From the playbook."),
         ai("h", "Hold on.", { type: "holding", source: "holding" }),
         ai("a", "Older."),
       ],
       false,
     );
+    expect(screen.getByText("Not in playbook — check first")).toBeOnTheScreen();
+    expect(screen.getByTestId("hero-why-toggle-c")).toBeOnTheScreen();
     expect(screen.getByTestId("rating-c")).toBeOnTheScreen();
     await fireEvent.press(screen.getByTestId("show-earlier"));
     expect(screen.getByTestId("rating-a")).toBeOnTheScreen();

@@ -167,3 +167,194 @@ def test_llm_clients_keep_idle_connections_through_conversation_pauses() -> None
     for module in (openai_adapter, anthropic_adapter):
         pool = module.keepalive_client()._transport._pool
         assert pool._keepalive_expiry == module.KEEPALIVE_S >= 60
+
+
+async def test_openai_requests_include_usage_and_parses_cached_tokens() -> None:
+    sse = (
+        b'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":'
+        b'[{"index":0,"delta":{"content":"SAY: Ten percent."},"finish_reason":null}]}\n\n'
+        b'data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],'
+        b'"usage":{"prompt_tokens":200,"completion_tokens":12,"prompt_tokens_details":{"cached_tokens":150}}}\n\n'
+        b"data: [DONE]\n\n"
+    )
+    rec = Recorder(sse)
+    llm = OpenAILLM(
+        model="m",
+        api_key="g",
+        base_url="https://api.groq.com/openai/v1",
+        provider="openai_compatible",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(rec)),
+    )
+    chunks = [c async for c in llm.stream(REQ)]
+    assert "".join(c.text for c in chunks) == "SAY: Ten percent."
+    assert rec.json()["stream_options"] == {"include_usage": True}
+    usages = [c.usage for c in chunks if c.usage is not None]
+    assert len(usages) == 1
+    assert usages[0].prompt_tokens == 200
+    assert usages[0].completion_tokens == 12
+    assert usages[0].cached_tokens == 150
+    assert usages[0].cache_hit_ratio == pytest.approx(0.75)
+
+
+async def test_openai_compatible_falls_back_when_stream_options_rejected() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body: dict[str, Any] = json.loads(request.content)
+        seen.append(body)
+        if "stream_options" in body:
+            err = {"message": "Unknown field: stream_options", "type": "invalid_request_error"}
+            return httpx2.Response(400, json={"error": err})
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, content=OPENAI_BODY
+        )
+
+    llm = OpenAILLM(
+        model="local-model",
+        api_key="unused",
+        base_url="http://127.0.0.1:11434/v1",
+        provider="openai_compatible",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
+    text = "".join([c.text async for c in llm.stream(REQ)])
+    assert text == "ANSWER: Yes."
+    assert len(seen) == 2
+    assert "stream_options" in seen[0]
+    assert "stream_options" not in seen[1]
+
+
+async def test_openai_re_raises_unrelated_400_without_retry() -> None:
+    calls = 0
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        return httpx2.Response(
+            400, json={"error": {"message": "bad model name", "type": "invalid_request_error"}}
+        )
+
+    llm = OpenAILLM(
+        model="bad",
+        api_key="unused",
+        base_url="http://127.0.0.1:11434/v1",
+        provider="openai_compatible",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
+    with pytest.raises(Exception, match="bad model name"):
+        [c async for c in llm.stream(REQ)]
+    assert calls == 1
+
+
+def test_extract_openai_usage_supports_mapping_payloads() -> None:
+    from sotto_worker.adapters.llm.openai import _extract_openai_usage
+
+    assert _extract_openai_usage(None) is None
+    u = _extract_openai_usage(
+        {
+            "prompt_tokens": 50,
+            "completion_tokens": 10,
+            "prompt_tokens_details": {"cached_tokens": 25},
+        }
+    )
+    assert u is not None
+    assert (u.prompt_tokens, u.completion_tokens, u.cached_tokens) == (50, 10, 25)
+    assert u.cache_hit_ratio == pytest.approx(0.5)
+
+
+async def test_anthropic_parses_cache_read_and_creation_tokens() -> None:
+    msg_start = json.dumps(
+        {
+            "type": "message_start",
+            "message": {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "m",
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {
+                    "input_tokens": 50,
+                    "cache_creation_input_tokens": 50,
+                    "cache_read_input_tokens": 300,
+                    "output_tokens": 1,
+                },
+            },
+        }
+    ).encode()
+    block_start = json.dumps(
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}
+    ).encode()
+    block_delta = json.dumps(
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "text_delta", "text": "SAY: Paid upfront."},
+        }
+    ).encode()
+    msg_delta = json.dumps(
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 15},
+        }
+    ).encode()
+    sse = (
+        b"event: message_start\ndata: "
+        + msg_start
+        + b"\n\nevent: content_block_start\ndata: "
+        + block_start
+        + b"\n\nevent: content_block_delta\ndata: "
+        + block_delta
+        + b'\n\nevent: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n'
+        + b"event: message_delta\ndata: "
+        + msg_delta
+        + b'\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'
+    )
+    rec = Recorder(sse)
+    llm = AnthropicLLM(
+        model="claude-test",
+        api_key="k",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(rec)),
+    )
+    chunks = [c async for c in llm.stream(REQ)]
+    assert "".join(c.text for c in chunks) == "SAY: Paid upfront."
+    usages = [c.usage for c in chunks if c.usage is not None]
+    assert len(usages) == 1
+    assert usages[0].prompt_tokens == 400
+    assert usages[0].completion_tokens == 15
+    assert usages[0].cached_tokens == 300
+    assert usages[0].cache_read_input_tokens == 300
+    assert usages[0].cache_creation_input_tokens == 50
+    assert usages[0].cache_hit_ratio == pytest.approx(0.75)
+
+
+async def test_openai_caches_stream_options_fallback_and_handles_422() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body: dict[str, Any] = json.loads(request.content)
+        seen.append(body)
+        if "stream_options" in body:
+            err = {"message": "Extra inputs are not permitted", "type": "validation_error"}
+            return httpx2.Response(422, json={"error": err})
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, content=OPENAI_BODY
+        )
+
+    llm = OpenAILLM(
+        model="local-model",
+        api_key="unused",
+        base_url="http://127.0.0.1:11434/v1",
+        provider="openai_compatible",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
+    assert "".join([c.text async for c in llm.stream(REQ)]) == "ANSWER: Yes."
+    assert len(seen) == 2
+    assert "stream_options" in seen[0]
+    assert "stream_options" not in seen[1]
+
+    # Second call reuses cached _supports_stream_options=False with zero extra RTT.
+    assert "".join([c.text async for c in llm.stream(REQ)]) == "ANSWER: Yes."
+    assert len(seen) == 3
+    assert "stream_options" not in seen[2]

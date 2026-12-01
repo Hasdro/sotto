@@ -2,7 +2,7 @@
 -- cannot select, insert, update or delete company B rows. Runs with `pnpm test:db`
 -- (local Postgres or `supabase test db`).
 begin;
-select plan(284);
+select plan(384);
 
 -- ── fixtures (as the test superuser) ──
 create schema tests;
@@ -61,10 +61,24 @@ begin
   insert into public.model_routes (company_id, stage, provider, model)
     values (company, 'suggest', 'fake', tag);
   insert into public.feature_flags (company_id, flag, enabled) values (company, 'crm', true);
+  insert into public.company_dna (company_id, product_offer, differentiators_proof, never_promise_rules)
+    values (company, tag || ' offer', tag || ' proof', 'Never discount ' || tag);
+  insert into public.company_engine_overrides (company_id, key, value_json)
+    values (company, 'verdicts.warning', 'false'::jsonb);
+  insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title, scrubbed_text, confidence, confirmed)
+    select company, call::text, c.agent_user_id, 'playbook_gap', lower(tag) || '_topic', tag || ' gap?', tag || ' gap?', 0.9, true
+    from public.calls c where c.id = call;
+  insert into public.intelligence_clusters (company_id, kind, topic_key, canonical_title, calls_count, distinct_agents_count, confidence_avg, confidence_max, confirmed_count)
+    values (company, 'playbook_gap', lower(tag) || '_topic', tag || ' gap?', 1, 1, 0.9, 0.9, 1);
 end
 $$;
 select tests.seed_children('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c1', 'A');
 select tests.seed_children('bbbbbbbb-0000-4000-8000-000000000000', 'bbbbbbbb-0000-4000-8000-0000000000c1', 'B');
+-- Seed South-team observation + cluster (c3 belongs to agent3 in team South) for intra-company manager scoping.
+insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title, scrubbed_text, confidence, confirmed)
+  values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c3', 'a0000000-0000-4000-8000-000000000005', 'playbook_gap', 'south_topic', 'South gap?', 'South gap?', 0.9, true);
+insert into public.intelligence_clusters (company_id, kind, topic_key, canonical_title, calls_count, distinct_agents_count, confidence_avg, confidence_max, confirmed_count)
+  values ('aaaaaaaa-0000-4000-8000-000000000000', 'playbook_gap', 'south_topic', 'South gap?', 1, 1, 0.9, 0.9, 1);
 
 -- Act as a user (and optionally a JWT app_metadata) for the rest of the transaction.
 create function tests.act_as(uid uuid, app_meta jsonb default '{}'::jsonb) returns void
@@ -107,12 +121,17 @@ insert into tests.attacks values
   ('escalations',         $$insert into public.escalations (company_id, call_id, question, question_hash) values ('bbbbbbbb-0000-4000-8000-000000000000', 'bbbbbbbb-0000-4000-8000-0000000000c1', 'x', 'h')$$),
   ('prompt_versions',     $$insert into public.prompt_versions (company_id, key, version, scope, stage, body) values ('bbbbbbbb-0000-4000-8000-000000000000', 'k', 9, 'company', 'suggest', 'x')$$),
   ('model_routes',        $$insert into public.model_routes (company_id, stage, provider, model) values ('bbbbbbbb-0000-4000-8000-000000000000', 'judge', 'fake', 'x')$$),
-  ('feature_flags',       $$insert into public.feature_flags (company_id, flag) values ('bbbbbbbb-0000-4000-8000-000000000000', 'x')$$),
-  ('audit_log',           $$insert into public.audit_log (company_id, action, target_table) values ('bbbbbbbb-0000-4000-8000-000000000000', 'x', 'y')$$),
-  ('outbox',              $$insert into public.outbox (company_id, kind, idempotency_key, payload) values ('bbbbbbbb-0000-4000-8000-000000000000', 'x', 'k', '{}')$$);
+  ('feature_flags',            $$insert into public.feature_flags (company_id, flag) values ('bbbbbbbb-0000-4000-8000-000000000000', 'x')$$),
+  ('audit_log',                $$insert into public.audit_log (company_id, action, target_table) values ('bbbbbbbb-0000-4000-8000-000000000000', 'x', 'y')$$),
+  ('outbox',                   $$insert into public.outbox (company_id, kind, idempotency_key, payload) values ('bbbbbbbb-0000-4000-8000-000000000000', 'x', 'k', '{}')$$),
+  ('company_dna',               $$insert into public.company_dna (company_id, product_offer) values ('bbbbbbbb-0000-4000-8000-000000000000', 'x')$$),
+  ('company_engine_overrides',  $$insert into public.company_engine_overrides (company_id, key, value_json) values ('bbbbbbbb-0000-4000-8000-000000000000', 'verdicts.skip', 'false'::jsonb)$$),
+  ('intelligence_observations', $$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('bbbbbbbb-0000-4000-8000-000000000000', 'bbbbbbbb-0000-4000-8000-0000000000c1', 'a0000000-0000-4000-8000-000000000001', 'playbook_gap', 'x', 'x')$$),
+  ('intelligence_clusters',     $$insert into public.intelligence_clusters (company_id, kind, topic_key, canonical_title) values ('bbbbbbbb-0000-4000-8000-000000000000', 'playbook_gap', 'x', 'x')$$);
 
 update tests.attacks set upd = 'status' where tbl = 'calls';
 update tests.attacks set upd = 'feedback' where tbl = 'cards';
+update tests.attacks set upd = 'updated_at' where tbl in ('company_dna', 'company_engine_overrides');
 
 -- ── the matrix: company A's admin (strongest tenant user) against company B ──
 select tests.act_as('a0000000-0000-4000-8000-000000000001');
@@ -149,6 +168,22 @@ select throws_ok($$insert into public.playbook_entries (company_id, kind, questi
 select is_empty($$select 1 from public.prompt_versions$$, 'an agent cannot read prompts');
 select is_empty($$select 1 from public.escalations$$, 'an agent cannot read escalations');
 select is((select count(*)::int from public.playbook_entries), 1, 'an agent reads the company playbook');
+select throws_ok($$insert into public.company_dna (company_id, product_offer) values ('aaaaaaaa-0000-4000-8000-000000000000', 'x')$$,
+  '42501', null, 'an agent cannot write company_dna');
+select throws_ok($$insert into public.company_engine_overrides (company_id, key, value_json) values ('aaaaaaaa-0000-4000-8000-000000000000', 'verdicts.skip', 'false'::jsonb)$$,
+  '42501', null, 'an agent cannot write company_engine_overrides');
+select is_empty($$select 1 from public.intelligence_clusters$$, 'an agent cannot read intelligence_clusters');
+select throws_ok($$insert into public.intelligence_clusters (company_id, kind, topic_key, canonical_title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'playbook_gap', 'z', 'z')$$,
+  '42501', null, 'an agent cannot write intelligence_clusters');
+select is_empty($$select 1 from public.intelligence_observations$$, 'an agent cannot read intelligence_observations');
+select is_empty($$update public.intelligence_observations set title = 'x' returning 1$$, 'an agent cannot update intelligence_observations');
+select is_empty($$delete from public.intelligence_observations returning 1$$, 'an agent cannot delete intelligence_observations');
+select lives_ok($$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c1', 'a0000000-0000-4000-8000-000000000003', 'playbook_gap', 'agent_self_topic', 'Own call gap?')$$,
+  'an agent can insert an observation for their own call');
+select throws_ok($$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c2', 'a0000000-0000-4000-8000-000000000003', 'playbook_gap', 'other_call', 'Steal?')$$,
+  '42501', null, 'an agent cannot insert an observation for another agent call');
+select throws_ok($$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c2', 'a0000000-0000-4000-8000-000000000004', 'playbook_gap', 'spoof_uid', 'Spoof?')$$,
+  '42501', null, 'an agent cannot insert an observation with another user_id');
 reset role;
 
 select tests.act_as('a0000000-0000-4000-8000-000000000002');  -- manager, team North
@@ -160,6 +195,16 @@ select lives_ok($$insert into public.playbook_entries (company_id, kind, questio
 select throws_ok($$insert into public.prompt_versions (company_id, key, version, scope, stage, body) values ('aaaaaaaa-0000-4000-8000-000000000000', 'k', 2, 'company', 'suggest', 'x')$$,
   '42501', null, 'a manager cannot edit prompts');
 select is((select count(*)::int from public.escalations), 1, 'a manager reads escalations');
+select is((select count(*)::int from public.intelligence_clusters), 1, 'a manager reads own team intelligence_clusters');
+select is((select count(*)::int from public.intelligence_observations where topic_key = 'a_topic'), 1, 'a manager reads own team intelligence_observations');
+select is_empty($$select 1 from public.intelligence_observations where topic_key = 'south_topic'$$, 'a manager cannot read South team intelligence_observations');
+select is_empty($$update public.intelligence_observations set title = 'x' returning 1$$, 'a manager cannot update intelligence_observations');
+select is_empty($$delete from public.intelligence_observations returning 1$$, 'a manager cannot delete intelligence_observations');
+select is_empty($$delete from public.intelligence_clusters returning 1$$, 'a manager cannot delete intelligence_clusters');
+select throws_ok($$insert into public.company_dna (company_id, product_offer) values ('aaaaaaaa-0000-4000-8000-000000000000', 'x')$$,
+  '42501', null, 'a manager cannot write company_dna');
+select throws_ok($$insert into public.company_engine_overrides (company_id, key, value_json) values ('aaaaaaaa-0000-4000-8000-000000000000', 'verdicts.skip', 'false'::jsonb)$$,
+  '42501', null, 'a manager cannot write company_engine_overrides');
 reset role;
 
 select tests.act_as('a0000000-0000-4000-8000-000000000001');  -- admin
@@ -184,18 +229,28 @@ select lives_ok($$insert into public.escalations (company_id, call_id, question,
   'the worker files an escalation');
 select throws_ok($$insert into public.escalations (company_id, call_id, question, question_hash) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c1', 'Pets?', 'pets')$$,
   '23505', null, 'the same question cannot escalate twice in one call (R2)');
+select throws_ok($$insert into public.company_dna (company_id, product_offer) values ('aaaaaaaa-0000-4000-8000-000000000000', 'x')$$,
+  '42501', null, 'the worker cannot write company_dna');
+select throws_ok($$insert into public.company_engine_overrides (company_id, key, value_json) values ('aaaaaaaa-0000-4000-8000-000000000000', 'verdicts.skip', 'false'::jsonb)$$,
+  '42501', null, 'the worker cannot write company_engine_overrides');
+select lives_ok($$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c1', 'a0000000-0000-4000-8000-000000000003', 'playbook_gap', 'worker_topic', 'Worker gap?')$$,
+  'the worker inserts intelligence_observations for its own call');
+select throws_ok($$insert into public.intelligence_observations (company_id, call_id, user_id, kind, topic_key, title) values ('aaaaaaaa-0000-4000-8000-000000000000', 'aaaaaaaa-0000-4000-8000-0000000000c2', 'a0000000-0000-4000-8000-000000000004', 'playbook_gap', 'other_worker_topic', 'Other call?')$$,
+  '42501', null, 'the worker cannot insert intelligence_observations for another call');
 reset role;
 select is((select count(*)::int from public.outbox where kind = 'escalation_email'), 3, 'one manager email queued per escalation');
 
 -- ── platform owner ──
 select tests.act_as('c0000000-0000-4000-8000-000000000001', '{"sotto_role": "platform_owner"}');
 select lives_ok($$insert into public.companies (name) values ('Company C')$$, 'the platform owner creates companies');
+select lives_ok($$insert into public.platform_engine_config (key, value_json) values ('verdicts.skip', 'true'::jsonb)$$, 'the platform owner configures platform_engine_config');
 select is_empty($$select 1 from public.calls$$, 'the platform owner does not read tenant calls');
 reset role;
 
 -- ── anon sees nothing ──
 set local role anon;
 select throws_ok($$select 1 from public.companies$$, '42501', null, 'anon has no table access');
+select throws_ok($$select 1 from public.platform_engine_config$$, '42501', null, 'anon has no platform_engine_config access');
 reset role;
 
 -- ── the matrix again for A's agent and A's manager ──
@@ -211,15 +266,28 @@ select tests.act_as('a0000000-0000-4000-8000-000000000001');
 select isnt_empty(format('select 1 from public.%I where company_id = %L', t, 'aaaaaaaa-0000-4000-8000-000000000000'),
                   'A admin sees own ' || t)
   from unnest(array['teams', 'memberships', 'devices', 'calls', 'transcript_segments', 'cards', 'card_timings',
-                    'playbook_entries', 'escalations', 'prompt_versions', 'model_routes', 'feature_flags', 'audit_log']) t;
+                    'playbook_entries', 'escalations', 'prompt_versions', 'model_routes', 'feature_flags', 'audit_log',
+                    'company_dna', 'company_engine_overrides', 'intelligence_observations', 'intelligence_clusters']) t;
 select throws_ok($$update public.playbook_entries set company_id = 'bbbbbbbb-0000-4000-8000-000000000000' where company_id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
   '42501', null, 'A admin cannot move a row into company B');
+select throws_ok($$update public.company_dna set company_id = 'bbbbbbbb-0000-4000-8000-000000000000' where company_id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
+  '42501', null, 'A admin cannot move company_dna into company B');
+select throws_ok($$update public.company_engine_overrides set company_id = 'bbbbbbbb-0000-4000-8000-000000000000' where company_id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
+  '42501', null, 'A admin cannot move company_engine_overrides into company B');
+select throws_ok($$update public.intelligence_observations set company_id = 'bbbbbbbb-0000-4000-8000-000000000000' where company_id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
+  '42501', null, 'A admin cannot move intelligence_observations into company B');
+select throws_ok($$update public.intelligence_clusters set company_id = 'bbbbbbbb-0000-4000-8000-000000000000' where company_id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
+  '42501', null, 'A admin cannot move intelligence_clusters into company B');
 select throws_ok($$update public.companies set plan_state = 'active', trial_ends_at = '2099-01-01' where id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
   '42501', null, 'an admin cannot activate a plan or extend the trial');
 select lives_ok($$update public.companies set settings = '{"ai_answers_allowed": false}' where id = 'aaaaaaaa-0000-4000-8000-000000000000'$$,
   'an admin can change company settings');
 select throws_ok($$insert into public.plans (name, seat_limit, monthly_minutes) values ('x', 1, 1)$$, '42501', null, 'an admin cannot write plans');
 select throws_ok($$insert into public.platform_model_routes (stage, provider, model) values ('judge', 'fake', 'x')$$, '42501', null, 'an admin cannot write platform routes');
+select isnt_empty($$select 1 from public.platform_engine_config where key = 'verdicts.skip'$$, 'an admin can read platform engine config');
+select throws_ok($$insert into public.platform_engine_config (key, value_json) values ('verdicts.skip', 'false'::jsonb)$$, '42501', null, 'an admin cannot write platform engine config');
+select is_empty($$update public.platform_engine_config set value_json = 'false'::jsonb where key = 'verdicts.skip' returning 1$$, 'an admin cannot update platform engine config');
+select is_empty($$delete from public.platform_engine_config where key = 'verdicts.skip' returning 1$$, 'an admin cannot delete platform engine config');
 reset role;
 
 -- ── locked columns and devices ──

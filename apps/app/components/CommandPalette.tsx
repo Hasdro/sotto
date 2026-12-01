@@ -170,7 +170,13 @@ export function CommandPalette({
         }),
       ),
       { id: "act-call", icon: "headphones", label: t("palette.listen"), href: "/call" },
-      { id: "act-knowledge", icon: "spark", label: t("palette.knowledge"), href: "/settings" },
+      {
+        id: "act-knowledge",
+        icon: "spark",
+        label: t("palette.knowledge"),
+        href: "/settings#knowledge",
+        terms: "sales dna company offer icp pricing boundaries ماذا نبيع",
+      },
       {
         id: "act-tutorial",
         icon: "playbook",

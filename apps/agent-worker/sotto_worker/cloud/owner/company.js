@@ -15,6 +15,7 @@ const tileState = {
   agn: null,
   sender: null,
   models: null, // {status, stages, companyRoutes, unavailable}
+  engine: null, // {total, customized}
 };
 let currentTile = null; // section key open in #tileDialog, or null
 let issueShotUrl = null;
@@ -162,6 +163,7 @@ const SECTIONS = {
   users: { title: "Users", sec: "sec-users" },
   integrations: { title: "Integrations", sec: "sec-integrations" },
   models: { title: "Models", sec: "sec-models" },
+  engine: { title: "Live AI & Engine", sec: "sec-engine" },
   devices: { title: "Devices", sec: "sec-devices" },
   calls: { title: "Recent calls", sec: "sec-calls" },
   audit: { title: "Audit", sec: "sec-audit" },
@@ -208,6 +210,15 @@ function tileSummary(key) {
         sub: m.unavailable
           ? `${m.unavailable} model${m.unavailable === 1 ? "" : "s"} unavailable`
           : "stages",
+      };
+    }
+    case "engine": {
+      const eng = tileState.engine;
+      if (!eng) return { dot: "neutral", head: "—", sub: "engine settings" };
+      return {
+        dot: eng.customized ? "ok" : "neutral",
+        head: eng.customized ? `${eng.customized} customized` : "Inherited",
+        sub: `of ${eng.total} settings`,
       };
     }
     case "devices":
@@ -421,6 +432,7 @@ async function load() {
   renderGallabox();
   renderWebhook();
   renderModels();
+  loadEngineConfig();
   loadSender();
   renderTiles();
 }
@@ -667,7 +679,14 @@ function renderAudit() {
   $("#audit").replaceChildren(
     table(
       ["When", "Who", "Action", "Detail"],
-      c.audit.map((a) => [fmtWhen(a.at), a.actor || "—", a.action, a.detail]),
+      c.audit.map((a) => [
+        fmtWhen(a.at),
+        a.actor || "—",
+        a.action,
+        a.setting_key
+          ? `${a.setting_key}: ${a.previous_value ?? "unset"} → ${a.new_value ?? "reset"}`
+          : a.detail,
+      ]),
     ),
   );
 }
@@ -1842,8 +1861,8 @@ async function renderModels() {
       "p",
       { class: "note" },
       routes.byo
-        ? "This company uses its own keys for its own model choices."
-        : "Setting a model turns BYO on for this company — its own keys pay for its own choices.",
+        ? "BYO billing is ON: stages use this company's own saved keys when present (otherwise platform keys)."
+        : "BYO billing is OFF: per-company model routes run cleanly using AGN platform keys.",
     ),
     customBox,
     builtinBox,
@@ -1859,15 +1878,272 @@ async function renderModels() {
           h(
             "tr",
             {},
-            h("th", {}, "Stage"),
-            h("th", {}, "Now"),
-            h("th", {}, "Change to"),
-            h("th", {}, ""),
+            h("th", { scope: "col" }, "Stage"),
+            h("th", { scope: "col" }, "Now"),
+            h("th", { scope: "col" }, "Change to"),
+            h("th", { scope: "col" }, h("span", { class: "sr-only" }, "Actions")),
           ),
         ),
         h("tbody", {}, ...rows),
       ),
     ),
   );
+  renderTiles();
+}
+
+const COMPANY_ENGINE_TITLES = {
+  verdicts: "Verdicts",
+  context_sources: "Context Envelope Sources",
+  timing: "Turn Silence & Flushes (ms)",
+  stage_params: "Stage LLM Parameters",
+  prompt_mode: "Prompt Modes",
+  intelligence: "Company Intelligence Thresholds",
+};
+
+function companyEngineInput(s) {
+  const inputId = `comp-eng-${s.key.replace(/[^a-z0-9_-]/gi, "_")}`;
+  if (s.value_type === "boolean") {
+    const chk = h("input", { id: inputId, type: "checkbox", "aria-label": s.label });
+    chk.checked = Boolean(s.effective_value);
+    return { el: chk, read: () => chk.checked };
+  }
+  if (s.value_type === "select") {
+    const opts = s.bounds?.options || ["inherit", "addendum", "replace"];
+    const sel = h(
+      "select",
+      { id: inputId, "aria-label": s.label },
+      ...opts.map((o) => h("option", { value: o }, o)),
+    );
+    if (s.effective_value !== null && s.effective_value !== undefined) {
+      sel.value = String(s.effective_value);
+    }
+    return { el: sel, read: () => sel.value };
+  }
+  const attrs = {
+    id: inputId,
+    type: "number",
+    "aria-label": s.label,
+    value: s.effective_value ?? "",
+  };
+  if (s.bounds) {
+    if (s.bounds.min !== undefined) attrs.min = s.bounds.min;
+    if (s.bounds.max !== undefined) attrs.max = s.bounds.max;
+    if (s.bounds.step !== undefined) attrs.step = s.bounds.step;
+  }
+  const inp = h("input", attrs);
+  return {
+    el: inp,
+    read: () => {
+      const val = Number(inp.value);
+      return Number.isNaN(val) ? inp.value : val;
+    },
+  };
+}
+
+async function refreshCompanyAudit() {
+  try {
+    c = await api(`/api/owner/companies/${encodeURIComponent(id)}`);
+    renderAudit();
+  } catch {
+    // Non-fatal: keep existing audit entries if company refresh fails.
+  }
+}
+
+async function loadEngineConfig() {
+  const box = $("#engineConfig");
+  let data = null;
+  try {
+    data = await api(`/api/owner/companies/${encodeURIComponent(id)}/engine-config`);
+  } catch (err) {
+    box.replaceChildren(h("p", { class: "note" }, err.message || "Unable to load engine config."));
+    return;
+  }
+  renderEngineConfig(data);
+}
+
+function renderEngineConfig(data) {
+  const box = $("#engineConfig");
+  const settings = data.settings || [];
+  const customCount = settings.filter((s) => s.source === "company").length;
+  tileState.engine = { total: settings.length, customized: customCount };
+  $("#engineTitle").textContent =
+    `Live AI & Engine (${customCount} customized · ${settings.length} total)`;
+
+  const byCat = new Map();
+  for (const s of settings) {
+    if (!byCat.has(s.category)) byCat.set(s.category, []);
+    byCat.get(s.category).push(s);
+  }
+
+  const groups = [];
+  for (const [cat, items] of byCat.entries()) {
+    const rows = items.map((s) => {
+      const ctrl = companyEngineInput(s);
+      const isCustom = s.source === "company";
+      const pill = h(
+        "span",
+        { class: isCustom ? "status ok engine-pill" : "status engine-pill" },
+        isCustom ? "Customized" : "Inherited (Platform)",
+      );
+      const saveBtn = h(
+        "button",
+        {
+          type: "button",
+          class: "primary",
+          onclick: async () => {
+            try {
+              const next = await api(
+                `/api/owner/companies/${encodeURIComponent(id)}/engine-config`,
+                {
+                  method: "PATCH",
+                  body: { [s.key]: ctrl.read() },
+                },
+              );
+              await refreshCompanyAudit();
+              renderEngineConfig(next);
+              toast(`Saved ${s.key}`);
+            } catch (err) {
+              toast(err.message);
+            }
+          },
+        },
+        "Save",
+      );
+      const resetBtn = h(
+        "button",
+        {
+          type: "button",
+          class: "ghost",
+          disabled: !isCustom,
+          onclick: async () => {
+            try {
+              const next = await api(
+                `/api/owner/companies/${encodeURIComponent(id)}/engine-config/${encodeURIComponent(s.key)}`,
+                { method: "DELETE" },
+              );
+              await refreshCompanyAudit();
+              renderEngineConfig(next);
+              toast(`Reset ${s.key} to platform default`);
+            } catch (err) {
+              toast(err.message);
+            }
+          },
+        },
+        "Reset to default",
+      );
+      return h(
+        "tr",
+        {},
+        h("th", { scope: "row" }, h("div", {}, s.label), h("div", { class: "note" }, s.key)),
+        h("td", {}, pill),
+        h("td", {}, ctrl.el),
+        h(
+          "td",
+          {},
+          s.platform_value === null || s.platform_value === undefined
+            ? "—"
+            : String(s.platform_value),
+        ),
+        h("td", { class: "act" }, saveBtn, " ", resetBtn),
+      );
+    });
+    groups.push(
+      h(
+        "div",
+        { class: "engine-group" },
+        h("h3", {}, COMPANY_ENGINE_TITLES[cat] || cat),
+        h(
+          "div",
+          { class: "table-wrap" },
+          h(
+            "table",
+            {},
+            h(
+              "thead",
+              {},
+              h(
+                "tr",
+                {},
+                h("th", { scope: "col" }, "Setting"),
+                h("th", { scope: "col" }, "Source"),
+                h("th", { scope: "col" }, "Value"),
+                h("th", { scope: "col" }, "Platform default"),
+                h("th", { scope: "col" }, h("span", { class: "sr-only" }, "Actions")),
+              ),
+            ),
+            h("tbody", {}, ...rows),
+          ),
+        ),
+      ),
+    );
+  }
+
+  const integInput = h("input", {
+    id: "compIntegrationInput",
+    placeholder: "e.g. hubspot or pipedrive",
+    spellcheck: "false",
+  });
+  const integToggle = h(
+    "select",
+    { id: "compIntegrationEnabled", "aria-label": "Initial state" },
+    h("option", { value: "true" }, "Enabled (true)"),
+    h("option", { value: "false" }, "Disabled (false)"),
+  );
+  const integForm = h(
+    "form",
+    {
+      class: "row engine-integ-form",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const raw = integInput.value.trim().toLowerCase();
+        if (!raw) return toast("Enter an integration name");
+        const key = raw.startsWith("context_sources.")
+          ? raw
+          : raw.startsWith("integration:")
+            ? `context_sources.${raw}`
+            : `context_sources.integration:${raw}`;
+        try {
+          const next = await api(`/api/owner/companies/${encodeURIComponent(id)}/engine-config`, {
+            method: "PATCH",
+            body: { [key]: integToggle.value === "true" },
+          });
+          integInput.value = "";
+          await refreshCompanyAudit();
+          renderEngineConfig(next);
+          toast(`Saved ${key}`);
+        } catch (err) {
+          toast(err.message);
+        }
+      },
+    },
+    h("label", { for: "compIntegrationInput" }, "Add / toggle integration source"),
+    integInput,
+    integToggle,
+    h("button", { type: "submit", class: "primary" }, "Save source"),
+  );
+
+  const engineAudits = (c?.audit || [])
+    .filter(
+      (a) => a.action?.includes("engine") || (a.setting_key && !a.setting_key.startsWith("route.")),
+    )
+    .slice(0, 12);
+  const auditWrap = h(
+    "div",
+    { class: "engine-audit-recent" },
+    h("h3", {}, "Recent engine & prompt config changes"),
+    engineAudits.length
+      ? table(
+          ["When", "Who", "Setting", "Change"],
+          engineAudits.map((a) => [
+            fmtWhen(a.at),
+            a.actor || "—",
+            a.setting_key || a.action,
+            `${a.previous_value ?? "unset"} → ${a.new_value ?? "reset"}`,
+          ]),
+        )
+      : h("p", { class: "note" }, "No engine configuration changes recorded yet."),
+  );
+
+  box.replaceChildren(...groups, integForm, auditWrap);
   renderTiles();
 }

@@ -48,6 +48,19 @@ def test_serialised_card_omits_unset_optional_fields() -> None:
     assert json.loads(card.to_wire()) == json.loads(raw)
 
 
+def test_presentation_field_validation_and_wire_serialization() -> None:
+    raw = json.loads((FIXTURES / "valid" / "ai-labelled-final.json").read_text())
+    for pres in ("say", "tip", "warning", "holding"):
+        card = CardMessage.model_validate({**raw, "presentation": pres})
+        assert card.presentation == pres
+        assert json.loads(card.to_wire())["presentation"] == pres
+    card_none = CardMessage.model_validate({**raw, "presentation": None})
+    assert card_none.presentation is None
+    assert "presentation" not in json.loads(card_none.to_wire())
+    with pytest.raises(ValidationError):
+        CardMessage.model_validate({**raw, "presentation": "shout"})
+
+
 @pytest.mark.parametrize("module", ["card.py", "demo.py"])
 def test_generated_model_is_up_to_date(tmp_path: Path, module: str) -> None:
     subprocess.run(  # noqa: S603 - fixed argv, our own script

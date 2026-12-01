@@ -21,8 +21,10 @@ import {
   ToggleRow,
   useTheme,
 } from "@sotto/ui";
+import { useRouter } from "expo-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { FeatureGate } from "../../components/FeatureGate";
 import { ConsentPanel } from "../../features/admin/Consent";
 import { type RecordCalls, useCompanyDefaults } from "../../features/admin/defaults";
 import { type CardLanguage, useCompanySettings } from "../../features/admin/settings";
@@ -111,6 +113,9 @@ export default function SettingsScreen() {
           onSave={(v) => change({ manager_email: v })}
         />
       </Section>
+      <FeatureGate feature="ai_knowledge">
+        <CompanyDnaSection />
+      </FeatureGate>
       <Section icon="shield" title={t("admin.defaults.vendors")}>
         <View style={styles.field}>
           <ConsentPanel state={defaults} hideTitle />
@@ -242,6 +247,27 @@ function ManagerEmail({ value, onSave }: { value: string; onSave: (v: string) =>
         testID="manager-email-save"
       />
     </View>
+  );
+}
+
+function CompanyDnaSection() {
+  const router = useRouter();
+  const { t } = useI18n();
+  return (
+    <Section icon="spark" title={t("dna.section.title")}>
+      <Text variant="secondary" tone="muted">
+        {t("dna.section.desc")}
+      </Text>
+      <View style={styles.field}>
+        <Button
+          testID="admin-settings-open-dna"
+          variant="secondary"
+          size="md"
+          label={t("dna.section.open")}
+          onPress={() => router.push("/settings#knowledge" as never)}
+        />
+      </View>
+    </Section>
   );
 }
 

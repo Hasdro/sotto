@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import calendar
 import dataclasses
+import functools
 import hashlib
 import hmac
 import json
@@ -18,11 +19,11 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sotto_worker.cloud import auth, features
 from sotto_worker.cloud.passwords import (
@@ -32,7 +33,20 @@ from sotto_worker.cloud.passwords import (
     password_problem,
     verify_password,
 )
+from sotto_worker.company import (
+    CLIENT_LLM_STAGES,
+    DEFAULT_CONTEXT_SOURCES,
+    DEFAULT_TIMING_MS,
+    DEFAULT_VERDICTS,
+    DNA_FIELDS,
+    PROMPT_MODES,
+    base_stage_params,
+    empty_dna,
+)
 from sotto_worker.server.vault import Vault, VaultError
+
+if TYPE_CHECKING:
+    from sotto_worker.router import RoutingConfig
 
 DAY_MS = 86_400_000
 SESSION_DAYS = 30
@@ -89,14 +103,46 @@ SETTINGS: dict[str, tuple[type, tuple[object, ...]]] = {
     "backup_allowed": (bool, ()),
     "card_language": (str, ("auto", "en", "ar")),
     "audio_retention_days": (int, (0, 7, 30, 90, 365)),
-    # Company knowledge the AI reads on every card and review (owner, 22 Oct 2026).
-    "context": (str, ()),
     # Where unanswered questions are emailed (R2 step 4); empty = the managers (owner, 22 Oct).
     "manager_email": (str, ()),
 }
 CONTEXT_MAX_CHARS = 8000
-# D-062: the agent-track context is a platform default; older apps may still send it (ignored).
-RETIRED_SETTINGS = frozenset({"agent_context"})
+DNA_GOAL_MAX_CHARS = 500
+ADDENDUM_MAX_CHARS = 4000
+# D-062: `agent_context` is a platform default; D-138: `context` is retired in favor of
+# `company_dna` (set_settings keeps transitional validation + sync until Wave 2 switches UI).
+RETIRED_SETTINGS = frozenset({"agent_context", "context"})
+PLAYBOOK_KINDS = ("faq", "objection", "product")
+PLAYBOOK_DETAILS_MAX_CHARS = 2000
+PLAYBOOK_FOLLOWUP_MAX_CHARS = 500
+_ENGINE_STAGE_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_ENGINE_DELETE_KEY_RE = re.compile(r"^[a-z][a-z0-9_.:-]{1,119}$")
+_ADDENDUM_FORBIDDEN_RE = re.compile(r"</?company_instructions>|---turn---", re.IGNORECASE)
+# Lowercase [a-z0-9][a-z0-9_.:-]{0,63} after `integration:`, matching
+# INTEGRATION_SOURCE_SUFFIX_PATTERN in packages/shared/src/context.ts.
+_INTEGRATION_SOURCE_RE = re.compile(r"^integration:[a-z0-9][a-z0-9_.:-]{0,63}$")
+_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high"})
+
+
+@functools.lru_cache(maxsize=1)
+def _known_prompt_keys() -> frozenset[str]:
+    from sotto_worker.runtime import SEED
+
+    return frozenset(p.stem for p in (SEED / "prompts").glob("*.md") if p.name != "README.md")
+
+
+_TIMING_BOUNDS: dict[str, tuple[int, int]] = {
+    "complete_silence_ms": (150, 1500),
+    "mid_thought_silence_ms": (250, 3000),
+    "flush_after_ms": (500, 5000),
+    "holding_at_ms": (500, 5000),
+    "late_answer_until_ms": (1000, 15000),
+}
+_INTELLIGENCE_DEFAULTS: dict[str, int | float] = {
+    "min_calls": 3,
+    "min_confidence": 0.7,
+}
+_UNSET = object()
 # ZC-11c: tone and call goal in the company defaults (the bundle uses them over the seed's).
 TEXT_DEFAULTS = {"tone": 300, "call_goal": 300}
 # ZC-11: company defaults (data only; the legal text is the owner's, DD-4).
@@ -222,9 +268,36 @@ CREATE TABLE IF NOT EXISTS playbook (
   question TEXT NOT NULL,
   answer TEXT NOT NULL,
   tags_json TEXT NOT NULL DEFAULT '[]',
+  details TEXT NOT NULL DEFAULT '',
+  follow_up TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'faq',
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS playbook_company ON playbook(company_id);
+CREATE TABLE IF NOT EXISTS company_dna (
+  company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+  product_offer TEXT NOT NULL DEFAULT '',
+  target_buyer_icp TEXT NOT NULL DEFAULT '',
+  differentiators_proof TEXT NOT NULL DEFAULT '',
+  pricing_terms_bounds TEXT NOT NULL DEFAULT '',
+  never_promise_rules TEXT NOT NULL DEFAULT '',
+  default_call_goal TEXT NOT NULL DEFAULT '',
+  legacy_migrated_context TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS platform_engine_config (
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS company_engine_overrides (
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT,
+  PRIMARY KEY (company_id, key)
+);
 CREATE TABLE IF NOT EXISTS escalations (
   id TEXT PRIMARY KEY,
   company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -245,7 +318,10 @@ CREATE TABLE IF NOT EXISTS audit (
   actor_id TEXT,
   action TEXT NOT NULL,
   detail TEXT NOT NULL,
-  ip TEXT NOT NULL DEFAULT ''
+  ip TEXT NOT NULL DEFAULT '',
+  setting_key TEXT,
+  previous_value TEXT,
+  new_value TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_company ON audit(company_id, at);
 CREATE TABLE IF NOT EXISTS spent_refresh (
@@ -529,6 +605,12 @@ ADDED_COLUMNS = (
     ("usage", "exclude_p95_alarm", "INTEGER"),  # Round 4 (D-096): slow local model excluded
     ("usage", "contact_json", "TEXT"),  # Slice 3B (PROD-004/SAFE-001): per-call Zoho contact
     ("usage", "call_title", "TEXT"),  # Slice 3B: editable call title
+    ("playbook", "details", "TEXT NOT NULL DEFAULT ''"),  # Slice 1 (D-138): playbook details
+    ("playbook", "follow_up", "TEXT NOT NULL DEFAULT ''"),  # Slice 1 (D-138): follow-up prompt
+    ("playbook", "kind", "TEXT NOT NULL DEFAULT 'faq'"),  # Slice 1 (D-138): faq|objection|product
+    ("audit", "setting_key", "TEXT"),  # Slice 1 (D-140): structured audit target key
+    ("audit", "previous_value", "TEXT"),  # Slice 1 (D-140): structured audit before value
+    ("audit", "new_value", "TEXT"),  # Slice 1 (D-140): structured audit after value
 )
 OTP_TTL_MS = 10 * 60_000  # a sign-in code works for 10 minutes
 OTP_MAX_ATTEMPTS = 5  # then the code is spent; ask for a new one
@@ -557,14 +639,17 @@ class CloudStore:
         self._db.executescript(SCHEMA)
         self._add_missing_columns()
         self._platform_schema()
+        self.migrate_legacy_context()
 
     def _platform_schema(self) -> None:
         """T-079 tables (owner platform). On the first start after the upgrade, every company that
         already has its own keys or model routes keeps them working: BYO is switched on for it
         (D-059 BYO, so nothing a company set up stops working; the owner may switch it off)."""
+        from sotto_worker.cloud.intelligence.store import INTELLIGENCE_SCHEMA
         from sotto_worker.cloud.owner.platform import SCHEMA as PLATFORM_SCHEMA
 
         self._db.executescript(PLATFORM_SCHEMA)
+        self._db.executescript(INTELLIGENCE_SCHEMA)
         done = self._db.execute(
             "SELECT 1 FROM platform_settings WHERE key = 'byo_migrated'"
         ).fetchone()
@@ -621,6 +706,14 @@ class CloudStore:
             finally:
                 dest.close()
 
+    @staticmethod
+    def _audit_value(val: object) -> str | None:
+        if val is _UNSET or val is None:
+            return None
+        if isinstance(val, str):
+            return val[:4000]
+        return json.dumps(val, ensure_ascii=False, sort_keys=True)[:4000]
+
     def audit(
         self,
         db: sqlite3.Connection,
@@ -630,10 +723,25 @@ class CloudStore:
         company_id: str | None = None,
         actor: Principal | None = None,
         ip: str = "",
+        setting_key: str | None = None,
+        previous_value: object = _UNSET,
+        new_value: object = _UNSET,
     ) -> None:
         db.execute(
-            "INSERT INTO audit(at, company_id, actor_id, action, detail, ip) VALUES (?,?,?,?,?,?)",
-            (now_ms(), company_id, actor.user_id if actor else None, action, detail[:500], ip),
+            "INSERT INTO audit("
+            " at, company_id, actor_id, action, detail, ip, setting_key, previous_value, new_value"
+            ") VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                now_ms(),
+                company_id,
+                actor.user_id if actor else None,
+                action,
+                detail[:500],
+                ip,
+                setting_key,
+                self._audit_value(previous_value),
+                self._audit_value(new_value),
+            ),
         )
 
     # --- accounts ------------------------------------------------------------------------------
@@ -1188,12 +1296,27 @@ class CloudStore:
         rows = self._q(
             "SELECT key, value_json FROM company_settings WHERE company_id = ?", (company_id,)
         )
-        return {r["key"]: json.loads(r["value_json"]) for r in rows}
+        out = {r["key"]: json.loads(r["value_json"]) for r in rows}
+        if "context" not in out:
+            legacy = self.dna(company_id).get("legacy_migrated_context", "")
+            if legacy:
+                out["context"] = legacy
+        return out
 
     def set_settings(self, who: Principal, changes: dict[str, Any], *, ip: str = "") -> None:
         who.require("admin")
         clean: dict[str, Any] = {}
         for key, value in changes.items():
+            if key == "context":
+                # D-138: retired in favor of company_dna; retain transitional validation & sync
+                # into company_dna until Wave 2 migrates Admin Knowledge UI to /company/dna.
+                if type(value) is not str:
+                    raise CloudError("invalid", "bad value for context")
+                value = value.strip()
+                if len(value) > CONTEXT_MAX_CHARS:
+                    raise CloudError("too_large", f"keep it under {CONTEXT_MAX_CHARS} characters")
+                clean[key] = value
+                continue
             if key in RETIRED_SETTINGS:
                 continue
             if key not in SETTINGS:
@@ -1205,12 +1328,9 @@ class CloudStore:
                 value = value.strip()
                 if value and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", value):
                     raise CloudError("invalid", "that is not an email address")
-            if key == "context" and isinstance(value, str):
-                value = value.strip()
-                if len(value) > CONTEXT_MAX_CHARS:
-                    raise CloudError("too_large", f"keep it under {CONTEXT_MAX_CHARS} characters")
             clean[key] = value
         t = now_ms()
+        prev = self.settings(who.company)
         with self._tx() as db:
             for key, value in clean.items():
                 db.execute(
@@ -1219,7 +1339,19 @@ class CloudStore:
                     " value_json = excluded.value_json, updated_at = excluded.updated_at",
                     (who.company, key, json.dumps(value), t),
                 )
-            self.audit(db, "settings", json.dumps(clean), company_id=who.company, actor=who, ip=ip)
+                if key == "context":
+                    self._sync_legacy_context_to_dna(db, who.company, str(value), t)
+            self.audit(
+                db,
+                "settings",
+                json.dumps(clean),
+                company_id=who.company,
+                actor=who,
+                ip=ip,
+                setting_key=",".join(sorted(clean)) if clean else None,
+                previous_value={k: prev.get(k) for k in clean} if clean else _UNSET,
+                new_value=clean if clean else _UNSET,
+            )
 
     # --- provider keys --------------------------------------------------------------------------
     def _vault_name(self, company_id: str, key_env: str) -> str:
@@ -1363,6 +1495,11 @@ class CloudStore:
     ) -> None:
         who.require("admin")
         with self._tx() as db:
+            prev_row = db.execute(
+                "SELECT provider_id, model FROM company_routes WHERE company_id = ? AND stage = ?",
+                (who.company, stage),
+            ).fetchone()
+            prev = f"{prev_row['provider_id']}/{prev_row['model']}" if prev_row else None
             db.execute(
                 "INSERT INTO company_routes(company_id, stage, provider_id, model, updated_at)"
                 " VALUES (?,?,?,?,?) ON CONFLICT(company_id, stage) DO UPDATE SET"
@@ -1377,16 +1514,34 @@ class CloudStore:
                 company_id=who.company,
                 actor=who,
                 ip=ip,
+                setting_key=f"route.{stage}",
+                previous_value=prev,
+                new_value=f"{provider_id}/{model}",
             )
 
     def reset_route(self, who: Principal, stage: str, *, ip: str = "") -> None:
         who.require("admin")
         with self._tx() as db:
+            prev_row = db.execute(
+                "SELECT provider_id, model FROM company_routes WHERE company_id = ? AND stage = ?",
+                (who.company, stage),
+            ).fetchone()
+            prev = f"{prev_row['provider_id']}/{prev_row['model']}" if prev_row else None
             db.execute(
                 "DELETE FROM company_routes WHERE company_id = ? AND stage = ?",
                 (who.company, stage),
             )
-            self.audit(db, "route.reset", stage, company_id=who.company, actor=who, ip=ip)
+            self.audit(
+                db,
+                "route.reset",
+                stage,
+                company_id=who.company,
+                actor=who,
+                ip=ip,
+                setting_key=f"route.{stage}",
+                previous_value=prev,
+                new_value=None,
+            )
 
     # --- playbook --------------------------------------------------------------------------------
     def playbook(self, company_id: str) -> list[dict[str, Any]]:
@@ -1399,6 +1554,9 @@ class CloudStore:
                 "question": r["question"],
                 "answer": r["answer"],
                 "tags": json.loads(r["tags_json"]),
+                "details": str(r["details"] or ""),
+                "follow_up": str(r["follow_up"] or ""),
+                "kind": str(r["kind"] or "faq"),
                 "updated_at": r["updated_at"],
             }
             for r in rows
@@ -1416,15 +1574,29 @@ class CloudStore:
         tags = [_clean(t, "tag", 40) for t in tags_raw][:10]
         return q, a, tags
 
+    @classmethod
+    def _entry_enriched(cls, data: dict[str, Any]) -> tuple[str, str, list[str], str, str, str]:
+        q, a, tags = cls._entry(data)
+        details = _clean(data.get("details"), "details", PLAYBOOK_DETAILS_MAX_CHARS, required=False)
+        follow_up = _clean(
+            data.get("follow_up"), "follow_up", PLAYBOOK_FOLLOWUP_MAX_CHARS, required=False
+        )
+        kind_raw = data.get("kind")
+        kind = "faq" if kind_raw is None else str(kind_raw).strip()
+        if kind not in PLAYBOOK_KINDS:
+            raise CloudError("invalid", f"kind must be one of {', '.join(PLAYBOOK_KINDS)}")
+        return q, a, tags, details, follow_up, kind
+
     def add_entry(self, who: Principal, data: dict[str, Any], *, ip: str = "") -> str:
         who.require("admin", "manager")
-        q, a, tags = self._entry(data)
+        q, a, tags, details, follow_up, kind = self._entry_enriched(data)
         entry_id = str(uuid.uuid4())
         with self._tx() as db:
             db.execute(
-                "INSERT INTO playbook(id, company_id, question, answer, tags_json, updated_at)"
-                " VALUES (?,?,?,?,?,?)",
-                (entry_id, who.company, q, a, json.dumps(tags), now_ms()),
+                "INSERT INTO playbook("
+                " id, company_id, question, answer, tags_json, details, follow_up, kind, updated_at"
+                ") VALUES (?,?,?,?,?,?,?,?,?)",
+                (entry_id, who.company, q, a, json.dumps(tags), details, follow_up, kind, now_ms()),
             )
             self.audit(db, "playbook.add", q, company_id=who.company, actor=who, ip=ip)
         return entry_id
@@ -1433,12 +1605,13 @@ class CloudStore:
         self, who: Principal, entry_id: str, data: dict[str, Any], *, ip: str = ""
     ) -> None:
         who.require("admin", "manager")
-        q, a, tags = self._entry(data)
+        q, a, tags, details, follow_up, kind = self._entry_enriched(data)
         with self._tx() as db:
             cur = db.execute(
-                "UPDATE playbook SET question = ?, answer = ?, tags_json = ?, updated_at = ?"
+                "UPDATE playbook SET question = ?, answer = ?, tags_json = ?,"
+                " details = ?, follow_up = ?, kind = ?, updated_at = ?"
                 " WHERE id = ? AND company_id = ?",
-                (q, a, json.dumps(tags), now_ms(), entry_id, who.company),
+                (q, a, json.dumps(tags), details, follow_up, kind, now_ms(), entry_id, who.company),
             )
             if cur.rowcount == 0:
                 raise CloudError("not_found", "entry not found")
@@ -2586,7 +2759,8 @@ class CloudStore:
         who.require("admin")
         if include_system:
             sql = (
-                "SELECT a.id, a.at, a.action, a.detail, u.email AS actor, u.name AS actor_name"
+                "SELECT a.id, a.at, a.action, a.detail, a.setting_key, a.previous_value,"
+                " a.new_value, u.email AS actor, u.name AS actor_name"
                 " FROM audit a"
                 " LEFT JOIN users u ON u.id = a.actor_id"
                 " WHERE a.company_id = ? AND a.action NOT LIKE 'owner.%'"
@@ -2594,7 +2768,8 @@ class CloudStore:
             )
         else:
             sql = (
-                "SELECT a.id, a.at, a.action, a.detail, u.email AS actor, u.name AS actor_name"
+                "SELECT a.id, a.at, a.action, a.detail, a.setting_key, a.previous_value,"
+                " a.new_value, u.email AS actor, u.name AS actor_name"
                 " FROM audit a"
                 " LEFT JOIN users u ON u.id = a.actor_id"
                 " WHERE a.company_id = ? AND a.action NOT LIKE 'owner.%'"
@@ -3270,6 +3445,7 @@ class CloudStore:
             else:
                 raise CloudError("invalid", f"unknown default {key!r}")
         t = now_ms()
+        prev_raw = self._defaults_raw(who.company)
         with self._tx() as db:
             for key, (value, detail) in clean.items():
                 db.execute(
@@ -3279,7 +3455,23 @@ class CloudStore:
                     " updated_by = excluded.updated_by",
                     (who.company, key, json.dumps(value), t, who.user_id),
                 )
-                self.audit(db, f"defaults.{key}", detail, company_id=who.company, actor=who, ip=ip)
+                if key == "call_goal":
+                    db.execute(
+                        "UPDATE company_dna SET default_call_goal = ?, updated_at = ?"
+                        " WHERE company_id = ?",
+                        (str(value), t, who.company),
+                    )
+                self.audit(
+                    db,
+                    f"defaults.{key}",
+                    detail,
+                    company_id=who.company,
+                    actor=who,
+                    ip=ip,
+                    setting_key=f"defaults.{key}",
+                    previous_value=prev_raw.get(key),
+                    new_value=value,
+                )
         return self.company_defaults(who)
 
     # --- ZC-14: config health --------------------------------------------------------------------
@@ -3704,3 +3896,549 @@ class CloudStore:
             "paid_until": company["paid_until"],
             "upgrade_url": upgrade_url,
         }
+
+    # --- Slice 1: company_dna & non-destructive legacy migration (D-138) ------------------------
+    @staticmethod
+    def _sync_legacy_context_to_dna(
+        db: sqlite3.Connection, company_id: str, value: str, t: int
+    ) -> None:
+        existing = db.execute(
+            "SELECT differentiators_proof, legacy_migrated_context FROM company_dna"
+            " WHERE company_id = ?",
+            (company_id,),
+        ).fetchone()
+        if existing is None:
+            goal_row = db.execute(
+                "SELECT value_json FROM company_defaults"
+                " WHERE company_id = ? AND key = 'call_goal'",
+                (company_id,),
+            ).fetchone()
+            goal = ""
+            if goal_row is not None:
+                with_goal = json.loads(goal_row["value_json"])
+                if isinstance(with_goal, str):
+                    goal = with_goal.strip()
+            db.execute(
+                "INSERT INTO company_dna("
+                " company_id, product_offer, target_buyer_icp, differentiators_proof,"
+                " pricing_terms_bounds, never_promise_rules, default_call_goal,"
+                " legacy_migrated_context, updated_at"
+                ") VALUES (?,?,?,?,?,?,?,?,?)",
+                (company_id, "", "", value, "", "", goal, value, t),
+            )
+            return
+        prev_diff = str(existing["differentiators_proof"] or "")
+        prev_legacy = str(existing["legacy_migrated_context"] or "")
+        next_diff = value if (not prev_diff or prev_diff == prev_legacy) else prev_diff
+        db.execute(
+            "UPDATE company_dna SET differentiators_proof = ?, legacy_migrated_context = ?,"
+            " updated_at = ? WHERE company_id = ?",
+            (next_diff, value, t, company_id),
+        )
+
+    def migrate_legacy_context(self) -> int:
+        """Idempotently migrate non-empty legacy `company_settings['context']` and
+        `text_defaults['call_goal']` into `company_dna` without deleting legacy rows or
+        modifying `prompt_versions` (D-138)."""
+        migrated = 0
+        t = now_ms()
+        with self._tx() as db:
+            rows = db.execute(
+                "SELECT cs.company_id, cs.value_json"
+                " FROM company_settings cs"
+                " WHERE cs.key = 'context'"
+                " AND NOT EXISTS ("
+                "   SELECT 1 FROM company_dna cd WHERE cd.company_id = cs.company_id"
+                " )"
+            ).fetchall()
+            for r in rows:
+                try:
+                    raw_ctx = json.loads(r["value_json"])
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(raw_ctx, str):
+                    continue
+                ctx = raw_ctx.strip()
+                if not ctx:
+                    continue
+                cid = str(r["company_id"])
+                goal = ""
+                goal_row = db.execute(
+                    "SELECT value_json FROM company_defaults"
+                    " WHERE company_id = ? AND key = 'call_goal'",
+                    (cid,),
+                ).fetchone()
+                if goal_row is not None:
+                    try:
+                        raw_goal = json.loads(goal_row["value_json"])
+                        if isinstance(raw_goal, str):
+                            goal = raw_goal.strip()
+                    except json.JSONDecodeError:
+                        pass
+                db.execute(
+                    "INSERT INTO company_dna("
+                    " company_id, product_offer, target_buyer_icp, differentiators_proof,"
+                    " pricing_terms_bounds, never_promise_rules, default_call_goal,"
+                    " legacy_migrated_context, updated_at"
+                    ") VALUES (?,?,?,?,?,?,?,?,?)",
+                    (cid, "", "", ctx, "", "", goal, ctx, t),
+                )
+                self.audit(
+                    db,
+                    "dna.migrated",
+                    "legacy context migrated to company_dna",
+                    company_id=cid,
+                    setting_key="company_dna",
+                    previous_value=ctx,
+                    new_value={
+                        "differentiators_proof": ctx,
+                        "default_call_goal": goal,
+                        "legacy_migrated_context": ctx,
+                    },
+                )
+                migrated += 1
+        return migrated
+
+    def dna_row(self, company_id: str) -> dict[str, str] | None:
+        """Return structured company DNA fields if a `company_dna` row exists, else None."""
+        rows = self._q("SELECT * FROM company_dna WHERE company_id = ?", (company_id,))
+        if not rows:
+            return None
+        row = rows[0]
+        return {k: str(row[k] or "") for k in DNA_FIELDS}
+
+    def dna(self, company_id: str) -> dict[str, str]:
+        """Return structured company DNA fields for one tenant (empty dict shape when unset)."""
+        return self.dna_row(company_id) or empty_dna()
+
+    def set_dna(
+        self,
+        who: Principal,
+        fields: Mapping[str, Any],
+        *,
+        company_id: str | None = None,
+        ip: str = "",
+    ) -> dict[str, str]:
+        """Validate and upsert structured `company_dna` fields with structured audit diff."""
+        if who.is_owner:
+            if company_id is None:
+                raise CloudError("forbidden", "specify company_id")
+            target_cid = company_id
+        else:
+            who.require("admin")
+            if company_id is not None and company_id != who.company:
+                raise CloudError("forbidden", "cannot modify another company's DNA")
+            target_cid = who.company
+        self.company_row(target_cid)
+        clean: dict[str, str] = {}
+        for key, raw_val in fields.items():
+            if key not in DNA_FIELDS:
+                raise CloudError("invalid", f"unknown DNA field {key!r}")
+            if raw_val is not None and not isinstance(raw_val, str):
+                raise CloudError("invalid", f"{key} must be text")
+            val = (raw_val or "").strip()
+            limit = DNA_GOAL_MAX_CHARS if key == "default_call_goal" else CONTEXT_MAX_CHARS
+            if len(val) > limit:
+                raise CloudError("too_large", f"keep {key} under {limit} characters")
+            clean[key] = val
+        prev = self.dna(target_cid)
+        merged = {**prev, **clean}
+        t = now_ms()
+        action = "owner.dna.updated" if who.is_owner else "dna.updated"
+        with self._tx() as db:
+            db.execute(
+                "INSERT INTO company_dna("
+                " company_id, product_offer, target_buyer_icp, differentiators_proof,"
+                " pricing_terms_bounds, never_promise_rules, default_call_goal,"
+                " legacy_migrated_context, updated_at"
+                ") VALUES (?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(company_id) DO UPDATE SET"
+                " product_offer = excluded.product_offer,"
+                " target_buyer_icp = excluded.target_buyer_icp,"
+                " differentiators_proof = excluded.differentiators_proof,"
+                " pricing_terms_bounds = excluded.pricing_terms_bounds,"
+                " never_promise_rules = excluded.never_promise_rules,"
+                " default_call_goal = excluded.default_call_goal,"
+                " legacy_migrated_context = excluded.legacy_migrated_context,"
+                " updated_at = excluded.updated_at",
+                (
+                    target_cid,
+                    merged["product_offer"],
+                    merged["target_buyer_icp"],
+                    merged["differentiators_proof"],
+                    merged["pricing_terms_bounds"],
+                    merged["never_promise_rules"],
+                    merged["default_call_goal"],
+                    merged["legacy_migrated_context"],
+                    t,
+                ),
+            )
+            self.audit(
+                db,
+                action,
+                ",".join(sorted(clean)) or "noop",
+                company_id=target_cid,
+                actor=who,
+                ip=ip,
+                setting_key="company_dna",
+                previous_value=prev,
+                new_value=merged,
+            )
+        return merged
+
+    # --- Slice 1 & 2: platform & per-company engine config inheritance (D-140) -------------------
+    @staticmethod
+    def _validate_engine_kv(key: str, value: Any, *, company_only: bool) -> Any:
+        if key.startswith("verdicts."):
+            name = key.removeprefix("verdicts.")
+            if name not in DEFAULT_VERDICTS or type(value) is not bool:
+                raise CloudError("invalid", f"bad verdict config for {key!r}")
+            return value
+        if key.startswith("context_sources."):
+            kind = key.removeprefix("context_sources.")
+            if (
+                kind not in DEFAULT_CONTEXT_SOURCES and not _INTEGRATION_SOURCE_RE.fullmatch(kind)
+            ) or type(value) is not bool:
+                raise CloudError("invalid", f"bad context source config for {key!r}")
+            return value
+        if key.startswith("timing."):
+            name = key.removeprefix("timing.")
+            bounds = _TIMING_BOUNDS.get(name)
+            if bounds is None or type(value) is not int or not bounds[0] <= value <= bounds[1]:
+                lo, hi = bounds or (150, 15000)
+                raise CloudError("invalid", f"{key} must be an integer between {lo} and {hi}")
+            return value
+        if key.startswith("stage_params."):
+            parts = key.split(".")
+            if len(parts) != 3 or parts[1] not in CLIENT_LLM_STAGES:
+                raise CloudError("invalid", f"bad stage_params key {key!r}")
+            param = parts[2]
+            if param == "temperature":
+                if (
+                    not isinstance(value, (int, float))
+                    or isinstance(value, bool)
+                    or not 0.0 <= float(value) <= 1.5
+                ):
+                    raise CloudError("invalid", "temperature must be between 0.0 and 1.5")
+                return float(value)
+            if param == "max_tokens":
+                if type(value) is not int or not 16 <= value <= 4096:
+                    raise CloudError("invalid", "max_tokens must be between 16 and 4096")
+                return value
+            if param == "first_token_ms":
+                if type(value) is not int or not 200 <= value <= 5000:
+                    raise CloudError("invalid", "first_token_ms must be between 200 and 5000")
+                return value
+            if param == "reasoning_effort":
+                if not isinstance(value, str) or value not in _REASONING_EFFORTS:
+                    raise CloudError("invalid", "bad reasoning_effort value")
+                return value
+            raise CloudError("invalid", f"unknown stage parameter {param!r}")
+        if key.startswith("prompt_mode."):
+            pkey = key.removeprefix("prompt_mode.")
+            if pkey not in _known_prompt_keys() or value not in PROMPT_MODES:
+                raise CloudError("invalid", f"bad prompt_mode for {key!r}")
+            return str(value)
+        if key == "intelligence.min_calls":
+            if type(value) is not int or not 1 <= value <= 50:
+                raise CloudError("invalid", "intelligence.min_calls must be between 1 and 50")
+            return value
+        if key == "intelligence.min_confidence":
+            if (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not 0.0 <= float(value) <= 1.0
+            ):
+                raise CloudError(
+                    "invalid", "intelligence.min_confidence must be between 0.0 and 1.0"
+                )
+            return float(value)
+        if company_only and key.startswith("company_prompt_addendum."):
+            pkey = key.removeprefix("company_prompt_addendum.")
+            if pkey not in _known_prompt_keys() or not isinstance(value, str):
+                raise CloudError("invalid", f"bad prompt addendum for {key!r}")
+            trimmed = value.strip()
+            if len(trimmed) > ADDENDUM_MAX_CHARS:
+                raise CloudError("too_large", f"keep addendum under {ADDENDUM_MAX_CHARS} chars")
+            if _ADDENDUM_FORBIDDEN_RE.search(trimmed):
+                raise CloudError("invalid", "addendum cannot contain delimiter tags")
+            return trimmed
+        raise CloudError("invalid", f"unknown engine config key {key!r}")
+
+    @staticmethod
+    def _validate_delete_engine_key(key: str) -> str:
+        if not isinstance(key, str) or not _ENGINE_DELETE_KEY_RE.fullmatch(key):
+            raise CloudError("invalid", f"bad engine config key {key!r}")
+        return key
+
+    @staticmethod
+    def default_engine_value(key: str, *, routing: RoutingConfig | None = None) -> Any:
+        """Canonical seed/default value for one leaf engine config key."""
+        if key.startswith("verdicts."):
+            return DEFAULT_VERDICTS.get(key.removeprefix("verdicts."))
+        if key.startswith("context_sources."):
+            kind = key.removeprefix("context_sources.")
+            return DEFAULT_CONTEXT_SOURCES.get(
+                kind, True if _INTEGRATION_SOURCE_RE.fullmatch(kind) else None
+            )
+        if key.startswith("timing."):
+            return DEFAULT_TIMING_MS.get(key.removeprefix("timing."))
+        if key.startswith("stage_params."):
+            parts = key.split(".")
+            if len(parts) == 3:
+                return base_stage_params(routing).get(parts[1], {}).get(parts[2])
+        if key.startswith("prompt_mode."):
+            return "inherit"
+        if key.startswith("intelligence."):
+            return _INTELLIGENCE_DEFAULTS.get(key.removeprefix("intelligence."))
+        return None
+
+    def platform_engine_config(self) -> dict[str, Any]:
+        """Return raw stored platform engine config overrides keyed by canonical leaf key."""
+        rows = self._q("SELECT key, value_json FROM platform_engine_config ORDER BY key")
+        return {str(r["key"]): json.loads(r["value_json"]) for r in rows}
+
+    def platform_engine_metadata(self) -> dict[str, int]:
+        """Return updated_at timestamps per stored platform engine config key."""
+        rows = self._q("SELECT key, updated_at FROM platform_engine_config ORDER BY key")
+        return {str(r["key"]): int(r["updated_at"]) for r in rows}
+
+    def set_platform_engine_config(
+        self, owner: Principal, changes: Mapping[str, Any], *, ip: str = ""
+    ) -> dict[str, Any]:
+        if not owner.is_owner:
+            raise CloudError("forbidden", "only the platform owner can do this")
+        if not changes:
+            raise CloudError("invalid", "provide at least one setting to update")
+        clean = {k: self._validate_engine_kv(k, v, company_only=False) for k, v in changes.items()}
+        prev = self.platform_engine_config()
+        t = now_ms()
+        with self._tx() as db:
+            for key, val in clean.items():
+                db.execute(
+                    "INSERT INTO platform_engine_config(key, value_json, updated_at)"
+                    " VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET"
+                    " value_json = excluded.value_json, updated_at = excluded.updated_at",
+                    (key, json.dumps(val), t),
+                )
+                self.audit(
+                    db,
+                    "owner.engine.platform.set",
+                    f"{key}={json.dumps(val)}",
+                    actor=owner,
+                    ip=ip,
+                    setting_key=key,
+                    previous_value=prev.get(key),
+                    new_value=val,
+                )
+        return self.platform_engine_config()
+
+    def delete_platform_engine_config(self, owner: Principal, key: str, *, ip: str = "") -> None:
+        if not owner.is_owner:
+            raise CloudError("forbidden", "only the platform owner can do this")
+        key = self._validate_delete_engine_key(key)
+        prev = self.platform_engine_config()
+        with self._tx() as db:
+            cur = db.execute("DELETE FROM platform_engine_config WHERE key = ?", (key,))
+            if cur.rowcount > 0:
+                self.audit(
+                    db,
+                    "owner.engine.platform.reset",
+                    key,
+                    actor=owner,
+                    ip=ip,
+                    setting_key=key,
+                    previous_value=prev.get(key),
+                    new_value=None,
+                )
+
+    def company_engine_overrides(self, company_id: str) -> dict[str, Any]:
+        """Return sparse company-level engine overrides keyed by canonical leaf key."""
+        rows = self._q(
+            "SELECT key, value_json FROM company_engine_overrides"
+            " WHERE company_id = ? ORDER BY key",
+            (company_id,),
+        )
+        return {str(r["key"]): json.loads(r["value_json"]) for r in rows}
+
+    def company_engine_override_metadata(self, company_id: str) -> dict[str, dict[str, Any]]:
+        """Return updated_at and actor email/id per sparse company engine override."""
+        rows = self._q(
+            "SELECT o.key, o.updated_at, COALESCE(u.email, o.updated_by) AS updated_by"
+            " FROM company_engine_overrides o"
+            " LEFT JOIN users u ON u.id = o.updated_by"
+            " WHERE o.company_id = ? ORDER BY o.key",
+            (company_id,),
+        )
+        return {
+            str(r["key"]): {
+                "updated_at": int(r["updated_at"]),
+                "updated_by": str(r["updated_by"]) if r["updated_by"] is not None else None,
+            }
+            for r in rows
+        }
+
+    def _require_company_engine_actor(self, actor: Principal, company_id: str) -> None:
+        if actor.is_owner:
+            return
+        if actor.role == "admin" and actor.company_id == company_id:
+            return
+        raise CloudError("forbidden", "your role cannot change this company's engine config")
+
+    def set_company_engine_override(
+        self,
+        actor: Principal,
+        company_id: str,
+        changes: Mapping[str, Any],
+        *,
+        ip: str = "",
+    ) -> dict[str, Any]:
+        self._require_company_engine_actor(actor, company_id)
+        self.company_row(company_id)
+        if not changes:
+            raise CloudError("invalid", "provide at least one setting to update")
+        clean = {k: self._validate_engine_kv(k, v, company_only=True) for k, v in changes.items()}
+        prev = self.company_engine_overrides(company_id)
+        t = now_ms()
+        action = "owner.engine.company.set" if actor.is_owner else "engine.override.set"
+        with self._tx() as db:
+            for key, val in clean.items():
+                db.execute(
+                    "INSERT INTO company_engine_overrides("
+                    " company_id, key, value_json, updated_at, updated_by"
+                    ") VALUES (?,?,?,?,?) ON CONFLICT(company_id, key) DO UPDATE SET"
+                    " value_json = excluded.value_json, updated_at = excluded.updated_at,"
+                    " updated_by = excluded.updated_by",
+                    (company_id, key, json.dumps(val), t, actor.user_id),
+                )
+                self.audit(
+                    db,
+                    action,
+                    f"{key}={json.dumps(val)}",
+                    company_id=company_id,
+                    actor=actor,
+                    ip=ip,
+                    setting_key=key,
+                    previous_value=prev.get(key),
+                    new_value=val,
+                )
+        return self.company_engine_overrides(company_id)
+
+    def delete_company_engine_override(
+        self, actor: Principal, company_id: str, key: str, *, ip: str = ""
+    ) -> None:
+        self._require_company_engine_actor(actor, company_id)
+        self.company_row(company_id)
+        key = self._validate_delete_engine_key(key)
+        prev = self.company_engine_overrides(company_id)
+        action = "owner.engine.company.reset" if actor.is_owner else "engine.override.reset"
+        with self._tx() as db:
+            cur = db.execute(
+                "DELETE FROM company_engine_overrides WHERE company_id = ? AND key = ?",
+                (company_id, key),
+            )
+            if cur.rowcount > 0:
+                self.audit(
+                    db,
+                    action,
+                    key,
+                    company_id=company_id,
+                    actor=actor,
+                    ip=ip,
+                    setting_key=key,
+                    previous_value=prev.get(key),
+                    new_value=None,
+                )
+
+    @staticmethod
+    def _apply_engine_layer(target: dict[str, Any], layer: Mapping[str, Any]) -> None:
+        for key, val in layer.items():
+            if key.startswith("verdicts."):
+                target["verdicts"][key.removeprefix("verdicts.")] = bool(val)
+            elif key.startswith("context_sources."):
+                target["context_sources"][key.removeprefix("context_sources.")] = bool(val)
+            elif key.startswith("timing."):
+                target["timing"][key.removeprefix("timing.")] = int(val)
+            elif key.startswith("stage_params."):
+                parts = key.split(".")
+                if len(parts) == 3:
+                    stage_dict = cast(
+                        dict[str, Any], target["stage_params"].setdefault(parts[1], {})
+                    )
+                    stage_dict[parts[2]] = val
+            elif key.startswith("prompt_mode."):
+                target["prompt_mode"][key.removeprefix("prompt_mode.")] = str(val)
+
+    def effective_engine_config(
+        self, company_id: str, *, routing: RoutingConfig | None = None
+    ) -> dict[str, Any]:
+        """Resolve effective engine config: canonical defaults -> platform -> company overrides."""
+        out: dict[str, Any] = {
+            "verdicts": dict(DEFAULT_VERDICTS),
+            "context_sources": dict(DEFAULT_CONTEXT_SOURCES),
+            "timing": dict(DEFAULT_TIMING_MS),
+            "stage_params": base_stage_params(routing),
+            "prompt_mode": {},
+        }
+        self._apply_engine_layer(out, self.platform_engine_config())
+        self._apply_engine_layer(out, self.company_engine_overrides(company_id))
+        return out
+
+    def effective_company_addenda(self, company_id: str) -> dict[str, str]:
+        """Return active per-company prompt addenda (only when prompt_mode is `addendum`)."""
+        plat = self.platform_engine_config()
+        comp = self.company_engine_overrides(company_id)
+        modes: dict[str, str] = {}
+        for layer in (plat, comp):
+            for k, v in layer.items():
+                if k.startswith("prompt_mode."):
+                    modes[k.removeprefix("prompt_mode.")] = str(v)
+        out: dict[str, str] = {}
+        for k, v in comp.items():
+            if not k.startswith("company_prompt_addendum."):
+                continue
+            pkey = k.removeprefix("company_prompt_addendum.")
+            text = str(v or "").strip()
+            if not text:
+                continue
+            mode = modes.get(pkey, "inherit")
+            if mode == "addendum":
+                out[pkey] = text
+        return out
+
+    def resolve_engine_key(
+        self, company_id: str, key: str, *, routing: RoutingConfig | None = None
+    ) -> dict[str, Any]:
+        """Resolve one setting key with provenance (`company` | `platform` | `default`)."""
+        plat = self.platform_engine_config()
+        comp = self.company_engine_overrides(company_id)
+        default_val = self.default_engine_value(key, routing=routing)
+
+        plat_val = plat.get(key, default_val)
+        if key in comp:
+            return {
+                "key": key,
+                "effective_value": comp[key],
+                "platform_value": plat_val,
+                "source": "company",
+            }
+        if key in plat:
+            return {
+                "key": key,
+                "effective_value": plat[key],
+                "platform_value": plat_val,
+                "source": "platform",
+            }
+        return {
+            "key": key,
+            "effective_value": default_val,
+            "platform_value": plat_val,
+            "source": "default",
+        }
+
+    def is_context_source_enabled(self, company_id: str, kind: str) -> bool:
+        """Return whether a context source is enabled; unknown `integration:*` keys default True."""
+        val = self.resolve_engine_key(company_id, f"context_sources.{kind}")["effective_value"]
+        if val is None and kind.startswith("integration:"):
+            return True
+        return bool(val) if val is not None else True

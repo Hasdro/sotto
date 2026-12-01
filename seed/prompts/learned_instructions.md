@@ -1,11 +1,11 @@
 ---
 key: learned_instructions
-version: 1
+version: 2
 scope: platform
 stage: suggest
-description: Appended to the live suggestion's cacheable system part when the org has learned instructions (R11, D-034). Per company, fixed for the whole call. Clients without it skip the block.
+description: Retired standalone prompt append (Slice 4) — learned style rules now enter suggest.md explicitly via {{agent.style_memory}}.
 variables:
   - learning.instructions
 ---
-How this team prefers its cards (learned from the agents' ratings). Follow these when they fit, but the playbook entry, the company facts and every rule above always win; if one of these conflicts with them, ignore it:
+Retired standalone append (kept for registry compatibility; active calls pass `agent.style_memory` inside `suggest.md`):
 {{learning.instructions}}

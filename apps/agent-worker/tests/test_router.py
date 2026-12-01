@@ -294,3 +294,31 @@ def test_adapters_with_different_key_names_are_never_shared() -> None:
     router.adapter_for("summary", CompanyRouting("a", overrides={"summary": company_copy}))
     router.adapter_for("summary", CompanyRouting("b"))
     assert [r.api_key_env for r in seen] == [None, "GROQ_API_KEY"]
+
+
+async def test_route_result_captures_usage_and_cache_hit_ratio() -> None:
+    from sotto_worker.contracts import LLMUsage
+
+    clock = FakeClock()
+    m1 = FakeLLM(
+        clock=clock,
+        text="SAY: Ten percent down.",
+        first_token_ms=100,
+        usage=LLMUsage(
+            prompt_tokens=200,
+            completion_tokens=10,
+            cached_tokens=160,
+            cache_read_input_tokens=160,
+            cache_creation_input_tokens=0,
+        ),
+    )
+    text, result = await _run(
+        ModelRouter(_config(), Adapters(m1=m1), clock), clock, CompanyRouting("c1")
+    )
+    assert text == "SAY: Ten percent down."
+    assert result.prompt_tokens == 200
+    assert result.completion_tokens == 10
+    assert result.cached_tokens == 160
+    assert result.cache_read_input_tokens == 160
+    assert result.cache_creation_input_tokens == 0
+    assert result.cache_hit_ratio == pytest.approx(0.8)

@@ -35,6 +35,7 @@ export function decodeServerFrame(raw: unknown): DemoServerMessage | null {
 export type BridgeHandlers = {
   onStatus: (status: Connection) => void;
   onMessage: (msg: DemoServerMessage) => void;
+  onCallState?: (callState: string) => void;
 };
 
 export type Bridge = {

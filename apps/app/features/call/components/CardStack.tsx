@@ -1,4 +1,9 @@
-import type { CardSource, CardType } from "@sotto/shared";
+import {
+  type CardSource,
+  type CardType,
+  type FormattedCardContent,
+  formatCardContent,
+} from "@sotto/shared";
 import {
   Button,
   Icon,
@@ -31,15 +36,6 @@ import { cardStrings } from "./strings";
 
 /** Heights of the static "listening" mark (distinct, so they double as keys). */
 const LISTEN_BARS = [10, 18, 12, 22, 14] as const;
-
-/** Splits optional `\nWHY: <insight>` (C1, D-094, D-100) from the main card line. */
-export function splitCardWhy(text: string): { main: string; why: string | null } {
-  const match = /(?:^|\n)\s*WHY:\s*/i.exec(text);
-  if (!match) return { main: text.trim(), why: null };
-  const main = text.slice(0, match.index).trim();
-  const why = text.slice(match.index + match[0].length).trim();
-  return { main, why: why || null };
-}
 
 /** Older cards shown under the hero by default (UX-13); "Show earlier (n)" opens the rest. */
 export const EARLIER_LIMIT = 2;
@@ -96,9 +92,15 @@ export function CardStack({ cards, wide, listening, speaking = false, practice =
   const [openId, setOpenId] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   const [whyOpenId, setWhyOpenId] = useState<string | null>(null);
-  const heroParts = useMemo(() => (hero ? splitCardWhy(hero.text) : null), [hero]);
-  const heroWhyOpen = Boolean(hero && showWhy && whyOpenId === hero.id);
-  useAnnounceWhenDone(hero);
+  const heroParts = useMemo(
+    () =>
+      hero
+        ? formatCardContent(hero.text, { presentation: hero.presentation ?? null, type: hero.type })
+        : null,
+    [hero],
+  );
+  const heroWhyOpen = Boolean(hero && !listening && showWhy && whyOpenId === hero.id);
+  useAnnounceWhenDone(hero, heroParts, listening);
   const writing = Boolean(hero && !hero.done);
   const shown = all ? earlier : earlier.slice(0, EARLIER_LIMIT);
   const more = earlier.length - EARLIER_LIMIT;
@@ -110,10 +112,12 @@ export function CardStack({ cards, wide, listening, speaking = false, practice =
           <SuggestionCard
             key={hero.id}
             testID="hero-card"
+            live={listening}
+            presentation={hero.presentation ?? null}
             type={hero.type}
             source={hero.source}
             label={hero.label}
-            text={heroParts.main}
+            text={heroParts.displayText}
             done={hero.done}
             wide={wide}
             strings={strings(hero.type, hero.source)}
@@ -122,8 +126,8 @@ export function CardStack({ cards, wide, listening, speaking = false, practice =
             key={`actions-${hero.id}`}
             cardId={hero.id}
             done={hero.done}
-            text={heroParts.main}
-            why={showWhy ? heroParts.why : null}
+            text={heroParts.copyText}
+            why={!listening && showWhy ? heroParts.why : null}
             whyOpen={heroWhyOpen}
             onToggleWhy={() => setWhyOpenId((id) => (id === hero.id ? null : hero.id))}
           />
@@ -131,39 +135,46 @@ export function CardStack({ cards, wide, listening, speaking = false, practice =
       ) : listening ? (
         <Listening speaking={speaking} />
       ) : null}
-      {/* UX-02: no rating under the live hero; after the call every AI card is rateable. */}
+      {/* UX-02 / Slice 6: no rating under the live hero; after the call every AI card is rateable. */}
       {hero && !listening && !practice ? <RatingControls card={hero} /> : null}
       {earlier.length > 0 ? (
         <View style={styles.earlier}>
           <Text variant="label" weight="medium" tone="muted" accessibilityRole="header">
             {t("card.earlier")}
           </Text>
-          {shown.map((c) => (
-            <Earlier
-              key={c.id}
-              card={c}
-              open={openId === c.id}
-              label={t(openId === c.id ? "card.collapse" : "card.expand")}
-              onToggle={() => setOpenId((id) => (id === c.id ? null : c.id))}
-              alwaysRate={!listening}
-              noRating={practice}
-            >
-              {(quiet) => (
-                <SuggestionCard
-                  variant="compact"
-                  quiet={quiet}
-                  type={c.type}
-                  source={c.source}
-                  label={c.label}
-                  text={splitCardWhy(c.text).main}
-                  done={c.done}
-                  expanded={openId === c.id}
-                  strings={strings(c.type, c.source)}
-                  testID={`earlier-${c.id}-card`}
-                />
-              )}
-            </Earlier>
-          ))}
+          {shown.map((c) => {
+            const cParts = formatCardContent(c.text, {
+              presentation: c.presentation ?? null,
+              type: c.type,
+            });
+            return (
+              <Earlier
+                key={c.id}
+                card={c}
+                open={openId === c.id}
+                label={t(openId === c.id ? "card.collapse" : "card.expand")}
+                onToggle={() => setOpenId((id) => (id === c.id ? null : c.id))}
+                allowRating={!listening && !practice}
+              >
+                {(quiet) => (
+                  <SuggestionCard
+                    variant="compact"
+                    live={listening}
+                    presentation={c.presentation ?? null}
+                    quiet={quiet}
+                    type={c.type}
+                    source={c.source}
+                    label={c.label}
+                    text={cParts.displayText}
+                    done={c.done}
+                    expanded={openId === c.id}
+                    strings={strings(c.type, c.source)}
+                    testID={`earlier-${c.id}-card`}
+                  />
+                )}
+              </Earlier>
+            );
+          })}
           {more > 0 ? (
             <View style={styles.more}>
               <Button
@@ -197,16 +208,14 @@ function Earlier({
   open,
   label,
   onToggle,
-  alwaysRate,
-  noRating,
+  allowRating,
 }: {
   card: CardView;
   children: (quiet: boolean) => ReactNode;
   open: boolean;
   label: string;
   onToggle: () => void;
-  alwaysRate: boolean;
-  noRating: boolean;
+  allowRating: boolean;
 }) {
   const [lit, setLit] = useState(false);
   const canRate = useCanRate(card);
@@ -226,7 +235,7 @@ function Earlier({
     },
     [],
   );
-  const rate = !noRating && canRate && (alwaysRate || lit || open);
+  const rate = allowRating && canRate;
   return (
     <Pressable
       // Hover area only (card + its rating row): not a control, not a tab stop.
@@ -259,18 +268,24 @@ function Earlier({
  * first delta would read a fragment ("Ask what") and cut off the rest; deltas stream in well
  * under a second, so waiting for `done` costs little and gives one whole sentence.
  */
-function useAnnounceWhenDone(hero: CardView | undefined) {
+function useAnnounceWhenDone(
+  hero: CardView | undefined,
+  formatted: FormattedCardContent | null,
+  listening: boolean,
+) {
   const { t } = useI18n();
   const announced = useRef(new Set<string>());
-  const label = hero
-    ? [
-        t(`card.type.${hero.type}`),
-        noticeFor(hero.source, hero.label, t("card.notInPlaybook")),
-        splitCardWhy(hero.text).main,
-      ]
-        .filter(Boolean)
-        .join(". ")
-    : "";
+  const notice = hero
+    ? listening && !formatted?.isWarning && !formatted?.isHolding
+      ? null
+      : listening && formatted?.isWarning
+        ? (hero.label ?? null)
+        : noticeFor(hero.source, hero.label, t("card.notInPlaybook"))
+    : null;
+  const label =
+    hero && formatted
+      ? [t(`card.type.${hero.type}`), notice, formatted.displayText].filter(Boolean).join(". ")
+      : "";
   const ready = hero?.done === true && !announced.current.has(hero.id);
   const id = hero?.id;
   useEffect(() => {

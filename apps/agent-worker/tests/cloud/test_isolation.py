@@ -5,9 +5,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from starlette.testclient import TestClient
 
-from sotto_worker.cloud.store import CloudStore, Principal
+from sotto_worker.cloud.store import CloudError, CloudStore, Principal
 from tests.cloud.byo import allow_byo
 from tests.cloud.conftest import SignUp
 
@@ -118,3 +119,175 @@ def test_company_b_cannot_read_or_change_company_a(
     assert client.get("/api/v1/bundle", headers=ha).json()["keys"] == {
         "GROQ_API_KEY": "gsk_" + "a" * 24
     }
+
+
+def test_company_dna_and_engine_overrides_are_tenant_isolated(
+    client: TestClient, sign_up: SignUp, store: CloudStore
+) -> None:
+    a = sign_up("Alpha", "admin@a.test")
+    b = sign_up("Beta", "admin@b.test")
+    me_a = client.get("/api/v1/me", headers=a["auth"]).json()["user"]
+    me_b = client.get("/api/v1/me", headers=b["auth"]).json()["user"]
+    admin_a = Principal(
+        user_id=me_a["id"],
+        company_id=a["company"]["id"],
+        role="admin",
+        device_id=None,
+        email=me_a["email"],
+        name=me_a["name"],
+    )
+    admin_b = Principal(
+        user_id=me_b["id"],
+        company_id=b["company"]["id"],
+        role="admin",
+        device_id=None,
+        email=me_b["email"],
+        name=me_b["name"],
+    )
+
+    store.set_dna(
+        admin_a,
+        {
+            "product_offer": "Alpha Secret Solar Grid",
+            "never_promise_rules": "Never promise 24h install for Alpha.",
+        },
+    )
+    store.set_company_engine_override(
+        admin_a,
+        a["company"]["id"],
+        {
+            "verdicts.warning": False,
+            "timing.complete_silence_ms": 480,
+            "context_sources.integration:hubspot": False,
+        },
+    )
+
+    # Company B cannot read or mutate Company A's DNA or engine overrides.
+    assert store.dna(b["company"]["id"])["product_offer"] == ""
+    assert store.company_engine_overrides(b["company"]["id"]) == {}
+    b_bundle = client.get("/api/v1/bundle", headers=b["auth"]).json()
+    assert "Alpha Secret Solar Grid" not in b_bundle["company"]["dna"]
+    assert b_bundle["company"]["dna_fields"]["product_offer"] == ""
+    assert b_bundle["engine_config"]["verdicts"]["warning"] is True
+    assert b_bundle["engine_config"]["timing"]["complete_silence_ms"] == 350
+    assert store.is_context_source_enabled(b["company"]["id"], "integration:hubspot") is True
+
+    with pytest.raises(CloudError) as exc_dna:
+        store.set_dna(admin_b, {"product_offer": "pwned"}, company_id=a["company"]["id"])
+    assert exc_dna.value.code == "forbidden"
+    assert store.dna(b["company"]["id"])["product_offer"] == ""
+
+    with pytest.raises(CloudError) as exc_info:
+        store.set_company_engine_override(admin_b, a["company"]["id"], {"verdicts.warning": True})
+    assert exc_info.value.code == "forbidden"
+    with pytest.raises(CloudError) as exc_del:
+        store.delete_company_engine_override(admin_b, a["company"]["id"], "verdicts.warning")
+    assert exc_del.value.code == "forbidden"
+
+    # Intra-company non-admin roles (manager, agent) cannot mutate DNA or engine overrides.
+    for role in ("manager", "agent"):
+        member = Principal(
+            user_id=f"{role}-a",
+            company_id=a["company"]["id"],
+            role=role,
+            device_id=None,
+            email=f"{role}@a.test",
+            name=role.title(),
+        )
+        with pytest.raises(CloudError) as exc_r_dna:
+            store.set_dna(member, {"product_offer": "unauthorized"})
+        assert exc_r_dna.value.code == "forbidden"
+        with pytest.raises(CloudError) as exc_r_set:
+            store.set_company_engine_override(
+                member, a["company"]["id"], {"verdicts.warning": True}
+            )
+        assert exc_r_set.value.code == "forbidden"
+        with pytest.raises(CloudError) as exc_r_del:
+            store.delete_company_engine_override(member, a["company"]["id"], "verdicts.warning")
+        assert exc_r_del.value.code == "forbidden"
+
+    # Company A keeps its DNA and overrides intact.
+    a_bundle = client.get("/api/v1/bundle", headers=a["auth"]).json()
+    assert "Alpha Secret Solar Grid" in a_bundle["company"]["dna"]
+    assert a_bundle["company"]["dna_fields"]["never_promise_rules"] == (
+        "Never promise 24h install for Alpha."
+    )
+    assert a_bundle["engine_config"]["verdicts"]["warning"] is False
+    assert a_bundle["engine_config"]["timing"]["complete_silence_ms"] == 480
+    assert store.is_context_source_enabled(a["company"]["id"], "integration:hubspot") is False
+
+
+def test_company_dna_api_and_intelligence_are_tenant_isolated(
+    client: TestClient, sign_up: SignUp, store: CloudStore
+) -> None:
+    a = sign_up("Alpha", "admin@a.test")
+    b = sign_up("Beta", "admin@b.test")
+
+    # Seed Company A DNA via API; Company B must never read it.
+    assert (
+        client.put(
+            "/api/v1/company/dna",
+            json={"product_offer": "Alpha Proprietary Drone", "never_promise_rules": "No free SLA"},
+            headers=a["auth"],
+        ).status_code
+        == 200
+    )
+    b_dna = client.get("/api/v1/company/dna", headers=b["auth"]).json()
+    assert b_dna["product_offer"] == ""
+    assert "Alpha Proprietary Drone" not in b_dna["dna"]
+
+    # Seed Company A intelligence across 3 calls; Company B cannot read or act on it.
+    for i in range(3):
+        cid = f"iso-a-{i}"
+        client.post("/api/v1/calls/start", json={"call_id": cid}, headers=a["auth"])
+        r = client.post(
+            "/api/v1/intelligence/signals",
+            json={
+                "call_id": cid,
+                "playbook_gaps": [
+                    {
+                        "scrubbed_question": "Alpha confidential roadmap?",
+                        "confidence": 0.9,
+                        "confirmed": True,
+                    }
+                ],
+            },
+            headers=a["auth"],
+        )
+        assert r.status_code == 200, r.text
+
+    a_intel = client.get("/api/v1/intelligence", headers=a["auth"]).json()
+    assert len(a_intel["playbook_gaps"]) == 1
+    a_cluster_id = a_intel["playbook_gaps"][0]["id"]
+
+    b_intel = client.get("/api/v1/intelligence", headers=b["auth"]).json()
+    assert b_intel["playbook_gaps"] == []
+    assert b_intel["summary"]["confirmed_trends_count"] == 0
+
+    assert (
+        client.post(
+            f"/api/v1/intelligence/clusters/{a_cluster_id}/add-to-playbook",
+            json={"question": "Hijack?", "answer": "No."},
+            headers=b["auth"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            f"/api/v1/intelligence/clusters/{a_cluster_id}/dismiss",
+            json={},
+            headers=b["auth"],
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/v1/intelligence/signals",
+            json={
+                "call_id": "iso-a-0",
+                "playbook_gaps": [{"scrubbed_question": "Cross tenant?", "confidence": 0.9}],
+            },
+            headers=b["auth"],
+        ).status_code
+        == 404
+    )

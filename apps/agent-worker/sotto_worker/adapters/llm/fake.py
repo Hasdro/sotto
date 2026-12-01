@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable
 
 from sotto_worker.clock import Clock
-from sotto_worker.contracts import LLMChunk, LLMRequest, ModelCapabilities
+from sotto_worker.contracts import LLMChunk, LLMRequest, LLMUsage, ModelCapabilities
 
 
 class FakeLLMError(RuntimeError):
@@ -29,6 +29,7 @@ class FakeLLM:
         empty: bool = False,
         error_after_chunks: int | None = None,
         benchmark_p95_ms: dict[str, int] | None = None,
+        usage: LLMUsage | Callable[[LLMRequest], LLMUsage] | None = None,
     ) -> None:
         self.model = model
         self.capabilities = ModelCapabilities(
@@ -42,6 +43,7 @@ class FakeLLM:
         self._hang = hang
         self._empty = empty
         self._error_after = error_after_chunks
+        self._usage = usage
         self.requests: list[LLMRequest] = []
         self.warmed = False
 
@@ -59,10 +61,14 @@ class FakeLLM:
         if self._empty:
             return
         text = self._text(req) if callable(self._text) else self._text
+        usage = self._usage(req) if callable(self._usage) else self._usage
         words = text.split(" ")
         for i, word in enumerate(words):
             if i:
                 await self._clock.sleep(self._chunk_ms)
             if self._error is not None and self._error_after is not None and i >= self._error_after:
                 raise self._error
-            yield LLMChunk(text=word if i == 0 else f" {word}")
+            yield LLMChunk(
+                text=word if i == 0 else f" {word}",
+                usage=usage if i == len(words) - 1 else None,
+            )
