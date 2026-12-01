@@ -1,15 +1,13 @@
 # Zero-Nonsense Intelligence — Execution Checklist & Resume State
 
 ## Resume Checkpoint
-- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence` (`e48f8f4` + checkpoint)
-- **LAST_COMPLETED_SLICE:** `Wave 3 Pre-Live Harness — Golden Scenarios 04-08 & Replay/Bake-Off Upgrades (merged into phase9/zero-nonsense-intelligence @ e48f8f4; latency-guardian PASS WITH NOTES + test-engineer PASS)`
-- **OPEN_WORKTREES:** `None (waiting for owner confirmation to spend live vendor credits on pnpm replay:live --bakeoff and run final integrated monorepo gate)`
+- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence` (`ec7a162` + final docs checkpoint)
+- **LAST_COMPLETED_SLICE:** `Waves 0–3 Complete & Integrated (Slice 1–8 merged on phase9/zero-nonsense-intelligence @ ec7a162; final monorepo gate exit 0)`
+- **OPEN_WORKTREES:** `None`
 - **VERIFIED_CHECKS:**
-  - Wave 3 (`83691c5` -> `e48f8f4`): `pnpm replay --all` PASS (8 calls, 28 cards, p50 `717 ms`, p95 `1115 ms <= 1500 ms`, `C7 100.0% / 4.69`, `SKIP 100.0% 12/12`, `0` dup, turns `2..N` prefix cache `55.6%`, `$0.002173/call`, R2 `p95 1205 ms`, D-096 PASS); worker pytest `1082 passed` (`check_coverage.py` `91%` / `90.55%` exact); `pnpm gen` 0 drift; `pnpm typecheck` & `pnpm lint` & `check-boundaries.sh` ok
-  - Wave 2 (`d2e4e99` -> `fa43658`): `@sotto/shared` `36/36`, `@sotto/ui` `195+117`, `@sotto/app` `110 suites / 757 passed`, web bundle `656.08 KB gz <= 700 KB`, `pnpm a11y` `106` checks `0` serious/critical
-  - Wave 1C (`122d254` -> `57136c8`): `@sotto/engine` `14/14 files, 173/173 passed` (`95.58%` stmts, `85.23%` branches)
-  - Live `.env` key readiness: Groq, Gemini, OpenAI, and OpenRouter keys present (Anthropic and DeepSeek unset); `supabase test db` blocked local-only (no Docker/Postgres)
-- **NEXT_RESUME_ACTION:** Once owner confirms spending live credits, run `pnpm replay:live` bake-off (`openai/gpt-oss-20b`, `gemini-2.5-flash`, `openai/gpt-oss-120b`), lock winner in `seed/models/default.yaml` (+ any prompt tweaks), run `latency-guardian` + final integrated monorepo gate (`pnpm gen && pnpm typecheck && pnpm lint && pnpm test && pnpm replay --all && pnpm a11y` + `check_bundle_size.py`), and checkpoint final completion.
+  - Integrated post-merge gate (`ec7a162`): `pnpm gen && git diff --exit-code` exit `0`; `pnpm typecheck` exit `0` (5 TS pkgs + `mypy` 288 files); `pnpm lint` exit `0` (`biome` 582 files / 0 errors, `ruff` 286 files, `check-boundaries: ok`); `pnpm test` exit `0` (`@sotto/shared` 36, `supabase/functions` 12, `@sotto/ui` 195+117, `@sotto/engine` 173 @ 95.58% stmts / 85.23% branches, `@sotto/app` 110 suites / 757, `apps/agent-worker` 1084 @ 90% coverage ok, `scripts/tests/run.sh` 36/36); `pnpm replay --all` exit `0` (28 cards, p50 `717 ms`, p95 `1115 ms <= 1500 ms`, `R4=0`, `C7 100.0%/4.69`, `SKIP 100.0% 12/12`, cache `54.9%`, `$0.002152/call`, R2 `p95 1205 ms`, D-096 PASS); `export:web` `656 KB` gz (`<= 700 KB`), `pnpm a11y` `106` checks `0` serious/critical
+  - Live bake-off (`pnpm replay:live --bakeoff`): empirical winner locked to `groq/openai/gpt-oss-20b` (`p50 353 ms / p95 829 ms`, `C7 100%/4.8`, `$0.00111/call`; tuned `suggest.md` v7 `69%–80%` prefix-cache hits & `call_state.md` v3 verified pre-exhaustion); post-edit full `pnpm replay:live` confirmation pass blocked by daily free-tier vendor limits (`groq/openai/gpt-oss-20b` 200K TPD, `gemini-2.5-flash` 20 RPD); `supabase test db` (`384` pgTAP assertions) blocked local-only (no Docker/Postgres)
+- **NEXT_RESUME_ACTION:** Owner reviews `phase9/zero-nonsense-intelligence` for merge to `main`, re-runs clean `pnpm replay:live` confirmation once daily free-tier limits reset (or with paid keys), and runs `pnpm test:db` in Docker/CI.
 
 ---
 
@@ -74,11 +72,11 @@
 ---
 
 ## Wave 3 — Golden Suite & Live Benchmark Bake-Off (Blocked until Wave 2 merged)
-**Branch:** `phase9/zni-wave3-bakeoff` (pre-live harness merged @ `e48f8f4`) | **Status:** `[~] pre-live harness merged — awaiting owner confirmation for pnpm replay:live`
+**Branch:** `phase9/zni-wave3-bakeoff` + `phase9/zni-wave3-live-bakeoff` | **Status:** `[x] merged @ ec7a162 (post-edit live confirmation pass awaits daily free-tier vendor reset)`
 - [x] Add golden scripts `04-small-talk-skip.json`, `05-mid-thought-continuity.json`, `06-long-call-state-and-no-repeat.json`, `07-arabic-mixed-tech.json`, `08-policy-guard-and-no-safe-answer.json` (+ `Scenario.load` `VALID_EXPECTS` validation & `demo_fake_text` `<call_state>` walkthrough updates)
-- [x] Upgrade `apps/agent-worker/replay/` (`synthetic.py`, `live.py` with `_StageAwareRouter` + client pooling + `sim_ms > 60s`, `quality.py`, `cost.py`, `__main__.py`) for `WARNING:`, `CallStateUpdater`, `<recent_cards>`, `agent_policy_watch`, `SKIP` accuracy, `cached_tokens` ratio, token cost, and multi-candidate bake-off
-- [x] Run `pnpm replay --all` + replay unit tests (`1082` pytest, `check_coverage.py` `90.55%` / `91%`, `pnpm replay --all` p50 `717 ms` / p95 `1115 ms`, `C7 100.0% / 4.69`, `SKIP 100.0% 12/12`, prefix cache `55.6%`, `$0.002173/call`, R2 `1205 ms`, D-096 PASS)
-- [x] Specialist Reviews on Wave 3 harness passed: `latency-guardian` (`PASS WITH NOTES`), `test-engineer` (`PASS`); merged into `phase9/zero-nonsense-intelligence` (`e48f8f4`)
-- [ ] **OWNER GATE:** Confirm with owner before running `pnpm replay:live` with paid vendor credits (Groq, Gemini, OpenAI, and OpenRouter keys configured)
-- [ ] Run `pnpm replay:live` bake-off, lock winning defaults in `seed/models/default.yaml` + tuned `seed/prompts/*`
-- [ ] Final integrated monorepo gate (`pnpm gen && pnpm typecheck && pnpm lint && pnpm test && pnpm replay --all && pnpm a11y` + `check_bundle_size.py`) on `phase9/zero-nonsense-intelligence` + final `docs/TRACKER.md` update
+- [x] Upgrade `apps/agent-worker/replay/` (`synthetic.py`, `live.py` with `_StageAwareRouter` + client pooling + `sim_ms > 60s`, `quality.py`, `cost.py` fail-closed on unpriced active LLM stages, `__main__.py`) for `WARNING:`, `CallStateUpdater`, `<recent_cards>`, `agent_policy_watch`, `SKIP` accuracy, `cached_tokens` ratio, token cost, and multi-candidate bake-off
+- [x] Run `pnpm replay --all` + replay unit tests (`1084` pytest, `check_coverage.py` `90%` ok, `pnpm replay --all` p50 `717 ms` / p95 `1115 ms`, `C7 100.0% / 4.69`, `SKIP 100.0% 12/12`, prefix cache `54.9%`, `$0.002152/call`, R2 `1205 ms`, D-096 PASS)
+- [x] **OWNER GATE:** Owner approved `pnpm replay:live --bakeoff` + Pro/Flash final gate verification
+- [x] Run `pnpm replay:live --bakeoff`, lock empirical winner (`groq/openai/gpt-oss-20b`, `first_token_ms: 1150`; `call_state` on `groq/openai/gpt-oss-20b`; `quality_judge` on `gemini/gemini-2.5-flash` `reasoning_effort: none`), generalize `suggest.md` v7 & `call_state.md` v3 (pre-exhaustion live runs passed `04`/`05`/`06` 69% cache/`03` 80.2% cache/`08`; final post-edit live run hit free-tier daily quota `200K TPD` / `20 RPD`)
+- [x] Specialist Reviews passed: `latency-guardian` (`PASS WITH NOTES`), `test-engineer` (`PASS`)
+- [x] Full monorepo gate on `ec7a162`: `pnpm gen` 0 drift, `pnpm typecheck` exit 0, `pnpm lint` exit 0, `pnpm test` exit 0 (`36` shared + `12` functions + `195+117` ui + `173` engine + `757` app + `1084` worker + `36` scripts), `pnpm replay --all` exit 0, `export:web` `656 KB` gz (`<= 700 KB`), `pnpm a11y` `106` checks `0` serious/critical + `docs/TRACKER.md` updated
