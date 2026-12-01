@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import inspect
 import uuid
+from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -69,6 +70,8 @@ from sotto_worker.server.catalog import Catalog
 from sotto_worker.telemetry import CardTimingRecord
 
 WARM_TIMEOUT_S = 2.0
+GROQ_FREE_TPM_BUDGET = 7400
+TPM_WINDOW_MS = 61_000
 
 
 @dataclass(frozen=True)
@@ -145,12 +148,71 @@ class _FakeLiveCacheLLM:
         )
 
 
-class _UsageCountingAdapter:
-    """Wraps an adapter to record request and char counts alongside optional PolicyFailureProxy."""
+class _LiveTpmPacer:
+    """Paces real-network replay requests below per-model vendor TPM caps between turns."""
 
-    def __init__(self, inner: LLMAdapter, stage_bucket: list[int]) -> None:
+    def __init__(self, clock: Clock, *, groq_tpm_budget: int = GROQ_FREE_TPM_BUDGET) -> None:
+        self._clock = clock
+        self._groq_tpm_budget = groq_tpm_budget
+        self._events: dict[tuple[str, str, str | None, str | None], deque[tuple[int, int]]] = {}
+
+    @staticmethod
+    def _key(route: StageRoute) -> tuple[str, str, str | None, str | None]:
+        return (route.provider, route.model, route.base_url, route.api_key_env)
+
+    def _budget_for(self, route: StageRoute) -> int | None:
+        host = urlsplit(route.base_url or "").hostname or ""
+        if host == "api.groq.com" and self._groq_tpm_budget > 0:
+            return self._groq_tpm_budget
+        return None
+
+    def _prune(
+        self, key: tuple[str, str, str | None, str | None], now_ms: int
+    ) -> deque[tuple[int, int]]:
+        q = self._events.setdefault(key, deque())
+        cutoff = now_ms - TPM_WINDOW_MS
+        while q and q[0][0] <= cutoff:
+            q.popleft()
+        return q
+
+    def record(self, route: StageRoute, tokens: int) -> None:
+        if tokens <= 0 or self._budget_for(route) is None:
+            return
+        now = self._clock.now_ms()
+        q = self._prune(self._key(route), now)
+        q.append((now, tokens))
+
+    async def wait_if_needed(self, route: StageRoute, est_tokens: int) -> None:
+        budget = self._budget_for(route)
+        if budget is None:
+            return
+        key = self._key(route)
+        while True:
+            now = self._clock.now_ms()
+            q = self._prune(key, now)
+            used = sum(tok for _, tok in q)
+            if not q or used + est_tokens <= budget:
+                return
+            oldest_ts = q[0][0]
+            wait_ms = max(oldest_ts + TPM_WINDOW_MS - now, 250)
+            await self._clock.sleep(wait_ms)
+
+
+class _UsageCountingAdapter:
+    """Wraps an adapter to record request, char counts, and optional TPM pacer usage."""
+
+    def __init__(
+        self,
+        inner: LLMAdapter,
+        stage_bucket: list[int],
+        *,
+        route: StageRoute | None = None,
+        pacer: _LiveTpmPacer | None = None,
+    ) -> None:
         self._inner = inner
         self._bucket = stage_bucket
+        self._route = route
+        self._pacer = pacer
         self.provider = inner.provider
         self.model = inner.model
         self.capabilities = inner.capabilities
@@ -160,10 +222,26 @@ class _UsageCountingAdapter:
 
     async def stream(self, req: LLMRequest) -> AsyncIterator[LLMChunk]:
         self._bucket[0] += 1
-        self._bucket[1] += len(req.system) + sum(len(m.content) for m in req.messages)
-        async for chunk in self._inner.stream(req):
-            self._bucket[2] += len(chunk.text)
-            yield chunk
+        in_chars = len(req.system) + sum(len(m.content) for m in req.messages)
+        self._bucket[1] += in_chars
+        last_usage: LLMUsage | None = None
+        out_chars = 0
+        try:
+            async for chunk in self._inner.stream(req):
+                out_chars += len(chunk.text)
+                self._bucket[2] += len(chunk.text)
+                if chunk.usage is not None:
+                    last_usage = chunk.usage
+                yield chunk
+        finally:
+            if self._pacer is not None and self._route is not None:
+                tokens = (
+                    last_usage.prompt_tokens + last_usage.completion_tokens
+                    if last_usage is not None
+                    and (last_usage.prompt_tokens > 0 or last_usage.completion_tokens > 0)
+                    else max(1, (in_chars + out_chars) // 4 + 40)
+                )
+                self._pacer.record(self._route, tokens)
 
 
 class _StageAwareRouter(ModelRouter):
@@ -401,6 +479,8 @@ async def replay_live(
         preload_adapters(effective_cfg)
 
     client_pool: dict[tuple[str, str, str | None, str | None], LLMAdapter] = {}
+    pacer = _LiveTpmPacer(clock) if (not force_fake and adapter_factory is None) else None
+    warmed_pool_keys: set[tuple[str, str, str | None, str | None]] = set()
 
     def _get_or_create_inner(route: StageRoute) -> LLMAdapter:
         pool_key = (route.provider, route.model, route.base_url, route.api_key_env)
@@ -442,7 +522,7 @@ async def replay_live(
                     _proxies.append(proxy)
                     wrapped = proxy
                 bucket = report.llm_usage.setdefault(stage_name, [0, 0, 0])
-                return _UsageCountingAdapter(wrapped, bucket)
+                return _UsageCountingAdapter(wrapped, bucket, route=route, pacer=pacer)
 
             router = _StageAwareRouter(effective_cfg, _tracked_factory, clock)
             cards: list[CardMessage] = []
@@ -487,6 +567,27 @@ async def replay_live(
             )
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(session.warm(), WARM_TIMEOUT_S)
+            if pacer is not None:
+                for aux_stage in ("call_state", "quality_judge"):
+                    aux_route = effective_cfg.stages.get(aux_stage)
+                    if aux_route is not None and has_credentials(aux_route, env):
+                        pk = (
+                            aux_route.provider,
+                            aux_route.model,
+                            aux_route.base_url,
+                            aux_route.api_key_env,
+                        )
+                        if pk not in warmed_pool_keys:
+                            warmed_pool_keys.add(pk)
+                            with contextlib.suppress(TimeoutError, Exception):
+                                await asyncio.wait_for(
+                                    router.warm(aux_stage, company.routing()), WARM_TIMEOUT_S
+                                )
+                # Pace between scenarios (not turns) so intra-call KV prefix caching stays hot.
+                await pacer.wait_if_needed(router.resolve("suggest", company.routing()), 6400)
+                cs_route = effective_cfg.stages.get("call_state")
+                if cs_route is not None:
+                    await pacer.wait_if_needed(cs_route, 4200)
 
             tracker = RecentCardTracker()
             llm_turn_records: list[CardTimingRecord] = []
@@ -496,6 +597,12 @@ async def replay_live(
 
             for idx, line in enumerate(scenario.lines):
                 sim_ms += line.gap_ms + line.duration_ms
+                if pacer is not None and pending_check is None and line.speaker == "customer":
+                    # Safety guard only if a long scenario (e.g. 14 turns) nears the 8k TPM cap.
+                    await pacer.wait_if_needed(router.resolve("suggest", company.routing()), 1600)
+                    cs_route = effective_cfg.stages.get("call_state")
+                    if cs_route is not None:
+                        await pacer.wait_if_needed(cs_route, 900)
                 t0 = clock.now_ms()
                 await clock.sleep(final_after_t0_ms)
 
