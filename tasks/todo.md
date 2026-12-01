@@ -1,11 +1,15 @@
 # Zero-Nonsense Intelligence — Execution Checklist & Resume State
 
 ## Resume Checkpoint
-- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence`
-- **LAST_COMPLETED_SLICE:** `Wave 2 — Shared Card Format, Minimal Live UI, Admin Sales DNA & Company Intelligence UI (merged into phase9/zero-nonsense-intelligence; web-performance-auditor PASS + code-reviewer APPROVE)`
-- **OPEN_WORKTREES:** `Launching Wave 3 (Golden Suite & Replay Harness — pausing before live paid pnpm replay:live)`
-- **VERIFIED_CHECKS:** `pnpm gen` 0 drift; `pnpm -r --if-present typecheck` 5/5 TS pkgs ok; `@sotto/shared` 36/36, `@sotto/ui` 195+117, `@sotto/app` 110 suites / 757 passed, `test_features.py` 15/15 passed; web bundle `656.08 KB gz <= 700 KB` (`__common` 242.1 KB gz); `pnpm a11y` 106 checks 0 serious/critical; `pnpm replay --all` p50 649 / p95 1093 ms; `supabase test db` local-only
-- **NEXT_RESUME_ACTION:** Complete Wave 3 golden suite (`04–08`) + replay harness (`phase9/zni-wave3-bakeoff`), review (`latency-guardian` + `test-engineer`) & merge, then ask owner before spending live vendor credits on `pnpm replay:live`.
+- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence` (`e48f8f4` + checkpoint)
+- **LAST_COMPLETED_SLICE:** `Wave 3 Pre-Live Harness — Golden Scenarios 04-08 & Replay/Bake-Off Upgrades (merged into phase9/zero-nonsense-intelligence @ e48f8f4; latency-guardian PASS WITH NOTES + test-engineer PASS)`
+- **OPEN_WORKTREES:** `None (waiting for owner confirmation to spend live vendor credits on pnpm replay:live --bakeoff and run final integrated monorepo gate)`
+- **VERIFIED_CHECKS:**
+  - Wave 3 (`83691c5` -> `e48f8f4`): `pnpm replay --all` PASS (8 calls, 28 cards, p50 `717 ms`, p95 `1115 ms <= 1500 ms`, `C7 100.0% / 4.69`, `SKIP 100.0% 12/12`, `0` dup, turns `2..N` prefix cache `55.6%`, `$0.002173/call`, R2 `p95 1205 ms`, D-096 PASS); worker pytest `1082 passed` (`check_coverage.py` `91%` / `90.55%` exact); `pnpm gen` 0 drift; `pnpm typecheck` & `pnpm lint` & `check-boundaries.sh` ok
+  - Wave 2 (`d2e4e99` -> `fa43658`): `@sotto/shared` `36/36`, `@sotto/ui` `195+117`, `@sotto/app` `110 suites / 757 passed`, web bundle `656.08 KB gz <= 700 KB`, `pnpm a11y` `106` checks `0` serious/critical
+  - Wave 1C (`122d254` -> `57136c8`): `@sotto/engine` `14/14 files, 173/173 passed` (`95.58%` stmts, `85.23%` branches)
+  - Live `.env` key readiness: Groq, Gemini, OpenAI, and OpenRouter keys present (Anthropic and DeepSeek unset); `supabase test db` blocked local-only (no Docker/Postgres)
+- **NEXT_RESUME_ACTION:** Once owner confirms spending live credits, run `pnpm replay:live` bake-off (`openai/gpt-oss-20b`, `gemini-2.5-flash`, `openai/gpt-oss-120b`), lock winner in `seed/models/default.yaml` (+ any prompt tweaks), run `latency-guardian` + final integrated monorepo gate (`pnpm gen && pnpm typecheck && pnpm lint && pnpm test && pnpm replay --all && pnpm a11y` + `check_bundle_size.py`), and checkpoint final completion.
 
 ---
 
@@ -70,12 +74,11 @@
 ---
 
 ## Wave 3 — Golden Suite & Live Benchmark Bake-Off (Blocked until Wave 2 merged)
-**Branch:** `phase9/zni-wave3-bakeoff` | **Status:** `[ ] pending Wave 2`
-- [ ] Add golden scripts `04-small-talk-skip.json`, `05-mid-thought-continuity.json`, `06-long-call-state-and-no-repeat.json`, `07-arabic-mixed-tech.json`, `08-policy-guard-and-no-safe-answer.json`
-- [ ] Upgrade `apps/agent-worker/replay/` (`synthetic.py`, `live.py`, `quality.py`) for `WARNING:`, `CallStateUpdater`, `<recent_cards>`, `agent_policy_watch`, `SKIP` accuracy, `cached_tokens` ratio, and token cost
-- [ ] Run `pnpm replay --all` + replay unit tests
-- [ ] **OWNER GATE:** Confirm with owner before running `pnpm replay:live` with paid vendor credits
+**Branch:** `phase9/zni-wave3-bakeoff` (pre-live harness merged @ `e48f8f4`) | **Status:** `[~] pre-live harness merged — awaiting owner confirmation for pnpm replay:live`
+- [x] Add golden scripts `04-small-talk-skip.json`, `05-mid-thought-continuity.json`, `06-long-call-state-and-no-repeat.json`, `07-arabic-mixed-tech.json`, `08-policy-guard-and-no-safe-answer.json` (+ `Scenario.load` `VALID_EXPECTS` validation & `demo_fake_text` `<call_state>` walkthrough updates)
+- [x] Upgrade `apps/agent-worker/replay/` (`synthetic.py`, `live.py` with `_StageAwareRouter` + client pooling + `sim_ms > 60s`, `quality.py`, `cost.py`, `__main__.py`) for `WARNING:`, `CallStateUpdater`, `<recent_cards>`, `agent_policy_watch`, `SKIP` accuracy, `cached_tokens` ratio, token cost, and multi-candidate bake-off
+- [x] Run `pnpm replay --all` + replay unit tests (`1082` pytest, `check_coverage.py` `90.55%` / `91%`, `pnpm replay --all` p50 `717 ms` / p95 `1115 ms`, `C7 100.0% / 4.69`, `SKIP 100.0% 12/12`, prefix cache `55.6%`, `$0.002173/call`, R2 `1205 ms`, D-096 PASS)
+- [x] Specialist Reviews on Wave 3 harness passed: `latency-guardian` (`PASS WITH NOTES`), `test-engineer` (`PASS`); merged into `phase9/zero-nonsense-intelligence` (`e48f8f4`)
+- [ ] **OWNER GATE:** Confirm with owner before running `pnpm replay:live` with paid vendor credits (Groq, Gemini, OpenAI, and OpenRouter keys configured)
 - [ ] Run `pnpm replay:live` bake-off, lock winning defaults in `seed/models/default.yaml` + tuned `seed/prompts/*`
-- [ ] Specialist Reviews: `latency-guardian` + `test-engineer`
-- [ ] Full monorepo gate: `pnpm gen && pnpm typecheck && pnpm lint && pnpm test && pnpm replay --all && pnpm a11y` + `check_bundle_size.py`
-- [ ] Merged into `phase9/zero-nonsense-intelligence` + update `docs/TRACKER.md`
+- [ ] Final integrated monorepo gate (`pnpm gen && pnpm typecheck && pnpm lint && pnpm test && pnpm replay --all && pnpm a11y` + `check_bundle_size.py`) on `phase9/zero-nonsense-intelligence` + final `docs/TRACKER.md` update
