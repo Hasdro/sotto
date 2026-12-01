@@ -523,3 +523,32 @@ async def test_live_cli_validates_selected_candidate_keys_and_checks_candidate_m
     monkeypatch.setattr(replay_main, "replay_live", fake_replay_live)
     assert await replay_main.run_live({"GROQ_API_KEY": "gk"}) == 0
     assert "LIVE replay" in capsys.readouterr().out
+
+
+async def test_live_tpm_pacer_paces_groq_and_skips_non_groq() -> None:
+    import asyncio
+
+    from replay.live import TPM_WINDOW_MS, _LiveTpmPacer
+    from sotto_worker.clock import FakeClock
+
+    clock = FakeClock()
+    pacer = _LiveTpmPacer(clock, groq_tpm_budget=3000)
+    groq_route = _route("openai/gpt-oss-20b", GROQ, "GROQ_API_KEY")
+    gemini_route = _route("gemini-2.5-flash", GEMINI, "GEMINI_API_KEY")
+
+    # Non-Groq routes are never throttled
+    pacer.record(gemini_route, 9999)
+    await pacer.wait_if_needed(gemini_route, 5000)
+    assert clock.now_ms() == 0
+
+    # Groq routes pace only once rolling 60s window + est_tokens > budget
+    pacer.record(groq_route, 2000)
+    await pacer.wait_if_needed(groq_route, 1000)
+    assert clock.now_ms() == 0
+
+    waiter = asyncio.create_task(pacer.wait_if_needed(groq_route, 1500))
+    await clock.advance(1000)
+    assert not waiter.done()
+    await clock.advance(TPM_WINDOW_MS)
+    assert waiter.done()
+    await waiter

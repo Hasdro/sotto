@@ -738,3 +738,76 @@ def test_cost_estimate_warns_and_returns_none_when_suggest_unpriced(
         res = estimate_per_call_token_cost(rep, table, catalog, unpriced_cfg, calls=1)
     assert res is None
     assert "no prices.yaml entry" in caplog.text
+
+
+def test_cost_estimate_warns_and_returns_none_when_aux_stage_unpriced_and_skips_fake(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from replay.cost import estimate_per_call_token_cost
+    from replay.synthetic import ReplayReport
+    from sotto_worker.cloud.metering.prices import PriceTable
+    from sotto_worker.router import RoutingConfig, StageRoute
+    from sotto_worker.runtime import SEED
+    from sotto_worker.server.catalog import Catalog
+    from sotto_worker.telemetry import CardTimingRecord
+
+    table = PriceTable.load()
+    catalog = Catalog.load(SEED / "models" / "providers.yaml")
+    default_cfg = RoutingConfig.load(SEED / "models" / "default.yaml")
+    unpriced_route = StageRoute(
+        provider="openai_compatible",
+        model="unpriced-custom-model",
+        base_url="https://api.groq.com/openai/v1",
+        api_key_env="GROQ_API_KEY",
+    )
+    rep = ReplayReport(
+        records=[
+            CardTimingRecord(
+                call_id="c1",
+                card_id="card-1",
+                company_id="comp-1",
+                turn_kind="question",
+                source="ai",
+                t0_ms=0,
+                stt_final_ms=350,
+                lookup_ms=1,
+                first_token_ms=200,
+                first_delta_ms=550,
+                total_ms=600,
+                prompt_tokens=400,
+                completion_tokens=40,
+            )
+        ],
+        llm_usage={"call_state": [1, 400, 80]},
+    )
+
+    for stage in ("call_state", "quality_judge", "suggest_backup", "summary"):
+        caplog.clear()
+        cfg = RoutingConfig(stages={**default_cfg.stages, stage: unpriced_route})
+        with caplog.at_level(logging.WARNING):
+            res = estimate_per_call_token_cost(rep, table, catalog, cfg, calls=1)
+        assert res is None, stage
+        assert "no prices.yaml entry" in caplog.text
+        assert stage in caplog.text
+
+    # Fake routes have zero vendor cost and are skipped cleanly
+    fake_aux_cfg = RoutingConfig(
+        stages={
+            **default_cfg.stages,
+            "call_state": StageRoute(provider="fake", model="fake-call-state"),
+        }
+    )
+    fake_aux_cost = estimate_per_call_token_cost(rep, table, catalog, fake_aux_cfg, calls=1)
+    assert fake_aux_cost is not None
+    assert fake_aux_cost > 0
+
+    # Unset suggest route still warns and returns None
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        res_unset = estimate_per_call_token_cost(
+            rep, table, catalog, RoutingConfig(stages={}), calls=1
+        )
+    assert res_unset is None
+    assert "suggest route unset" in caplog.text
