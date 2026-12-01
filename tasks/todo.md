@@ -2,10 +2,10 @@
 
 ## Resume Checkpoint
 - **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence`
-- **LAST_COMPLETED_SLICE:** `Wave 1B — Prompts & Python Pipeline Parity (merged into phase9/zero-nonsense-intelligence; latency-guardian PASS WITH NOTES + code-reviewer APPROVE)`
-- **OPEN_WORKTREES:** `Launching Wave 1C (Client TS Engine)`
-- **VERIFIED_CHECKS:** `pnpm gen` synced (`bundle.json` regenerated); `pnpm replay --all` PASS (`p50=649 ms`, `p95=1093 ms <= 1500 ms`, `Expectations: PASS`, `R4=0`, `Quality: 100%/4.65`, `R2 drill: PASS p95=1260 ms`, `D-096: PASS`); worker pytest `1062 passed` (only `test_the_app_reads_the_same_catalog_file` waits on Wave 2 `apps/app/features/flags/catalog.ts`), `check_coverage.py` `90.40%` total (`pipeline/ 95.85%`, `router/ 97.13%`, `adapters/ 92.24%`), `mypy` 288 files 0 errors, `ruff` + `check-boundaries.sh` ok; `supabase test db` local-only
-- **NEXT_RESUME_ACTION:** Complete Wave 1C (`phase9/zni-wave1-ts-engine`), review (`latency-guardian` + `test-engineer` + `code-reviewer`) & merge, then execute Wave 2 (`phase9/zni-wave2-ui`).
+- **LAST_COMPLETED_SLICE:** `Wave 1 Complete (Wave 1A merged @ 6fda97d, Wave 1B merged @ ceafbe0, Wave 1C merged on phase9/zero-nonsense-intelligence)`
+- **OPEN_WORKTREES:** `Launching Wave 2 (Shared Card Format, Live UI, Admin DNA & Company Intelligence UI)`
+- **VERIFIED_CHECKS:** `pnpm gen` synced (`bundle.json`); `pnpm replay --all` PASS (`p50=649 ms`, `p95=1093 ms <= 1500 ms`); `@sotto/engine` 14/14 files, 173/173 passed in 850 ms (`95.58%` stmts, `85.23%` branches); `pnpm -r --if-present typecheck` PASS (all 5 TS pkgs); `apps/agent-worker` `1062 passed` (1 cross-stream check `test_the_app_reads_the_same_catalog_file` fixed by Wave 2 `catalog.ts`), `check_coverage.py` `90.40%` (`pipeline/ 95.85%`, `router/ 97.13%`, `adapters/ 92.24%`), `mypy` 288 files 0 errors, `ruff` + `check-boundaries.sh` ok; `supabase test db` local-only
+- **NEXT_RESUME_ACTION:** Complete Wave 2 (`phase9/zni-wave2-ui`), review (`web-performance-auditor` + `code-reviewer` + `pnpm a11y` + `check_bundle_size.py`) & merge, then execute Wave 3 (`phase9/zni-wave3-bakeoff`, pausing before live paid `pnpm replay:live`).
 
 ---
 
@@ -46,14 +46,14 @@
 - [x] Merged into `phase9/zero-nonsense-intelligence`
 
 ### Child C — Client TS Engine (Slice 3 engine + Slice 4/5/7 TS Engine)
-**Branch:** `phase9/zni-wave1-ts-engine` | **Status:** `[ ] pending Wave 0`
-- [ ] Slice 3 engine: `context.ts` (`ContextEnvelope`, org `context_sources` filter with auto-ON `integration:*`, sync compaction + `context_merge` LLM distillation yielding to `suggest`)
-- [ ] Slice 4 engine: remove hidden prompt appends in `session.ts`; port `CallStateUpdater` (`call_state.ts`) + wire in `call.ts`; `<recent_cards>` window; strict `VerdictParser` (`turns.ts`) + enabled-verdict enforcement + `presentation`; LLM SSE `usage` / `cached_tokens` parsing (`adapters/llm.ts`)
-- [ ] Slice 5 engine: configurable bilingual VAD + sticky `"auto"` language confidence (`spoken.ts`); port `EchoGate` (`echo_gate.ts`) -> `call.ts`/`session.ts`; AR search normalization + contextual bypass gate (`playbook.ts`); consecutive turn abort (`writer === null` in `session.ts`); 2-stage fail-safe `policy_watch.ts`; per-provider RPM/TPM quota governor (`quota.ts` + `router.ts`)
-- [ ] Slice 7 engine: remove `MIN_RATINGS = 3` block in `review.ts` and support automatic post-call quality scoring + intelligence signal extraction
-- [ ] `@sotto/engine` tests (`>= 80%` statements + branches) + `pnpm typecheck` + `pnpm lint`
-- [ ] Specialist Reviews before merge: `latency-guardian` + `test-engineer` + `code-reviewer`
-- [ ] Merged into `phase9/zero-nonsense-intelligence`
+**Branch:** `phase9/zni-wave1-ts-engine` | **Status:** `[x] merged`
+- [x] Slice 3 engine: `context.ts` (`ContextEnvelope`, org `context_sources` filter with auto-ON `integration:*`, sync compaction + `context_merge` LLM distillation yielding to `suggest`)
+- [x] Slice 4 engine: remove hidden prompt appends in `session.ts`; port `CallStateUpdater` (`call_state.ts`) + wire in `call.ts` (`onCallState` + `mergeCtrl.abort()`); `<recent_cards>` window; strict `VerdictParser` (`turns.ts`) + enabled-verdict enforcement + `presentation`; LLM SSE `usage` / `cached_tokens` parsing (`adapters/llm.ts` w/ cached `supportsStreamOptions`)
+- [x] Slice 5 engine: configurable bilingual VAD + sticky `"auto"` language confidence (`spoken.ts` w/ `Number.isFinite` guard); port `EchoGate` (`echo_gate.ts`) -> `call.ts`/`session.ts`; AR search normalization + contextual bypass gate (`playbook.ts`); consecutive turn abort (`writer === null && !holdingSent` + microtask guard in `session.ts`); 2-stage fail-safe `policy_watch.ts`; per-provider RPM/TPM quota governor (`quota.ts` + `router.ts` w/ 429 cooldown fallback isolation)
+- [x] Slice 7 engine: remove `MIN_RATINGS = 3` block in `review.ts`, add `quality_judge` (`scoreCardQuality`/`scoreCallQuality`), `intelligence_extract` (`extractIntelligence`/`runPostCallAnalysis` gated by `P2_BACKGROUND`), and Unicode EN/AR PII scrubbing (`scrubIntelligenceText`)
+- [x] `@sotto/engine` tests: 14/14 files, 173/173 passed in 850 ms (`95.58%` stmts, `85.23%` branches, deterministic fake timers) + `pnpm -r --if-present typecheck` + `biome` + `check-boundaries.sh`
+- [x] Specialist Reviews passed: `latency-guardian` (`PASS WITH NOTES`), `test-engineer` (`PASS`), `code-reviewer` (`APPROVE`)
+- [x] Merged into `phase9/zero-nonsense-intelligence`
 
 ---
 
