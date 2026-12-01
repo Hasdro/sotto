@@ -136,6 +136,95 @@ def test_demo_fake_answers_objections_and_declines_unknown_facts() -> None:
     assert demo_fake_text(req("question")) == "NO_SAFE_ANSWER"
 
 
+def test_demo_fake_text_handles_call_state_policy_watch_skip_and_mixed_tech() -> None:
+    # 1. call_state preserves prior confirmed budget & authority after 60s window scrolls past
+    state_req = LLMRequest(
+        system="",
+        messages=[
+            Message(
+                role="user",
+                content=(
+                    "<previous_state>\n"
+                    "Qualification: Budget [Confirmed] 1.5M AED | "
+                    "Authority [Confirmed] Nadia (partner) | Timeline Unknown\n"
+                    "</previous_state>\n"
+                    "<transcript>\nCustomer: Another company quoted us less.\n</transcript>"
+                ),
+            )
+        ],
+    )
+    state_out = demo_fake_text(state_req)
+    assert "1.5M AED" in state_out
+    assert "Nadia" in state_out
+
+    # 2. policy_watch verifies unauthorized discount -> WARNING, refusal -> SAFE
+    pw_warn = LLMRequest(
+        system="",
+        messages=[
+            Message(
+                role="user",
+                content=(
+                    "<matched_rule>Maximum 5% discount</matched_rule>\n"
+                    "<agent_turn>We can give you a custom 20% discount today.</agent_turn>"
+                ),
+            )
+        ],
+    )
+    assert demo_fake_text(pw_warn).startswith("WARNING:")
+    pw_safe = LLMRequest(
+        system="",
+        messages=[
+            Message(
+                role="user",
+                content=(
+                    "<matched_rule>Maximum 5% discount</matched_rule>\n"
+                    "<agent_turn>I cannot offer an unapproved discount "
+                    "without manager approval.</agent_turn>"
+                ),
+            )
+        ],
+    )
+    assert demo_fake_text(pw_safe) == "SAFE"
+
+    # 3. small talk / hold on -> SKIP; duplicate <recent_cards> -> SKIP; AR mixed tech stays AR
+    skip_req = LLMRequest(
+        system="",
+        messages=[
+            Message(
+                role="user",
+                content=(
+                    "Turn kind: statement | Target language: English | "
+                    "Allowed verdicts: SKIP, SAY\n"
+                    "<recent_cards>\n(none yet)\n</recent_cards>\n"
+                    "<conversation>\n</conversation>\n"
+                    "<customer_turn>\nHold on, let me grab my notebook.\n</customer_turn>"
+                ),
+            )
+        ],
+    )
+    assert demo_fake_text(skip_req) == "SKIP"
+
+    ar_tech_req = LLMRequest(
+        system="",
+        messages=[
+            Message(
+                role="user",
+                content=(
+                    "Turn kind: question | Target language: Arabic | Allowed verdicts: SKIP, SAY\n"
+                    "<recent_cards>\n(none yet)\n</recent_cards>\n"
+                    "<playbook>\n(none)\n</playbook>\n"
+                    "<customer_turn>\nCRM API cloud ERP?\n</customer_turn>"
+                ),
+            )
+        ],
+    )
+    ar_tech_out = demo_fake_text(ar_tech_req)
+    assert ar_tech_out.startswith("SAY:")
+    assert "CRM" in ar_tech_out
+    assert "API" in ar_tech_out
+    assert "cloud" in ar_tech_out
+
+
 def test_system_blocks_without_cacheable_prefix() -> None:
     assert _system_blocks(LLMRequest(system="", messages=[])) == []
     assert _system_blocks(LLMRequest(system="abc", messages=[], cacheable_prefix="zzz")) == [
