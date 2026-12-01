@@ -33,6 +33,7 @@ const TEXT_PAIRS: [fg: ColorKey, bg: ColorKey][] = [
   ["noticeText", "noticeFill"],
   ["signal", "background"],
   ["signal", "surface"],
+  ["onPrimary", "signal"],
   ["onSignalFill", "signalFill"],
 ];
 

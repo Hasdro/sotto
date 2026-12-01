@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react-native";
+import { fireEvent, screen } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
 import RootLayout from "../app/_layout";
 import CallDetailScreen from "../app/history/[id]";
@@ -158,6 +158,34 @@ describe("history from this server (D-020)", () => {
     expect(screen.getByTestId("rating-k7")).toBeOnTheScreen(); // the live card's id
     expect(screen.queryByTestId("rating-h-4700-answer")).toBeNull(); // playbook
     expect(screen.queryByTestId("rating-h-7000-holding")).toBeNull();
+  });
+
+  it("renders Why? coaching explanations, source labels, and sanitized text in History", async () => {
+    serve({
+      ...DETAIL,
+      transcript: [
+        ...DETAIL.transcript,
+        {
+          kind: "card",
+          type: "question",
+          source: "ai",
+          presentation: "tip",
+          text: "TIP: Confirm their CRM timeline.\nWHY: Prevents late surprises.",
+          at_ms: 8000,
+          id: "k10",
+        },
+      ],
+    });
+    await renderRouter(routes, { initialUrl: `/history/${CALL.id}` });
+    expect(await screen.findByText("[Tip: Confirm their CRM timeline.]")).toBeOnTheScreen();
+    expect(screen.getByTestId("history-card-k10-kind")).toHaveTextContent(
+      "Ask next · Not in playbook — check before promising",
+    );
+    expect(screen.queryByTestId("history-why-body-k10")).toBeNull();
+    await fireEvent.press(screen.getByTestId("history-why-k10-toggle"));
+    expect(screen.getByTestId("history-why-body-k10")).toHaveTextContent(
+      "Prevents late surprises.",
+    );
   });
 
   it("lists the after-call items that were saved and skipped (UX-23)", async () => {

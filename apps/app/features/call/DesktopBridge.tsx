@@ -4,19 +4,24 @@
  * fed with the newest card while a call is on. The main window owns the call; the mini window
  * only shows it.
  */
+import { formatCardContent } from "@sotto/shared";
 import { useRouter } from "expo-router";
 import { useEffect, useRef } from "react";
 import { useCallSource } from "../../lib/callSource";
 import { desktop, type MiniState, type Shortcut } from "../../lib/desktop";
 import { usePrefs } from "../../lib/prefs";
 import { selectCards } from "../cards/reducer";
-import { splitCardWhy } from "./components/CardStack";
 import type { CallSession } from "./useCallSession";
 
 /** The newest card's sentence as the agent says it: without the "WHY:" insight (C1). */
 export function newestCardText(session: CallSession): string | null {
   const hero = selectCards(session.state.cards)[0];
-  return hero ? splitCardWhy(hero.text).main : null;
+  return hero
+    ? formatCardContent(hero.text, {
+        presentation: hero.presentation ?? null,
+        type: hero.type,
+      }).copyText
+    : null;
 }
 
 /**
@@ -27,17 +32,36 @@ export function miniStateOf(session: CallSession, source: string | null): MiniSt
   if (session.state.phase !== "live")
     return { live: false, card: null, partial: null, source: null };
   const hero = selectCards(session.state.cards)[0];
+  const formatted = hero
+    ? formatCardContent(hero.text, {
+        presentation: hero.presentation ?? null,
+        type: hero.type,
+      })
+    : null;
+  const resolvedPresentation =
+    hero && formatted
+      ? (hero.presentation ??
+        (formatted.isTip
+          ? "tip"
+          : formatted.isWarning
+            ? "warning"
+            : formatted.isHolding
+              ? "holding"
+              : undefined))
+      : undefined;
   return {
     live: true,
-    card: hero
-      ? {
-          type: hero.type,
-          source: hero.source,
-          label: hero.label,
-          text: splitCardWhy(hero.text).main,
-          done: hero.done,
-        }
-      : null,
+    card:
+      hero && formatted
+        ? {
+            type: hero.type,
+            source: hero.source,
+            ...(resolvedPresentation ? { presentation: resolvedPresentation } : {}),
+            label: hero.label,
+            text: formatted.copyText,
+            done: hero.done,
+          }
+        : null,
     partial: session.state.partial,
     source,
   };

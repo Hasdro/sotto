@@ -7,11 +7,14 @@ import {
   buildRuntime,
   type CallBundle,
   type CallSummary,
+  ContextEnvelope,
+  isContextSourceEnabled,
   LocalCallBridge,
   reviewCall,
   type SttToken,
 } from "@sotto/engine";
 import {
+  type CardPresentation,
   DemoClientMessage as DemoClientSchema,
   type DemoServerMessage,
   parseDemoServerMessage,
@@ -27,11 +30,17 @@ import {
   setDeviceReview,
 } from "../../lib/deviceHistory";
 import {
+  agentNote,
+  agentNoteSource,
   attachedBriefText,
   attachedCallName,
   attachedContact,
   attachedGamePlanText,
+  buildContextSources,
+  clearBoundCall,
+  crmContextKey,
   saveBriefFor,
+  subscribeAttached,
 } from "../crm/attached";
 import { stateOf } from "../flags/catalog";
 import { learnAfterCall } from "../learning/learn";
@@ -49,9 +58,11 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
   handlers.onStatus("connecting");
   const blocked = bundle.plan && !bundle.plan.can_call ? bundle.plan : null;
   let transcript: DeviceEntry[] = [];
+  const escalations: string[] = [];
   let startedAt = Date.now();
   let source: CallSource = "computer";
   const cardText = new Map<string, string>();
+  const cardPresentation = new Map<string, CardPresentation>();
   // React Native's built-in fetch cannot stream a response; Expo's can (cards word by word).
   const fetchFn =
     Platform.OS === "web" ? undefined : (require("expo/fetch") as { fetch: typeof fetch }).fetch;
@@ -63,6 +74,55 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     undefined,
     fetchFn,
   );
+  let lastPriorKey = typeof crmContextKey === "function" ? crmContextKey() : "";
+  let lastNote = typeof agentNote === "function" ? agentNote() : "";
+
+  const readSources = () =>
+    typeof buildContextSources === "function"
+      ? buildContextSources({ engineConfig: bundle.engine_config })
+      : [];
+  const envelope =
+    typeof ContextEnvelope === "function"
+      ? new ContextEnvelope({
+          company: runtime.company,
+          engineConfig: bundle.engine_config,
+          sources: readSources(),
+        })
+      : undefined;
+  const syncEnvelope = () => {
+    if (!envelope) return;
+    for (const id of ["crm:zoho", "agent_note", "prior_calls"] as const) {
+      envelope.remove(id);
+    }
+    for (const src of readSources()) {
+      envelope.upsert(src);
+    }
+    if (typeof crmContextKey === "function") lastPriorKey = crmContextKey();
+    if (typeof agentNote === "function") lastNote = agentNote();
+  };
+  const syncAttachedUpdate = () => {
+    if (!envelope) return;
+    const nextPriorKey = typeof crmContextKey === "function" ? crmContextKey() : lastPriorKey;
+    const nextNote = typeof agentNote === "function" ? agentNote() : lastNote;
+    if (nextPriorKey !== lastPriorKey) {
+      syncEnvelope();
+      return;
+    }
+    if (nextNote !== lastNote) {
+      lastNote = nextNote;
+      envelope.remove("agent_note");
+      const noteSrc = typeof agentNoteSource === "function" ? agentNoteSource() : null;
+      const enabled =
+        typeof isContextSourceEnabled === "function"
+          ? isContextSourceEnabled("agent_note", bundle.engine_config)
+          : bundle.engine_config?.context_sources?.agent_note !== false;
+      if (noteSrc && enabled) {
+        envelope.upsert(noteSrc);
+      }
+    }
+  };
+  const unsubscribeAttached =
+    typeof subscribeAttached === "function" ? subscribeAttached(syncAttachedUpdate) : () => {};
 
   const emit = (raw: DemoServerMessage) => {
     let msg: DemoServerMessage;
@@ -100,6 +160,8 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     if (msg.type === "call_started") {
       source = callSource() ?? "computer";
       transcript = [];
+      cardText.clear();
+      cardPresentation.clear();
       startedAt = Date.now();
     } else if (msg.type === "transcript") {
       transcript.push({ kind: "line", speaker: msg.speaker, text: msg.text, at_ms: msg.at_ms });
@@ -108,13 +170,17 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     } else if (msg.type === "card") {
       const c = msg.card;
       const text = (cardText.get(c.card_id) ?? "") + c.delta;
+      if (c.presentation) cardPresentation.set(c.card_id, c.presentation);
       if (c.done) {
         cardText.delete(c.card_id);
+        const presentation = c.presentation ?? cardPresentation.get(c.card_id);
+        cardPresentation.delete(c.card_id);
         if (text.trim()) {
           transcript.push({
             kind: "card",
             type: c.type,
             source: c.source,
+            ...(presentation ? { presentation } : {}),
             id: c.card_id,
             text: text.trim(),
             at_ms: Date.now() - startedAt,
@@ -148,7 +214,10 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     const lines = transcript.flatMap((e) =>
       e.kind === "line" ? [{ speaker: e.speaker, text: e.text }] : [],
     );
-    // R11: after the review (its summary goes into the learning packet), or at once without one.
+    // R11 + Slice 7: auto post-call quality/intelligence analysis + style memory without MIN_RATINGS = 3.
+    const knownNames = [attachedContact()?.name, named?.title, named?.company].filter(
+      (v): v is string => Boolean(v?.trim()),
+    );
     const learn = (summary: string) =>
       void learnAfterCall({
         callId: s.call_id,
@@ -158,6 +227,10 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
         summary,
         brief: attachedBriefText(),
         now: Date.now(),
+        durationS: s.duration_s,
+        isPractice: practiceRun(),
+        knownNames,
+        escalations: [...escalations],
       });
     if (reviewAllowed()) review(s.call_id, lines, learn);
     else learn("");
@@ -207,12 +280,15 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
       }),
     onEscalation: (e) => {
       if (practiceRun()) return; // a practice question never reaches the manager
+      escalations.push(e.question);
       void cloudApi("/api/v1/escalations", {
         method: "POST",
         body: { question: e.question, transcript_excerpt: e.transcriptExcerpt, call_id: e.callId },
       }).catch((err) => console.warn("[engine] escalation not sent", err));
     },
     onEnded: ended,
+    onCallState: (callState) => handlers.onCallState?.(callState),
+    ...(envelope ? { contextEnvelope: envelope } : {}),
     crmBrief: attachedBriefText, // R10: the record the agent attached in the context rail
     gamePlan: attachedGamePlanText, // B2: saved prep game plan for the live suggest prompt
   });
@@ -234,7 +310,11 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
         return false;
       }
       // Set before the engine sees the start, so its first messages already know.
-      if (parsed.data.type === "start") setPracticeRun(isPracticeId(parsed.data.scenario_id));
+      if (parsed.data.type === "start") {
+        if (typeof clearBoundCall === "function") clearBoundCall();
+        syncEnvelope();
+        setPracticeRun(isPracticeId(parsed.data.scenario_id));
+      }
       bridge.handle(parsed.data);
       return true;
     },
@@ -248,6 +328,7 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
       stop: () => bridge.agentStop(),
     },
     close() {
+      unsubscribeAttached();
       setCallLive(false);
       bridge.close();
     },

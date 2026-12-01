@@ -1,7 +1,7 @@
 /** UX-005: the floating mini window shows the whole suggestion (no two-line cut) and goes back
  * to idle as soon as a call ends, real or practice, instead of keeping the last card. */
 import type { CardMessage, DemoServerMessage } from "@sotto/shared";
-import { act, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import MiniWindow from "../app/mini";
 import { miniStateOf } from "../features/call/DesktopBridge";
 import { initialSessionState, type SessionState, sessionReducer } from "../features/call/session";
@@ -57,6 +57,33 @@ describe("miniStateOf (UX-005)", () => {
     expect(m.card?.text).toBe(LONG);
     expect(m.partial).toBe("and the price");
     expect(m.source).toBe("practice");
+  });
+
+  it("live: preserves resolved tip presentation across streamed deltas without prefix bleed", () => {
+    const s = sessionOf([
+      hello,
+      { type: "call_started", call_id: CALL },
+      card({
+        seq: 0,
+        type: "question",
+        source: "ai",
+        presentation: "tip",
+        delta: "TIP: Confirm CRM",
+        done: false,
+      }),
+      card({
+        seq: 1,
+        type: "question",
+        source: "ai",
+        presentation: undefined,
+        delta: " timeline.\nWHY: Avoid surprises.",
+        done: true,
+      }),
+    ]);
+    const m = miniStateOf(s, "computer");
+    expect(m.live).toBe(true);
+    expect(m.card?.presentation).toBe("tip");
+    expect(m.card?.text).toBe("Confirm CRM timeline.");
   });
 
   it("ended: nothing stays in the mini window, even though the call screen keeps its cards", () => {
@@ -123,5 +150,36 @@ describe("/mini (UX-005)", () => {
     expect(screen.queryByText(LONG)).toBeNull();
     expect(screen.getByText("No call right now")).toBeOnTheScreen();
     expect(screen.queryByText("Copy")).toBeNull();
+  });
+
+  it("hides WHY and extra badges while live, formats tip cues, and copies clean copyText", async () => {
+    const writeText = jest.fn(async () => {});
+    Object.defineProperty(globalThis.navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    await render(<MiniWindow />);
+    await act(async () =>
+      push?.({
+        live: true,
+        card: {
+          type: "question",
+          source: "ai",
+          presentation: "tip",
+          label: null,
+          text: "TIP: Confirm their CRM timeline.\nWHY: Prevents late surprises.",
+          done: true,
+        },
+        partial: null,
+        source: "computer",
+      }),
+    );
+    expect(screen.getByText("[Tip: Confirm their CRM timeline.]")).toBeOnTheScreen();
+    expect(screen.queryByText(/Prevents late surprises/)).toBeNull();
+    expect(screen.queryByText(/Not in playbook/)).toBeNull();
+    expect(screen.queryByText("Computer audio")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("mini-copy"));
+    expect(writeText).toHaveBeenCalledWith("Confirm their CRM timeline.");
   });
 });

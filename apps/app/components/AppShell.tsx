@@ -62,6 +62,7 @@ type NavItem = {
     | "/history"
     | "/reports"
     | "/coaching"
+    | "/intelligence"
     | "/playbook"
     | "/inbox"
     | "/admin"
@@ -78,6 +79,7 @@ export const NAV: readonly NavItem[] = [
   { href: "/history", label: "nav.history", icon: "history" },
   { href: "/reports", label: "nav.reports", icon: "reports" },
   { href: "/coaching", label: "nav.coaching", icon: "spark" },
+  { href: "/intelligence", label: "nav.intelligence", icon: "spark" },
   { href: "/playbook", label: "nav.playbook", icon: "playbook" },
   { href: "/inbox", label: "nav.inbox", icon: "inbox" },
   { href: "/admin", label: "nav.admin", icon: "admin" },

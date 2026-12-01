@@ -43,6 +43,7 @@ export type SessionState = {
   endRequestedAt: number | null;
   transcript: readonly TranscriptEntry[];
   cards: CardsState;
+  callState: string | null;
   escalations: readonly { question: string; at: number }[];
   /** Words heard so far in the customer's current sentence (spoken track); null when none. */
   partial: string | null;
@@ -55,6 +56,7 @@ export type SessionState = {
 export type SessionAction =
   | { type: "connection"; status: Connection }
   | { type: "server"; msg: DemoServerMessage; now: number }
+  | { type: "call_state"; callState: string }
   | { type: "dismiss_notice"; id: number }
   /** The agent ended the call; sent with the `end` message (useCallSession). */
   | { type: "end_requested"; now: number };
@@ -72,6 +74,7 @@ export const initialSessionState: SessionState = {
   endRequestedAt: null,
   transcript: [],
   cards: initialCardsState,
+  callState: null,
   escalations: [],
   partial: null,
   notice: null,
@@ -96,6 +99,8 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
     case "end_requested":
       if (state.phase !== "live" || state.endRequestedAt !== null) return state;
       return { ...state, endRequestedAt: action.now };
+    case "call_state":
+      return { ...state, callState: action.callState };
     case "server":
       return applyServer(state, action.msg, action.now);
   }
@@ -125,6 +130,7 @@ function applyServer(state: SessionState, msg: DemoServerMessage, now: number): 
         endRequestedAt: null,
         transcript: [],
         cards: cardsReducer(state.cards, { type: "reset" }),
+        callState: null,
         escalations: [],
         partial: null,
         notice: null,

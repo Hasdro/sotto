@@ -1,10 +1,12 @@
 /**
  * What the agent attached to the current call (R10): the Zoho record they picked (never chosen
- * by the app) and the structured brief they wrote or edited (T-056). The live engine reads
- * `attachedBriefText()` on every customer sentence (packages/engine crmBrief → `crm_brief`
- * prompt); at the end of the call the brief is saved with it on the server.
+ * by the app), the structured brief they wrote or edited (T-056), the optional quick note, and
+ * opt-in local prior-call matches. Synchronized via `buildContextSources` into `@sotto/engine`'s
+ * `ContextEnvelope` (`D-138` / `D-140`), and the brief is saved with the call on the server.
  */
+import { type ContextSource, type EngineConfig, isContextSourceEnabled } from "@sotto/engine";
 import { useSyncExternalStore } from "react";
+import { allDeviceCalls, type DeviceCall } from "../../lib/deviceHistory";
 import { type Brief, saveCallBrief } from "./api";
 
 export type Attached = { kind: "none" } | { kind: "skipped" } | { kind: "attached"; brief: Brief };
@@ -55,11 +57,17 @@ let state: State = NONE;
  */
 let lastBound: string | null = null;
 let gamePlanText = "";
+let quickSnapshot: { note: string; priorCalls: boolean } = { note: "", priorCalls: false };
+const AGENT_NOTE_MAX = 500;
 const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const fn of listeners) fn();
+}
 
 function set(next: Partial<State>): void {
   state = { ...state, ...next };
-  for (const fn of listeners) fn();
+  notify();
 }
 
 /**
@@ -119,9 +127,10 @@ export const clearCrm = () => {
   for (const f of PREP_FIELDS) if (isPrefilled(state, f)) prep[f] = "";
   set({ crm: { kind: "none" }, prep, auto: {} });
 };
-/** Nothing attached, an empty brief, no game plan. */
+/** Nothing attached, an empty brief, no quick note or game plan. */
 function clearState(): void {
   gamePlanText = "";
+  quickSnapshot = { note: "", priorCalls: false };
   set(NONE);
 }
 
@@ -130,6 +139,76 @@ export const resetCall = () => {
   lastBound = null;
   clearState();
 };
+
+/**
+ * Clear previous call's bound attachments before starting a follow-up call from EndedView,
+ * while preserving Home/Prepare pre-call attachments (`state.call === null`).
+ */
+export function clearBoundCall(): void {
+  if (state.call !== null) clearState();
+  lastBound = null;
+}
+
+export function crmContextKey(): string {
+  const crmPart = state.crm.kind === "attached" ? state.crm.brief.text : "";
+  const prepPart = PREP_FIELDS.map((f) => state.prep[f]).join("\u0000");
+  return `${quickSnapshot.priorCalls ? "1" : "0"}\u0000${crmPart}\u0000${prepPart}`;
+}
+
+export function agentNoteSource(now = Date.now()): ContextSource | null {
+  const note = quickSnapshot.note.trim();
+  if (!note) return null;
+  return {
+    source_id: "agent_note",
+    kind: "agent_note",
+    label: "Quick call context",
+    content: note,
+    priority: 90,
+    updated_at: now,
+  };
+}
+
+export function agentNote(): string {
+  return quickSnapshot.note;
+}
+
+export function setAgentNote(text: string): void {
+  const next = text.slice(0, AGENT_NOTE_MAX);
+  if (next === quickSnapshot.note) return;
+  quickSnapshot = { ...quickSnapshot, note: next };
+  notify();
+}
+
+export function priorCallsEnabled(): boolean {
+  return quickSnapshot.priorCalls;
+}
+
+export function setPriorCallsEnabled(enabled: boolean): void {
+  if (enabled === quickSnapshot.priorCalls) return;
+  quickSnapshot = { ...quickSnapshot, priorCalls: enabled };
+  notify();
+}
+
+export function clearAttached(): void {
+  resetCall();
+}
+
+export function resetAttached(): void {
+  resetCall();
+}
+
+export function subscribeAttached(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function useQuickContext(): { note: string; priorCalls: boolean } {
+  return useSyncExternalStore(
+    subscribeAttached,
+    () => quickSnapshot,
+    () => quickSnapshot,
+  );
+}
 
 export function setGamePlanText(text: string | null | undefined): void {
   gamePlanText = (text ?? "").trim().slice(0, GAME_PLAN_MAX);
@@ -255,4 +334,125 @@ export function useAttachedStateFor(callId: string | null): State {
 
 export function useAttachedFor(callId: string | null): Attached {
   return useAttachedStateFor(callId).crm;
+}
+
+export type PriorCallQuery = {
+  name?: string | null;
+  company?: string | null;
+  phone?: string | null;
+  title?: string | null;
+  max?: number;
+};
+
+/** Match prior device calls by contact, company, phone, or title against stored local calls. */
+export function matchPriorCalls(
+  calls: readonly DeviceCall[],
+  query?: PriorCallQuery,
+): DeviceCall[] {
+  const contact = attachedContact();
+  const named = attachedCallName();
+  const personTitle = state.crm.kind === "attached" ? state.crm.brief.person?.title : "";
+  const rawTokens = [
+    query?.name ?? contact?.name,
+    query?.company ?? contact?.company ?? named?.company,
+    query?.phone ?? contact?.phone,
+    query?.title ?? named?.title ?? personTitle,
+  ];
+  const tokens = [
+    ...new Set(rawTokens.map((v) => (v ?? "").trim().toLowerCase()).filter((v) => v.length >= 2)),
+  ];
+  if (tokens.length === 0) return [];
+  const cap = query?.max ?? 3;
+  return calls
+    .filter((call) => {
+      const topFields = [
+        call.title,
+        call.company ?? "",
+        call.notes ?? "",
+        call.review?.summary ?? "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (tokens.some((tok) => topFields.includes(tok))) return true;
+      for (const e of call.transcript ?? []) {
+        if ("text" in e && typeof e.text === "string") {
+          const lower = e.text.toLowerCase();
+          if (tokens.some((tok) => lower.includes(tok))) return true;
+        }
+      }
+      return false;
+    })
+    .sort((a, b) => b.started_at - a.started_at)
+    .slice(0, cap);
+}
+
+/** Build normalized ContextEnvelope sources for CRM, quick agent note, and opt-in prior calls. */
+export function buildContextSources(opts?: {
+  priorCalls?: readonly DeviceCall[];
+  extraSources?: readonly ContextSource[];
+  engineConfig?: Pick<EngineConfig, "context_sources"> | null;
+  now?: number;
+}): ContextSource[] {
+  const now = opts?.now ?? Date.now();
+  const raw: ContextSource[] = [];
+
+  const crmText = attachedBriefText();
+  if (crmText.trim()) {
+    raw.push({
+      source_id: "crm:zoho",
+      kind: "crm:zoho",
+      label: "Zoho CRM brief",
+      content: crmText,
+      priority: 70,
+      updated_at: now,
+    });
+  }
+
+  const note = quickSnapshot.note.trim();
+  if (note) {
+    raw.push({
+      source_id: "agent_note",
+      kind: "agent_note",
+      label: "Quick call context",
+      content: note,
+      priority: 90,
+      updated_at: now,
+    });
+  }
+
+  if (quickSnapshot.priorCalls) {
+    const matched = matchPriorCalls(opts?.priorCalls ?? allDeviceCalls());
+    if (matched.length > 0) {
+      const summary = matched
+        .map((c) => {
+          const date = new Date(c.started_at).toISOString().slice(0, 10);
+          const detail = (c.review?.summary || c.notes || "").trim().slice(0, 180);
+          const who = [c.title, c.company].filter(Boolean).join(" · ");
+          return [date, who, detail].filter(Boolean).join(" — ");
+        })
+        .join("\n");
+      raw.push({
+        source_id: "prior_calls",
+        kind: "prior_calls",
+        label: "Prior local calls",
+        content: summary,
+        priority: 60,
+        updated_at: now,
+      });
+    }
+  }
+
+  if (opts?.extraSources?.length) {
+    raw.push(...opts.extraSources);
+  }
+
+  const sourceEnabled = (kind: ContextSource["kind"]) => {
+    if (typeof isContextSourceEnabled === "function") {
+      return isContextSourceEnabled(kind, opts?.engineConfig);
+    }
+    const map = opts?.engineConfig?.context_sources;
+    return !map || !Object.hasOwn(map, kind) ? true : Boolean(map[kind]);
+  };
+
+  return raw.filter((s) => sourceEnabled(s.kind));
 }

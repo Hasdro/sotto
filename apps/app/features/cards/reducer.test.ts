@@ -347,4 +347,50 @@ describe("cardsReducer", () => {
     ]);
     expect(s).toEqual(initialCardsState);
   });
+
+  describe("Slice 6: presentation and monotonic turnSeq ordering", () => {
+    const T3 = "33333333-3333-4333-8333-333333333333";
+    const C = "6f1c2a52-3b7e-4d0a-9a51-0c3f8e2b7d15";
+
+    it("carries presentation from seq 0 and preserves it across later null-presentation deltas", () => {
+      const s = run([
+        card(msg({ card_id: A, seq: 0, delta: "Pause and ", presentation: "tip" })),
+        card(msg({ card_id: A, seq: 1, delta: "listen.", presentation: null, done: true })),
+      ]);
+      expect(selectCards(s)[0]?.presentation).toBe("tip");
+    });
+
+    it("adopts presentation even if seq 1 arrives before seq 0", () => {
+      const s = run([
+        card(msg({ card_id: A, seq: 1, delta: "listen.", presentation: null, done: true })),
+        card(msg({ card_id: A, seq: 0, delta: "Pause and ", presentation: "tip" })),
+      ]);
+      expect(selectCards(s)[0]?.presentation).toBe("tip");
+    });
+
+    it("keeps a delayed older-turn card behind a newer turn's Hero card", () => {
+      const s = run([
+        { type: "turn_end", now: 100, turnId: T1 },
+        { type: "turn_end", now: 200, turnId: T2 },
+        card(msg({ card_id: B, seq: 0, delta: "Turn 2 hero", turn_id: T2, done: true }), 250),
+        // Delayed response for older turn T1 arrives after T2's card
+        card(msg({ card_id: A, seq: 0, delta: "Delayed turn 1", turn_id: T1, done: true }), 300),
+      ]);
+      expect(selectCards(s).map((c) => c.id)).toEqual([B, A]);
+      expect(selectCards(s)[0]?.turnSeq).toBe(2);
+      expect(selectCards(s)[1]?.turnSeq).toBe(1);
+    });
+
+    it("orders three out-of-order turn cards monotonically by turnSeq", () => {
+      const s = run([
+        { type: "turn_end", now: 100, turnId: T1 },
+        { type: "turn_end", now: 200, turnId: T2 },
+        { type: "turn_end", now: 300, turnId: T3 },
+        card(msg({ card_id: C, seq: 0, delta: "T3", turn_id: T3, done: true }), 310),
+        card(msg({ card_id: A, seq: 0, delta: "T1", turn_id: T1, done: true }), 320),
+        card(msg({ card_id: B, seq: 0, delta: "T2", turn_id: T2, done: true }), 330),
+      ]);
+      expect(selectCards(s).map((c) => c.id)).toEqual([C, B, A]);
+    });
+  });
 });

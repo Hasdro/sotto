@@ -12,7 +12,13 @@
  *   the holding card of the same turn; a holding card is dropped only when its own turn already
  *   has a real card.
  */
-import type { CardMessage, CardSource, CardType } from "@sotto/shared";
+import {
+  type CardMessage,
+  type CardPresentation,
+  type CardSource,
+  type CardType,
+  resolveCardPresentation,
+} from "@sotto/shared";
 
 /** Cards kept per call. Older ones are dropped; the screen shows far fewer. */
 export const MAX_CARDS = 50;
@@ -24,12 +30,15 @@ export type CardView = {
   callId: string;
   type: CardType;
   source: CardSource;
+  presentation?: CardPresentation;
   label: string | null;
   /** All deltas received so far, in seq order. */
   text: string;
   done: boolean;
   /** The turn this card answers: its turn_id, or `n:<count of turn_end events>` without one. */
   turnKey: string;
+  /** Monotonic turn sequence at turn_end so delayed older-turn cards never jump above newer turns. */
+  turnSeq?: number;
   /** Client clock (ms) when the first delta arrived. */
   firstSeenAt: number;
   /** Client-side delay from the turn_end that opened this turn to the first delta, if known. */
@@ -51,6 +60,8 @@ export type CardsState = {
   turnEndedAt: number | null;
   /** Client clock of each turn_end that carried a turn_id. */
   turnEnds: Readonly<Record<string, number>>;
+  /** Monotonic turn sequence of each turn_end that carried a turn_id. */
+  turnSeqs: Readonly<Record<string, number>>;
   /** Ids replaced or evicted; late deltas for them are ignored. */
   retired: Readonly<Record<string, true>>;
 };
@@ -66,6 +77,7 @@ export const initialCardsState: CardsState = {
   turn: 0,
   turnEndedAt: null,
   turnEnds: {},
+  turnSeqs: {},
   retired: {},
 };
 
@@ -89,12 +101,16 @@ export function cardsReducer(state: CardsState, action: CardsAction): CardsState
     case "reset":
       return initialCardsState;
     case "turn_end": {
+      const nextTurn = state.turn + 1;
       let turnEnds = state.turnEnds;
+      let turnSeqs = state.turnSeqs;
       if (action.turnId) {
         const kept = Object.entries(turnEnds).slice(-(MAX_TURN_ENDS - 1));
         turnEnds = { ...Object.fromEntries(kept), [action.turnId]: action.now };
+        const keptSeqs = Object.entries(turnSeqs).slice(-(MAX_TURN_ENDS - 1));
+        turnSeqs = { ...Object.fromEntries(keptSeqs), [action.turnId]: nextTurn };
       }
-      return { ...state, turn: state.turn + 1, turnEndedAt: action.now, turnEnds };
+      return { ...state, turn: nextTurn, turnEndedAt: action.now, turnEnds, turnSeqs };
     }
     case "card":
       return applyCard(state, action.card, action.now);
@@ -138,15 +154,22 @@ function openCard(state: CardsState, msg: CardMessage, now: number): CardsState 
     return { ...state, retired: { ...state.retired, [msg.card_id]: true } };
   }
 
+  const cardTurnSeq =
+    msg.turn_id && state.turnSeqs[msg.turn_id] !== undefined
+      ? (state.turnSeqs[msg.turn_id] as number)
+      : state.turn;
+
   const card: CardView = {
     id: msg.card_id,
     callId: msg.call_id,
     type: msg.type,
     source: msg.source,
+    presentation: resolveCardPresentation(msg),
     label: msg.label ?? null,
     text: msg.delta,
     done: msg.done,
     turnKey,
+    turnSeq: cardTurnSeq,
     firstSeenAt: now,
     shownAfterMs: shownAfter(state, msg, now),
     timing: msg.timing ?? null,
@@ -158,7 +181,12 @@ function openCard(state: CardsState, msg: CardMessage, now: number): CardsState 
     ? new Set<string>()
     : new Set(turnCards.filter(isHolding).map((c) => c.id));
 
-  let order = [card.id, ...state.order.filter((id) => !replaced.has(id))];
+  const remaining = state.order.filter((id) => !replaced.has(id));
+  const insertAt = remaining.findIndex((id) => (state.byId[id]?.turnSeq ?? 0) <= cardTurnSeq);
+  let order =
+    insertAt === -1
+      ? [...remaining, card.id]
+      : [...remaining.slice(0, insertAt), card.id, ...remaining.slice(insertAt)];
   const evicted = order.slice(MAX_CARDS);
   order = order.slice(0, MAX_CARDS);
 
@@ -179,6 +207,7 @@ function updateCard(state: CardsState, card: CardView, msg: CardMessage): CardsS
   const doneSeq = msg.done ? Math.max(...Object.keys(chunks).map(Number)) : card.doneSeq;
   const next: CardView = {
     ...card,
+    presentation: msg.presentation ?? card.presentation,
     label: msg.label ?? card.label,
     timing: msg.timing ?? card.timing,
     chunks,

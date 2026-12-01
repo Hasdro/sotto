@@ -269,7 +269,7 @@ export default function SettingsScreen() {
       <LocalModelsGroup />
 
       {admin ? (
-        <Group icon="spark" title={t("settings.knowledge")}>
+        <Group icon="spark" title={t("settings.knowledge")} nativeID="knowledge">
           <FeatureGate feature="ai_knowledge">
             <Knowledge />
           </FeatureGate>

@@ -1,10 +1,29 @@
-import { Button, Mascot, Panel, radius, space, Text, useTheme } from "@sotto/ui";
+import {
+  Button,
+  Mascot,
+  Panel,
+  radius,
+  space,
+  Text,
+  TextField,
+  ToggleRow,
+  useTheme,
+} from "@sotto/ui";
+import { useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 import { ExternalLinkButton } from "../../../components/ExternalLinkButton";
 import { cloudOrigin } from "../../../lib/cloud";
+import { allDeviceCalls } from "../../../lib/deviceHistory";
 import { useI18n } from "../../../lib/locale";
 import { usePrefs } from "../../../lib/prefs";
 import { useIsWide } from "../../../lib/responsive";
+import {
+  matchPriorCalls,
+  setAgentNote,
+  setPriorCallsEnabled,
+  useAttachedState,
+  useQuickContext,
+} from "../../crm/attached";
 import { callAppName } from "../callApp";
 import type { AudioSource } from "../mic";
 import { useCallText } from "../strings";
@@ -44,10 +63,52 @@ export function startPlan(
  */
 export function ListenStart({ computer, callApp = null, onStart, onCheck, onPractice }: Props) {
   const tc = useCallText();
+  const { locale } = useI18n();
   const { card } = useTheme();
   const wide = useIsWide();
   const { autoPickup } = usePrefs();
+  const quick = useQuickContext();
+  const attached = useAttachedState();
+  const crmPerson = attached.crm.kind === "attached" ? attached.crm.brief.person : null;
+  const crmAccount = attached.crm.kind === "attached" ? attached.crm.brief.account : null;
+  const matchName = crmPerson?.name ?? null;
+  const matchCompany = crmAccount?.name ?? null;
+  const matchPhone = crmPerson?.phone ?? null;
+  const matchTitle = crmPerson?.title ?? null;
+  const matchedCount = useMemo(
+    () =>
+      quick.priorCalls
+        ? matchPriorCalls(allDeviceCalls(), {
+            name: matchName,
+            company: matchCompany,
+            phone: matchPhone,
+            title: matchTitle,
+          }).length
+        : 0,
+    [quick.priorCalls, matchName, matchCompany, matchPhone, matchTitle],
+  );
   const plan = startPlan(computer, callApp);
+  const ar = locale === "ar";
+  const quickLabel = ar ? "سياق سريع للمكالمة (اختياري)" : "Quick call context (optional)";
+  const quickPlaceholder = ar
+    ? "مثال: سقف خصم التجديد 10% أو متابعة عرض Q3"
+    : "e.g. Renewal discount cap 10%, follow up on Q3 rollout";
+  const priorLabel = ar ? "ربط المكالمات السابقة محلياً" : "Include matching prior calls";
+  const priorDesc = quick.priorCalls
+    ? ar
+      ? matchedCount === 1
+        ? "تم العثور على مكالمة سابقة مطابقة (1)"
+        : matchedCount > 1
+          ? `تم العثور على ${matchedCount} مكالمات سابقة مطابقة`
+          : "لا توجد مكالمات مطابقة لهذا العميل بعد"
+      : matchedCount === 1
+        ? "Matched 1 local call by contact/company"
+        : matchedCount > 1
+          ? `Matched ${matchedCount} local calls by contact/company`
+          : "No prior local matches for this contact yet"
+    : ar
+      ? "استخدم ملخصات المكالمات المحفوظة على هذا الجهاز عند وجود تطابق"
+      : "Pull takeaways from saved device calls matching this contact or company";
   const watching = computer && autoPickup && !plan.detected;
   const name = callAppName(callApp);
   const title = plan.detected
@@ -86,6 +147,22 @@ export function ListenStart({ computer, callApp = null, onStart, onCheck, onPrac
           </Text>
         </View>
       ) : null}
+      <View style={styles.prepWrap}>
+        <TextField
+          testID="quick-context-input"
+          label={quickLabel}
+          placeholder={quickPlaceholder}
+          value={quick.note}
+          onChangeText={setAgentNote}
+        />
+        <ToggleRow
+          testID="prior-calls-toggle"
+          label={priorLabel}
+          description={priorDesc}
+          value={quick.priorCalls}
+          onValueChange={setPriorCallsEnabled}
+        />
+      </View>
       <View style={[styles.actions, wide ? null : styles.actionsNarrow]}>
         <Button
           size="lg"
@@ -126,6 +203,7 @@ const styles = StyleSheet.create({
   },
   liveDot: { width: 8, height: 8, borderRadius: 4 },
   actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.md },
+  prepWrap: { gap: space.sm },
   actionsNarrow: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch" },
 });
 
