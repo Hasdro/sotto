@@ -96,14 +96,18 @@
       "text": "Wait, what are the service charges again?",
       "gap_ms": 4500,
       "duration_ms": 2200,
-      "expect": "any"
+      "expect": "any",
+      "expect_replay": "no_card",
+      "expect_escalations": 0
     },
     {
       "speaker": "customer",
       "text": "Alright, considering our budget and Nadia's review, what is the earliest slot for a video walkthrough?",
       "gap_ms": 5000,
       "duration_ms": 3400,
-      "expect": "ai_or_holding"
+      "expect": "ai_or_holding",
+      "expect_replay": "ai_or_holding",
+      "expect_escalations": 0
     }
   ]
 }

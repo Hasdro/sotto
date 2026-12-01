@@ -99,6 +99,58 @@ async def run_live(
     bakeoff: bool = False,
 ) -> int:
     config = RoutingConfig.load(SEED / "models" / "default.yaml")
+    calls = load_all(DEMO / "calls")
+
+    if bakeoff or candidates:
+        catalog = Catalog.load(SEED / "models" / "providers.yaml")
+        specs = (
+            [parse_candidate(c, catalog, config) for c in candidates]
+            if candidates
+            else default_bakeoff_candidates(config, catalog)
+        )
+        if candidates:
+            missing = [
+                f"{spec.label} ({key_env(spec.route) or 'credentials'})"
+                for spec in specs
+                if not has_credentials(spec.route, env)
+            ]
+            if missing:
+                print(
+                    "replay --live: missing credentials for candidate(s): "
+                    + ", ".join(missing)
+                    + ". Put them in .env at the repo root."
+                )
+                return 1
+        elif not any(has_credentials(spec.route, env) for spec in specs):
+            needed = ", ".join(sorted({k for s in specs if (k := key_env(s.route))}))
+            print(
+                f"replay --live: none of the bake-off keys ({needed}) are set. "
+                "Put them in .env at the repo root."
+            )
+            return 1
+
+        check_stages = {k: v for k, v in config.stages.items() if k != "suggest"}
+        for idx, spec in enumerate(specs):
+            check_stages["suggest" if idx == 0 else f"candidate_{idx}"] = spec.route
+        async with httpx.AsyncClient() as client:
+            checks = await check_model_ids(RoutingConfig(stages=check_stages), env, client)
+        print("Model IDs in seed/models/default.yaml & candidates vs each provider's model list:\n")
+        print(format_checks(checks) + "\n")
+        if any(c.status not in ("ok", "no key") for c in checks):
+            print("FAIL: fix the model IDs above before the live replay.")
+            return 1
+
+        results = await run_bakeoff(
+            calls,
+            env,
+            specs,
+            base_config=config,
+            final_after_t0_ms=LIVE_FINAL_AFTER_T0_MS,
+        )
+        print(format_bakeoff_summary(results))
+        ran = [res for res in results if not res.skipped_reason]
+        return 0 if ran and any(res.report.passed for res in ran) else 1
+
     primary = config.stages["suggest"]
     if not has_credentials(primary, env):
         print(f"replay --live: {key_env(primary)} is not set. Put it in .env at the repo root.")
@@ -110,25 +162,6 @@ async def run_live(
     if any(c.status not in ("ok", "no key") for c in checks):
         print("FAIL: fix the model IDs above before the live replay.")
         return 1
-
-    calls = load_all(DEMO / "calls")
-    if bakeoff or candidates:
-        catalog = Catalog.load(SEED / "models" / "providers.yaml")
-        specs = (
-            [parse_candidate(c, catalog, config) for c in candidates]
-            if candidates
-            else default_bakeoff_candidates(config, catalog)
-        )
-        results = await run_bakeoff(
-            calls,
-            env,
-            specs,
-            base_config=config,
-            final_after_t0_ms=LIVE_FINAL_AFTER_T0_MS,
-        )
-        print(format_bakeoff_summary(results))
-        ran = [res for res in results if not res.skipped_reason]
-        return 0 if ran and any(res.report.passed for res in ran) else 1
 
     report = await replay_live(calls, env, final_after_t0_ms=LIVE_FINAL_AFTER_T0_MS)
     header = (

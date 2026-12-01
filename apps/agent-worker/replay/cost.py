@@ -6,6 +6,7 @@ step."""
 
 from __future__ import annotations
 
+import logging
 import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -24,6 +25,9 @@ from sotto_worker.server.catalog import Catalog
 
 if TYPE_CHECKING:
     from replay.synthetic import ReplayReport
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -151,6 +155,13 @@ def estimate_per_call_token_cost(
         route = routing.stages.get(stage)
         price = table.for_route(catalog, route)
         if price is None:
+            if stage == "suggest":
+                desc = f"{route.provider}/{route.model}" if route is not None else "unset"
+                logger.warning(
+                    "no prices.yaml entry for suggest route %s; cost estimate unavailable",
+                    desc,
+                )
+                return None
             continue
         requests, in_chars, out_chars = report.llm_usage.get(stage, [0, 0, 0])
         if stage in measured_by_stage and requests == 0:

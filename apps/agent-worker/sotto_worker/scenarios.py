@@ -13,6 +13,9 @@ from sotto_worker.contracts import Speaker
 # "any": a plain statement may get a card (real models usually write one) or not (owner, 21 Oct:
 # a card for every customer sentence when the model has something useful to say).
 Expect = Literal["no_card", "playbook", "ai_or_holding", "any", "warning", "no_safe_answer"]
+VALID_EXPECTS: frozenset[str] = frozenset(
+    {"no_card", "playbook", "ai_or_holding", "any", "warning", "no_safe_answer"}
+)
 
 
 @dataclass(frozen=True)
@@ -54,37 +57,47 @@ class Scenario:
     @classmethod
     def load(cls, path: Path) -> Scenario:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        lines = tuple(
-            ScriptLine(
-                speaker=line["speaker"],
-                text=line["text"],
-                gap_ms=int(line["gap_ms"]),
-                duration_ms=int(line["duration_ms"]),
-                expect=line["expect"],
-                expect_replay=line.get("expect_replay"),
-                expect_language=line.get("expect_language"),
-                expect_escalations=(
-                    int(line["expect_escalations"])
-                    if line.get("expect_escalations") is not None
-                    else None
-                ),
-                expect_playbook_id=line.get("expect_playbook_id"),
-                simulate_policy_watch_failure=bool(
-                    line.get("simulate_policy_watch_failure", False)
-                ),
-                overlap_next_ms=(
-                    int(line["overlap_next_ms"])
-                    if line.get("overlap_next_ms") is not None
-                    else None
-                ),
+        scenario_id = str(raw["id"])
+        parsed_lines: list[ScriptLine] = []
+        for line in raw["lines"]:
+            expect = line["expect"]
+            if expect not in VALID_EXPECTS:
+                raise ValueError(f"invalid expect {expect!r} in scenario {scenario_id!r}")
+            expect_replay = line.get("expect_replay")
+            if expect_replay is not None and expect_replay not in VALID_EXPECTS:
+                raise ValueError(
+                    f"invalid expect_replay {expect_replay!r} in scenario {scenario_id!r}"
+                )
+            parsed_lines.append(
+                ScriptLine(
+                    speaker=line["speaker"],
+                    text=line["text"],
+                    gap_ms=int(line["gap_ms"]),
+                    duration_ms=int(line["duration_ms"]),
+                    expect=expect,
+                    expect_replay=expect_replay,
+                    expect_language=line.get("expect_language"),
+                    expect_escalations=(
+                        int(line["expect_escalations"])
+                        if line.get("expect_escalations") is not None
+                        else None
+                    ),
+                    expect_playbook_id=line.get("expect_playbook_id"),
+                    simulate_policy_watch_failure=bool(
+                        line.get("simulate_policy_watch_failure", False)
+                    ),
+                    overlap_next_ms=(
+                        int(line["overlap_next_ms"])
+                        if line.get("overlap_next_ms") is not None
+                        else None
+                    ),
+                )
             )
-            for line in raw["lines"]
-        )
         return cls(
-            id=raw["id"],
+            id=scenario_id,
             title=raw["title"],
             language=raw["language"],
-            lines=lines,
+            lines=tuple(parsed_lines),
             card_language=raw.get("card_language"),
             expected_language=raw.get("expected_language"),
             dna=str(raw.get("dna") or ""),

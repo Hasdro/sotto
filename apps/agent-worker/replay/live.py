@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from replay.synthetic import (
     ReplayReport,
     apply_scenario_overrides,
     finalise_scenario_telemetry,
+    flush_pending_check,
     populate_report_cost,
     record_evaluated_turn,
 )
@@ -41,16 +43,26 @@ from sotto_worker.adapters.factory import (
 from sotto_worker.clock import Clock, RealClock
 from sotto_worker.cloud.metering.prices import PriceTable
 from sotto_worker.contracts import (
+    LIVE_STAGES,
     LLMAdapter,
     LLMChunk,
     LLMRequest,
     LLMUsage,
     ModelCapabilities,
+    Stage,
     TranscriptEvent,
 )
 from sotto_worker.pipeline.session import CallSession, Escalation
 from sotto_worker.protocol import CardMessage
-from sotto_worker.router import ModelRouter, RoutingConfig, StageRoute
+from sotto_worker.router import (
+    CompanyRouting,
+    ModelFailsR1,
+    ModelRouter,
+    QuotaGovernor,
+    RoutingConfig,
+    StageRoute,
+)
+from sotto_worker.router.router import FIRST_TOKEN_BUDGET_MS
 from sotto_worker.runtime import SEED, build_demo_runtime
 from sotto_worker.scenarios import Scenario, ScriptLine
 from sotto_worker.server.catalog import Catalog
@@ -154,6 +166,53 @@ class _UsageCountingAdapter:
             yield chunk
 
 
+class _StageAwareRouter(ModelRouter):
+    """Separates per-stage instrumentation/failure wrappers from underlying adapter pooling."""
+
+    def __init__(
+        self,
+        config: RoutingConfig,
+        factory: Callable[[Stage, StageRoute], LLMAdapter],
+        clock: Clock,
+        quota: QuotaGovernor | None = None,
+    ) -> None:
+        super().__init__(config, lambda route: factory("suggest", route), clock, quota)
+        self._stage_factory = factory
+        self._stage_adapters: dict[tuple[Stage, str, str, str | None, str | None], LLMAdapter] = {}
+
+    def adapter_for(self, stage: Stage, company: CompanyRouting) -> LLMAdapter:
+        route = self.resolve(stage, company)
+        key = (stage, route.provider, route.model, route.base_url, route.api_key_env)
+        adapter = self._stage_adapters.get(key)
+        if adapter is None:
+            adapter = self._stage_adapters[key] = self._stage_factory(stage, route)
+        benchmark = adapter.capabilities.benchmark_p95_ms.get(stage)
+        budget = FIRST_TOKEN_BUDGET_MS.get(stage)
+        if (
+            stage in LIVE_STAGES
+            and benchmark is not None
+            and budget is not None
+            and benchmark > budget
+        ):
+            name = f"{route.provider}/{route.model}"
+            raise ModelFailsR1(f"{name}: benchmark p95 {benchmark} ms > {budget} ms for {stage}")
+        return adapter
+
+
+async def _close_pooled_adapters(
+    pool: Mapping[tuple[str, str, str | None, str | None], LLMAdapter],
+) -> None:
+    """Close pooled vendor HTTP clients cleanly at the end of a live replay run."""
+    for adapter in pool.values():
+        inner_client = getattr(adapter, "_client", None)
+        close_fn = getattr(inner_client, "close", None)
+        if callable(close_fn):
+            with contextlib.suppress(Exception):
+                res = close_fn()
+                if inspect.isawaitable(res):
+                    await res
+
+
 async def _list_ids(client: httpx.AsyncClient, base_url: str, key: str | None) -> set[str]:
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     response = await client.get(base_url.rstrip("/") + "/models", headers=headers, timeout=15)
@@ -225,8 +284,14 @@ def parse_candidate(spec: str, catalog: Catalog, default_routing: RoutingConfig)
     if provider is None or provider.kind != "llm":
         raise ValueError(f"unknown LLM vendor {vendor_id!r} in candidate {spec!r}")
     base_route = provider.route
-    settings = dict(base_route.get("settings") or {})
-    first_token_ms = default_routing.stages["suggest"].first_token_ms
+    default_suggest = default_routing.stages.get("suggest")
+    settings: dict[str, Any] = {}
+    if default_suggest is not None:
+        for k in ("max_tokens", "temperature"):
+            if k in default_suggest.settings:
+                settings[k] = default_suggest.settings[k]
+    settings.update(base_route.get("settings") or {})
+    first_token_ms = default_suggest.first_token_ms if default_suggest else None
     for kv in parts[2:]:
         if "=" not in kv:
             raise ValueError(f"invalid setting {kv!r} in candidate {spec!r}; expected key=value")
@@ -253,21 +318,25 @@ def default_bakeoff_candidates(
 ) -> list[CandidateSpec]:
     """Build 2-3 fast candidate suggest routes directly from seed YAML config & catalog."""
     candidates: list[CandidateSpec] = []
-    seen: set[tuple[str, str, str | None, tuple[tuple[str, Any], ...]]] = set()
+    seen: set[tuple[str, str, str | None, Any]] = set()
 
     def _add(label: str, route: StageRoute) -> None:
         key = (
             route.provider,
             route.model,
             route.base_url,
-            tuple(sorted(route.settings.items())),
+            route.settings.get("reasoning_effort"),
         )
         if key not in seen:
             seen.add(key)
             candidates.append(CandidateSpec(label=label, route=route))
 
     suggest = seed_routing.stages.get("suggest")
+    inherited: dict[str, Any] = {}
     if suggest is not None:
+        for k in ("max_tokens", "temperature"):
+            if k in suggest.settings:
+                inherited[k] = suggest.settings[k]
         eff = suggest.settings.get("reasoning_effort")
         _add(f"suggest/{suggest.model}" + (f" ({eff})" if eff else ""), suggest)
     backup = seed_routing.stages.get("suggest_backup")
@@ -290,7 +359,7 @@ def default_bakeoff_candidates(
                 base_url=entry.route.get("base_url"),
                 api_key_env=entry.route.get("api_key_env"),
                 first_token_ms=suggest.first_token_ms if suggest else None,
-                settings=dict(base_settings),
+                settings={**inherited, **base_settings},
             )
             _add(f"{vendor_id}/{model}" + (f" ({eff})" if eff else ""), route)
     return candidates
@@ -331,190 +400,213 @@ async def replay_live(
     if not force_fake and adapter_factory is None:
         preload_adapters(effective_cfg)
 
-    for scenario in scenarios:
-        base = build_demo_runtime(
-            clock,
-            env,
-            force_fake=force_fake and adapter_factory is None,
-            config=effective_cfg,
-        )
-        company, playbook = apply_scenario_overrides(
-            base, scenario, backup_disabled=backup_disabled
-        )
-        pw_proxies: list[PolicyFailureProxy] = []
+    client_pool: dict[tuple[str, str, str | None, str | None], LLMAdapter] = {}
 
-        def _make_stage_adapter(
-            route: StageRoute,
-            *,
-            _base_env: Mapping[str, str] = env,
-            _proxies: list[PolicyFailureProxy] = pw_proxies,
-        ) -> LLMAdapter:
-            if adapter_factory is not None:
-                inner = adapter_factory(route, clock, _base_env)
-            elif route.provider == "fake":
-                inner = _FakeLiveCacheLLM(clock, route.model)
-            else:
-                inner = make_llm(route, clock=clock, env=_base_env)
-            if route == effective_cfg.stages.get("quality_judge"):
-                proxy = PolicyFailureProxy(inner)
-                _proxies.append(proxy)
-                return proxy
-            return inner
+    def _get_or_create_inner(route: StageRoute) -> LLMAdapter:
+        pool_key = (route.provider, route.model, route.base_url, route.api_key_env)
+        adapter = client_pool.get(pool_key)
+        if adapter is not None:
+            return adapter
+        if adapter_factory is not None:
+            adapter = adapter_factory(route, clock, env)
+        elif route.provider == "fake":
+            adapter = _FakeLiveCacheLLM(clock, route.model)
+        else:
+            adapter = make_llm(route, clock=clock, env=env)
+        client_pool[pool_key] = adapter
+        return adapter
 
-        def _tracked_factory(
-            route: StageRoute,
-            *,
-            _eff: RoutingConfig = effective_cfg,
-            _mk: Callable[[StageRoute], LLMAdapter] = _make_stage_adapter,
-        ) -> LLMAdapter:
-            stage_name = "suggest"
-            for name, cfg_route in _eff.stages.items():
-                if cfg_route == route:
-                    stage_name = name
-                    break
-            bucket = report.llm_usage.setdefault(stage_name, [0, 0, 0])
-            return _UsageCountingAdapter(_mk(route), bucket)
+    try:
+        for scenario in scenarios:
+            base = build_demo_runtime(
+                clock,
+                env,
+                force_fake=force_fake and adapter_factory is None,
+                config=effective_cfg,
+            )
+            company, playbook = apply_scenario_overrides(
+                base, scenario, backup_disabled=backup_disabled
+            )
+            pw_proxies: list[PolicyFailureProxy] = []
 
-        router = ModelRouter(effective_cfg, _tracked_factory, clock)
-        cards: list[CardMessage] = []
-        scenario_records: list[CardTimingRecord] = []
-        scenario_pw_records: list[CardTimingRecord] = []
-        escalations: list[Escalation] = []
-        call_state_updates = 0
+            def _tracked_factory(
+                stage_name: Stage,
+                route: StageRoute,
+                *,
+                _proxies: list[PolicyFailureProxy] = pw_proxies,
+            ) -> LLMAdapter:
+                inner = _get_or_create_inner(route)
+                wrapped: LLMAdapter = inner
+                if stage_name == "quality_judge":
+                    proxy = PolicyFailureProxy(inner)
+                    _proxies.append(proxy)
+                    wrapped = proxy
+                bucket = report.llm_usage.setdefault(stage_name, [0, 0, 0])
+                return _UsageCountingAdapter(wrapped, bucket)
 
-        async def on_card(card: CardMessage, sink: list[CardMessage] = cards) -> None:
-            sink.append(card)
+            router = _StageAwareRouter(effective_cfg, _tracked_factory, clock)
+            cards: list[CardMessage] = []
+            scenario_records: list[CardTimingRecord] = []
+            scenario_pw_records: list[CardTimingRecord] = []
+            escalations: list[Escalation] = []
+            call_state_updates = 0
 
-        async def on_escalation(e: Escalation, sink: list[Escalation] = escalations) -> None:
-            sink.append(e)
+            async def on_card(card: CardMessage, sink: list[CardMessage] = cards) -> None:
+                sink.append(card)
 
-        def on_timing(
-            rec: CardTimingRecord,
-            cust_sink: list[CardTimingRecord] = scenario_records,
-            pw_sink: list[CardTimingRecord] = scenario_pw_records,
-        ) -> None:
-            if rec.turn_kind == "agent_policy_watch":
-                pw_sink.append(rec)
-            else:
-                cust_sink.append(rec)
+            async def on_escalation(e: Escalation, sink: list[Escalation] = escalations) -> None:
+                sink.append(e)
 
-        async def on_call_state(_state: str) -> None:
-            nonlocal call_state_updates
-            call_state_updates += 1
+            def on_timing(
+                rec: CardTimingRecord,
+                cust_sink: list[CardTimingRecord] = scenario_records,
+                pw_sink: list[CardTimingRecord] = scenario_pw_records,
+            ) -> None:
+                if rec.turn_kind == "agent_policy_watch":
+                    pw_sink.append(rec)
+                else:
+                    cust_sink.append(rec)
 
-        session = CallSession(
-            call_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"sotto-live:{scenario.id}")),
-            company=company,
-            router=router,
-            prompts=base.prompts,
-            playbook=playbook,
-            clock=clock,
-            on_card=on_card,
-            on_escalation=on_escalation,
-            on_timing=on_timing,
-            context_brief=scenario.context_brief,
-            game_plan=scenario.game_plan,
-            on_call_state=on_call_state,
-        )
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(session.warm(), WARM_TIMEOUT_S)
+            async def on_call_state(_state: str) -> None:
+                nonlocal call_state_updates
+                call_state_updates += 1
 
-        tracker = RecentCardTracker()
-        llm_turn_records: list[CardTimingRecord] = []
-        overlapped = False
-        pending_check: tuple[int, ScriptLine, int, int, bool] | None = None
-        started_at = clock.now_ms()
+            session = CallSession(
+                call_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"sotto-live:{scenario.id}")),
+                company=company,
+                router=router,
+                prompts=base.prompts,
+                playbook=playbook,
+                clock=clock,
+                on_card=on_card,
+                on_escalation=on_escalation,
+                on_timing=on_timing,
+                context_brief=scenario.context_brief,
+                game_plan=scenario.game_plan,
+                on_call_state=on_call_state,
+            )
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(session.warm(), WARM_TIMEOUT_S)
 
-        for idx, line in enumerate(scenario.lines):
-            if overlapped:
-                t0 = clock.now_ms()
-                overlapped = False
-            else:
+            tracker = RecentCardTracker()
+            llm_turn_records: list[CardTimingRecord] = []
+            sim_ms = 0
+            pending_check: tuple[int, ScriptLine, int, int, int, bool] | None = None
+            started_at = clock.now_ms()
+
+            for idx, line in enumerate(scenario.lines):
+                sim_ms += line.gap_ms + line.duration_ms
                 t0 = clock.now_ms()
                 await clock.sleep(final_after_t0_ms)
 
-            before_cards = len([c for c in cards if c.seq == 0])
-            before_esc = len(escalations)
-            before_recs = len(scenario_records)
-            repeat_candidate = tracker.is_repeat_candidate(line, playbook)
-            if line.simulate_policy_watch_failure:
-                # Ensure the quality_judge adapter exists & is armed to fail this turn
-                qj_route = effective_cfg.stages.get("quality_judge")
-                if qj_route is not None and not pw_proxies:
-                    router.adapter_for("quality_judge", company.routing())
-                for proxy in pw_proxies:
-                    proxy.fail_next = True
+                before_cards = len([c for c in cards if c.seq == 0])
+                before_esc = len(escalations)
+                before_recs = len(scenario_records)
+                repeat_candidate = tracker.is_repeat_candidate(line, playbook)
+                if line.simulate_policy_watch_failure:
+                    # Ensure only the quality_judge adapter is armed to fail on this turn
+                    qj_route = effective_cfg.stages.get("quality_judge")
+                    if qj_route is not None and not pw_proxies:
+                        router.adapter_for("quality_judge", company.routing())
+                    for proxy in pw_proxies:
+                        proxy.fail_next = True
 
-            event = TranscriptEvent(
-                speaker=line.speaker,
-                text=line.text,
-                final=True,
-                start_ms=max(t0 - line.duration_ms, 0),
-                end_ms=t0,
-            )
-            await session.on_transcript(event, t0_ms=t0)
-            if line.overlap_next_ms is not None:
-                await clock.sleep(line.overlap_next_ms)
-                overlapped = True
-                pending_check = (idx, line, before_cards, before_esc, repeat_candidate)
-                continue
+                event = TranscriptEvent(
+                    speaker=line.speaker,
+                    text=line.text,
+                    final=True,
+                    start_ms=max(sim_ms - line.duration_ms, 0),
+                    end_ms=sim_ms,
+                )
+                await session.on_transcript(event, t0_ms=t0)
+                if line.overlap_next_ms is not None:
+                    await clock.sleep(line.overlap_next_ms)
+                    pending_check = (
+                        idx,
+                        line,
+                        before_cards,
+                        before_esc,
+                        before_recs,
+                        repeat_candidate,
+                    )
+                    continue
 
-            await session.drain()
-            await session._call_state.drain()
-            if pending_check is not None:
-                p_idx, p_line, p_before_cards, p_before_esc, p_repeat = pending_check
-                p_new = [c for c in cards if c.seq == 0][p_before_cards:before_cards]
+                await session.drain()
+                await session._call_state.drain()
+                if pending_check is not None:
+                    flush_pending_check(
+                        pending=pending_check,
+                        end_cards=before_cards,
+                        end_esc=before_esc,
+                        end_recs=before_recs,
+                        report=report,
+                        scenario=scenario,
+                        session=session,
+                        playbook=playbook,
+                        tracker=tracker,
+                        cards=cards,
+                        scenario_records=scenario_records,
+                        llm_turn_records=llm_turn_records,
+                        providers_down=False,
+                    )
+                    pending_check = None
+
+                new_cards = [c for c in cards if c.seq == 0][before_cards:]
                 record_evaluated_turn(
                     report=report,
                     scenario=scenario,
-                    line=p_line,
-                    idx=p_idx,
+                    line=line,
+                    idx=idx,
                     session=session,
                     playbook=playbook,
                     tracker=tracker,
                     all_cards=cards,
-                    new_cards=p_new,
-                    escalations_delta=before_esc - p_before_esc,
-                    repeat_candidate=p_repeat,
+                    new_cards=new_cards,
+                    escalations_delta=len(escalations) - before_esc,
+                    repeat_candidate=repeat_candidate,
+                )
+                llm_turn_records.extend(
+                    r for r in scenario_records[before_recs:] if r.source in ("ai", "backup")
+                )
+
+            if pending_check is not None:
+                await session.drain()
+                await session._call_state.drain()
+                flush_pending_check(
+                    pending=pending_check,
+                    end_cards=len([c for c in cards if c.seq == 0]),
+                    end_esc=len(escalations),
+                    end_recs=len(scenario_records),
+                    report=report,
+                    scenario=scenario,
+                    session=session,
+                    playbook=playbook,
+                    tracker=tracker,
+                    cards=cards,
+                    scenario_records=scenario_records,
+                    llm_turn_records=llm_turn_records,
+                    providers_down=False,
                 )
                 pending_check = None
 
-            new_cards = [c for c in cards if c.seq == 0][before_cards:]
-            record_evaluated_turn(
+            await session.close()
+            report.call_ms += max(sim_ms, clock.now_ms() - started_at)
+            report.escalations += len(escalations)
+            finalise_scenario_telemetry(
                 report=report,
                 scenario=scenario,
-                line=line,
-                idx=idx,
                 session=session,
-                playbook=playbook,
-                tracker=tracker,
-                all_cards=cards,
-                new_cards=new_cards,
-                escalations_delta=len(escalations) - before_esc,
-                repeat_candidate=repeat_candidate,
+                scenario_records=scenario_records,
+                scenario_pw_records=scenario_pw_records,
+                llm_turn_records=llm_turn_records,
+                call_state_updates=call_state_updates,
+                providers_down=False,
             )
-            llm_turn_records.extend(
-                r for r in scenario_records[before_recs:] if r.source in ("ai", "backup")
-            )
+    finally:
+        await _close_pooled_adapters(client_pool)
 
-        await session.close()
-        report.call_ms += max(
-            sum(ln.gap_ms + ln.duration_ms for ln in scenario.lines),
-            clock.now_ms() - started_at,
-        )
-        report.escalations += len(escalations)
-        finalise_scenario_telemetry(
-            report=report,
-            scenario=scenario,
-            session=session,
-            scenario_records=scenario_records,
-            scenario_pw_records=scenario_pw_records,
-            llm_turn_records=llm_turn_records,
-            call_state_updates=call_state_updates,
-            providers_down=False,
-        )
-
-    populate_report_cost(report, effective_cfg, len(scenarios))
+    cost_cfg = seed_cfg if (force_fake and adapter_factory is None) else effective_cfg
+    populate_report_cost(report, cost_cfg, len(scenarios))
     return report
 
 
@@ -546,6 +638,17 @@ async def run_bakeoff(
             )
             continue
         stages = {**base_cfg.stages, "suggest": candidate.route}
+        if not force_fake and adapter_factory is None:
+            for aux_stage in ("call_state", "quality_judge", "context_merge"):
+                aux_route = stages.get(aux_stage)
+                if aux_route is not None and not has_credentials(aux_route, env):
+                    stages[aux_stage] = StageRoute(
+                        provider=candidate.route.provider,
+                        model=candidate.route.model,
+                        base_url=candidate.route.base_url,
+                        api_key_env=candidate.route.api_key_env,
+                        settings=dict(aux_route.settings),
+                    )
         cfg = RoutingConfig(stages=stages)
         rep = await replay_live(
             scenarios,
@@ -556,7 +659,13 @@ async def run_bakeoff(
             backup_disabled=("suggest_backup",),
             adapter_factory=adapter_factory,
         )
-        cost_usd = estimate_per_call_token_cost(rep, table, catalog, cfg, len(scenarios))
+        cost_usd = estimate_per_call_token_cost(
+            rep,
+            table,
+            catalog,
+            base_cfg if (force_fake and adapter_factory is None) else cfg,
+            len(scenarios),
+        )
         results.append(
             CandidateResult(
                 candidate=candidate,

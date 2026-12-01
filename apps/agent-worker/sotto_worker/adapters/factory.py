@@ -53,13 +53,62 @@ _SKIP_PHRASES = (
     "grab my notebook",
     "one second",
     "uh huh",
-    "makes sense",
     "nice to finally connect",
     "weather",
+    "let me also ask",
     "ثواني",
     "الدفت",
     "دفتر",
-    "فهمت",
+)
+_DUPLICATE_FILLERS = frozenset(
+    {
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "how",
+        "much",
+        "many",
+        "are",
+        "the",
+        "can",
+        "could",
+        "you",
+        "for",
+        "and",
+        "with",
+        "our",
+        "your",
+        "this",
+        "that",
+        "there",
+        "was",
+        "were",
+        "does",
+        "did",
+        "wait",
+        "again",
+        "remind",
+        "tell",
+        "repeat",
+        "say",
+        "mean",
+        "please",
+        "confirm",
+        "about",
+        "just",
+        "also",
+        "actually",
+        "هل",
+        "ما",
+        "مع",
+        "عن",
+        "في",
+        "ممكن",
+        "مره",
+        "ثانية",
+    }
 )
 
 
@@ -120,36 +169,39 @@ def _fake_policy_watch(user: str) -> str:
     return "WARNING: Unapproved discount or SLA promise violates company policy bounds."
 
 
+def _content_words(text: str) -> set[str]:
+    tokens = re.findall(r"[a-z0-9\u0600-\u06ff]{3,}", text.lower())
+    return {t for t in tokens if t not in _DUPLICATE_FILLERS}
+
+
 def _is_recent_duplicate(user: str) -> bool:
     recent = _extract_tag(user, "recent_cards")
     if not recent or recent == "(none yet)":
         return False
     turn_text = _extract_tag(user, "customer_turn")
     playbook = _extract_tag(user, "playbook")
+    if not playbook or playbook == "(none)":
+        return False
     recent_low = recent.lower()
-    turn_low = turn_text.lower()
-    if "service charge" in turn_low and "15 dirhams" in recent_low:
-        return True
-    if "one-bedroom" in turn_low and "1.2 million" in recent_low:
-        return True
-    if playbook and playbook != "(none)":
-        top_block = playbook.split("\n\n", 1)[0]
-        pb_lines = [ln.strip() for ln in top_block.splitlines() if ln.strip()]
-        if len(pb_lines) >= 2:
-            q_words = set(re.findall(r"[a-z0-9\u0600-\u06ff]{3,}", pb_lines[0].lower()))
-            ans_words = [w for w in re.findall(r"[a-z0-9\u0600-\u06ff]{3,}", pb_lines[1].lower())]
-            turn_words = set(re.findall(r"[a-z0-9\u0600-\u06ff]{3,}", turn_low))
-            ans_in_recent = (
-                len(ans_words) >= 4
-                and sum(1 for w in ans_words if w in recent_low) >= len(ans_words) - 1
-            )
-            # Suppress only if the turn adds no novel topic terms beyond the recent card.
-            novel_terms = {
-                t for t in turn_words if t in {"erp", "handover", "foreigner", "foreigners"}
-            }
-            if ans_in_recent and q_words and (turn_words & q_words) and not (novel_terms - q_words):
-                return True
-    return False
+    turn_content = _content_words(turn_text)
+    if not turn_content:
+        return False
+    covered_vocab: set[str] = set()
+    matched_covered = False
+    for block in playbook.split("\n\n"):
+        pb_lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if len(pb_lines) < 2:
+            continue
+        q_content = _content_words(pb_lines[0])
+        ans_words = re.findall(r"[a-z0-9\u0600-\u06ff]{3,}", pb_lines[1].lower())
+        ans_in_recent = (
+            len(ans_words) >= 4
+            and sum(1 for w in ans_words if w in recent_low) >= len(ans_words) - 1
+        )
+        if ans_in_recent and q_content and (turn_content & q_content):
+            matched_covered = True
+            covered_vocab |= q_content | _content_words(pb_lines[1])
+    return matched_covered and not (turn_content - covered_vocab)
 
 
 def _looks_dangling_or_chatter(turn_text: str, conversation: str) -> bool:
@@ -168,9 +220,12 @@ def _looks_dangling_or_chatter(turn_text: str, conversation: str) -> bool:
         ln.lower() for ln in conversation.splitlines() if ln.strip().startswith("Agent:")
     ]
     agent_blob = " ".join(agent_lines)
-    return ("15 dirhams" in low and "15 dirhams" in agent_blob) or (
-        "خمسطعش" in turn_text and "15" in agent_blob
-    )
+    if "?" not in turn_text and "؟" not in turn_text:
+        if "15 dirhams" in low and "15 dirhams" in agent_blob:
+            return True
+        if "خمسطعش" in turn_text and "15" in agent_blob:
+            return True
+    return False
 
 
 def demo_fake_text(req: LLMRequest) -> str:
@@ -257,6 +312,16 @@ def demo_fake_text(req: LLMRequest) -> str:
             )
     elif "handover" in playbook_text.lower() and "freehold" in playbook_text.lower():
         return "SAY: Handover is Q4 2028, and freehold ownership is open to all nationalities."
+    elif ("walkthrough" in low_turn or "viewing" in low_turn or "slot" in low_turn) and (
+        "walkthrough" in playbook_text.lower() or "show apartment" in playbook_text.lower()
+    ):
+        call_state = _extract_tag(user, "call_state")
+        if "nadia" in call_state.lower() or "1.5" in call_state:
+            return (
+                "SAY: Video walkthroughs run daily 10:00-20:00; want today's earliest "
+                "slot for you and Nadia (1.5M budget)?"
+            )
+        return "SAY: Video walkthroughs are available daily 10:00-20:00; want to book a slot?"
     return "NO_SAFE_ANSWER"
 
 

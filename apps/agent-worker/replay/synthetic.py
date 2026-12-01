@@ -311,8 +311,8 @@ class RecentCardTracker:
                     topic_id = hit.entry.id
             emitted_texts.append((norm, topic_id))
 
-        no_repeat_hit = not new_cards or not any(t in self._texts for t, _ in emitted_texts)
-        if repeat_candidate and no_repeat_hit:
+        suppressed = not any(c.type != "warning" for c in new_cards)
+        if repeat_candidate and suppressed:
             report.duplicate_suppressions += 1
 
         for norm, topic_id in emitted_texts:
@@ -355,7 +355,11 @@ def evaluate_turn(
     expected_lang = line.expect_language or scenario.expected_language
     if line.speaker == "customer" and expected_lang:
         report.sticky_language_checks += 1
-        resolved = session.language_for(line.text)
+        resolved = (
+            session.company.card_language
+            if session.company.card_language in ("en", "ar")
+            else session._sticky_language
+        )
         if resolved != expected_lang:
             report.sticky_language_failures += 1
             report.unmet_expectations.append(
@@ -425,6 +429,44 @@ def record_evaluated_turn(
     )
 
 
+def flush_pending_check(
+    *,
+    pending: tuple[int, ScriptLine, int, int, int, bool],
+    end_cards: int,
+    end_esc: int,
+    end_recs: int,
+    report: ReplayReport,
+    scenario: Scenario,
+    session: CallSession,
+    playbook: PlaybookIndex,
+    tracker: RecentCardTracker,
+    cards: Sequence[CardMessage],
+    scenario_records: Sequence[CardTimingRecord],
+    llm_turn_records: list[CardTimingRecord],
+    providers_down: bool = False,
+) -> None:
+    """Evaluate a deferred overlapped turn once the interrupting turn settles."""
+    p_idx, p_line, p_before_cards, p_before_esc, p_before_recs, p_repeat = pending
+    p_new = [c for c in cards if c.seq == 0][p_before_cards:end_cards]
+    record_evaluated_turn(
+        report=report,
+        scenario=scenario,
+        line=p_line,
+        idx=p_idx,
+        session=session,
+        playbook=playbook,
+        tracker=tracker,
+        all_cards=cards,
+        new_cards=p_new,
+        escalations_delta=end_esc - p_before_esc,
+        repeat_candidate=p_repeat,
+        providers_down=providers_down,
+    )
+    llm_turn_records.extend(
+        r for r in scenario_records[p_before_recs:end_recs] if r.source in ("ai", "backup")
+    )
+
+
 def finalise_scenario_telemetry(
     *,
     report: ReplayReport,
@@ -441,8 +483,7 @@ def finalise_scenario_telemetry(
     report.final_call_states[scenario.id] = session.call_state
     if scenario.verify_call_state and not providers_down:
         state_low = session.call_state.lower()
-        has_budget = "1.5" in state_low or "budget" in state_low
-        if not state_low or not has_budget or "nadia" not in state_low:
+        if not state_low or "1.5" not in state_low or "nadia" not in state_low:
             report.unmet_expectations.append(
                 f"{scenario.id}: <call_state> did not retain early budget/authority facts"
             )
@@ -565,16 +606,17 @@ async def replay_synthetic(
         llm_turn_records: list[CardTimingRecord] = []
         t = 0
         overlapped = False
-        pending_check: tuple[int, ScriptLine, int, int, bool] | None = None
+        pending_check: tuple[int, ScriptLine, int, int, int, bool] | None = None
 
         for idx, line in enumerate(scenario.lines):
             if overlapped:
                 t = clock.now_ms()
+                await clock.advance(profile.final_after_t0_ms)
                 overlapped = False
             else:
                 t += line.gap_ms + line.duration_ms
                 await clock.advance(max(t + profile.final_after_t0_ms - clock.now_ms(), 0))
-            before_cards = len({c.card_id for c in cards})
+            before_cards = len([c for c in cards if c.seq == 0])
             before_esc = len(escalations)
             before_recs = len(scenario_records)
             repeat_candidate = tracker.is_repeat_candidate(line, playbook)
@@ -591,26 +633,32 @@ async def replay_synthetic(
             if line.overlap_next_ms is not None:
                 await clock.advance(line.overlap_next_ms)
                 overlapped = True
-                pending_check = (idx, line, before_cards, before_esc, repeat_candidate)
+                pending_check = (
+                    idx,
+                    line,
+                    before_cards,
+                    before_esc,
+                    before_recs,
+                    repeat_candidate,
+                )
                 continue
 
             await clock.advance(6000)
             t = clock.now_ms() - profile.final_after_t0_ms
             if pending_check is not None:
-                p_idx, p_line, p_before_cards, p_before_esc, p_repeat = pending_check
-                p_new = [c for c in cards if c.seq == 0][p_before_cards:before_cards]
-                record_evaluated_turn(
+                flush_pending_check(
+                    pending=pending_check,
+                    end_cards=before_cards,
+                    end_esc=before_esc,
+                    end_recs=before_recs,
                     report=report,
                     scenario=scenario,
-                    line=p_line,
-                    idx=p_idx,
                     session=session,
                     playbook=playbook,
                     tracker=tracker,
-                    all_cards=cards,
-                    new_cards=p_new,
-                    escalations_delta=before_esc - p_before_esc,
-                    repeat_candidate=p_repeat,
+                    cards=cards,
+                    scenario_records=scenario_records,
+                    llm_turn_records=llm_turn_records,
                     providers_down=profile.providers_down,
                 )
                 pending_check = None
@@ -633,6 +681,26 @@ async def replay_synthetic(
             llm_turn_records.extend(
                 r for r in scenario_records[before_recs:] if r.source in ("ai", "backup")
             )
+
+        if pending_check is not None:
+            await clock.advance(6000)
+            t = clock.now_ms() - profile.final_after_t0_ms
+            flush_pending_check(
+                pending=pending_check,
+                end_cards=len([c for c in cards if c.seq == 0]),
+                end_esc=len(escalations),
+                end_recs=len(scenario_records),
+                report=report,
+                scenario=scenario,
+                session=session,
+                playbook=playbook,
+                tracker=tracker,
+                cards=cards,
+                scenario_records=scenario_records,
+                llm_turn_records=llm_turn_records,
+                providers_down=profile.providers_down,
+            )
+            pending_check = None
 
         await session.close()
         for stage, model in (
@@ -689,6 +757,13 @@ def check_line(
 ) -> None:
     """R4 (agent lines never trigger normal cards) and scripted expectation for one line."""
     expect = line.replay_expect()
+    if (
+        providers_down
+        and line.speaker == "customer"
+        and line.expect_replay == "no_card"
+        and line.expect == "any"
+    ):
+        expect = line.expect
     sources = {c.source for c in new_cards}
     non_warning = [c for c in new_cards if c.type != "warning"]
     if line.speaker == "agent" and non_warning:
@@ -733,6 +808,14 @@ def check_line(
     elif expect == "ai_or_holding":
         if not (sources & {"ai", "backup", "holding"}):
             report.unmet_expectations.append(f"{label} expected ai/holding, got {sorted(sources)}")
+        elif (
+            line.expect_escalations is not None
+            and not providers_down
+            and escalations_delta != line.expect_escalations
+        ):
+            report.unmet_expectations.append(
+                f"{label} expected {line.expect_escalations} esc, got {escalations_delta}"
+            )
     elif expect == "no_safe_answer":
         min_esc = line.expect_escalations if line.expect_escalations is not None else 1
         if "holding" not in sources or escalations_delta < min_esc:
