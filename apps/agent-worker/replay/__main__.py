@@ -1,29 +1,40 @@
-"""`pnpm replay`: R1 latency, R4 separation and expectations (P2.8).
+"""`pnpm replay`: R1 latency, R4 separation, C7 quality, anti-nonsense, cache, cost, and bake-off.
 
 - Golden calls (test-calls/*.json + audio outside git) need the audio replay with real STT,
   which is not built yet: if any exist this exits 1 rather than pretend.
 - Until then `--all` runs the SYNTHETIC replay over seed/demo/calls and gates on its results.
-- `--live` (`pnpm replay:live`, keys from the Mac's `.env`): checks the model IDs against each
-  provider's model list, then replays the demo calls through the real models (P2.3 smoke test).
+- `--live` (`pnpm replay:live`, keys from the Mac's `.env`): checks model IDs against each
+  provider's model list, then replays the demo calls (or `--bakeoff` / `--candidate` matrix)
+  through the real models.
 """
 
 import argparse
 import asyncio
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import httpx
 
-from replay.live import check_model_ids, format_checks, replay_live
+from replay.live import (
+    check_model_ids,
+    default_bakeoff_candidates,
+    format_bakeoff_summary,
+    format_checks,
+    parse_candidate,
+    replay_live,
+    run_bakeoff,
+)
 from replay.synthetic import LatencyProfile, format_report, replay_local_stub, replay_synthetic
 from sotto_worker.adapters.factory import has_credentials, key_env
 from sotto_worker.router import RoutingConfig
 from sotto_worker.runtime import DEMO, SEED
 from sotto_worker.scenarios import load_all
+from sotto_worker.server.catalog import Catalog
 
 DEFAULT_CALLS_DIR = Path(__file__).resolve().parents[3] / "test-calls"
+LIVE_FINAL_AFTER_T0_MS = 350  # simulated end-of-turn 250 + final STT 100 (ARCHITECTURE §4)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -34,11 +45,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--calls-dir", type=Path, default=DEFAULT_CALLS_DIR)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
-        "--live", action="store_true", help="real models from .env keys (P2.3 smoke test)"
+        "--live", action="store_true", help="real models from .env keys (P2.3 / Slice 8 bake-off)"
+    )
+    parser.add_argument(
+        "--bakeoff",
+        action="store_true",
+        help="with --live, compare default candidate suggest routes side-by-side",
+    )
+    parser.add_argument(
+        "--candidate",
+        action="append",
+        default=[],
+        help="candidate spec for --live bake-off: 'default', 'backup', or 'vendor:model[:k=v]'",
     )
     args = parser.parse_args(argv)
     if args.live:
-        return asyncio.run(run_live(os.environ))
+        return asyncio.run(run_live(os.environ, candidates=args.candidate, bakeoff=args.bakeoff))
 
     labels = sorted(args.calls_dir.glob("*.json"))
     if labels:
@@ -70,10 +92,12 @@ def main(argv: list[str] | None = None) -> int:
     return 0 if report.passed and outage_ok and local_stub.passed else 1
 
 
-LIVE_FINAL_AFTER_T0_MS = 350  # simulated end-of-turn 250 + final STT 100 (ARCHITECTURE §4)
-
-
-async def run_live(env: Mapping[str, str]) -> int:
+async def run_live(
+    env: Mapping[str, str],
+    *,
+    candidates: Sequence[str] = (),
+    bakeoff: bool = False,
+) -> int:
     config = RoutingConfig.load(SEED / "models" / "default.yaml")
     primary = config.stages["suggest"]
     if not has_credentials(primary, env):
@@ -86,9 +110,27 @@ async def run_live(env: Mapping[str, str]) -> int:
     if any(c.status not in ("ok", "no key") for c in checks):
         print("FAIL: fix the model IDs above before the live replay.")
         return 1
-    report = await replay_live(
-        load_all(DEMO / "calls"), env, final_after_t0_ms=LIVE_FINAL_AFTER_T0_MS
-    )
+
+    calls = load_all(DEMO / "calls")
+    if bakeoff or candidates:
+        catalog = Catalog.load(SEED / "models" / "providers.yaml")
+        specs = (
+            [parse_candidate(c, catalog, config) for c in candidates]
+            if candidates
+            else default_bakeoff_candidates(config, catalog)
+        )
+        results = await run_bakeoff(
+            calls,
+            env,
+            specs,
+            base_config=config,
+            final_after_t0_ms=LIVE_FINAL_AFTER_T0_MS,
+        )
+        print(format_bakeoff_summary(results))
+        ran = [res for res in results if not res.skipped_reason]
+        return 0 if ran and any(res.report.passed for res in ran) else 1
+
+    report = await replay_live(calls, env, final_after_t0_ms=LIVE_FINAL_AFTER_T0_MS)
     header = (
         "LIVE replay (scripted text calls, REAL models on a real clock, simulated end-of-turn "
         f"+ STT {LIVE_FINAL_AFTER_T0_MS} ms). A model-latency smoke test, not the golden-call "

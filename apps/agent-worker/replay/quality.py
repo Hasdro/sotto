@@ -101,13 +101,13 @@ def _stub_coherence(card_main: str, history: Sequence[str], turn_text: str) -> f
         score -= 1.0
     if any(m in card_main.casefold() for m in _FORMAL_MARKERS):
         score -= 0.75
-    # Reward contextual overlap with the customer turn or recent history
+    # Reward contextual overlap with the customer turn or history (min 3 chars catches CRM/API/ERP)
     context_tokens = {
         tok
         for line in (*history[-6:], turn_text)
-        for tok in re.findall(r"[a-zA-Z\u0600-\u06FF]{4,}", line.casefold())
+        for tok in re.findall(r"[a-zA-Z\u0600-\u06FF]{3,}", line.casefold())
     }
-    card_tokens = set(re.findall(r"[a-zA-Z\u0600-\u06FF]{4,}", card_main.casefold()))
+    card_tokens = set(re.findall(r"[a-zA-Z\u0600-\u06FF]{3,}", card_main.casefold()))
     if context_tokens and (context_tokens & card_tokens):
         score = min(5.0, score + 0.3)
     return round(max(1.0, min(5.0, score)), 2)

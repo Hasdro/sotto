@@ -1,10 +1,11 @@
-"""P2.3 live smoke test (`pnpm replay:live`): real models, real clock, keys from the Mac's `.env`.
+"""Live replay & multi-candidate bake-off (`pnpm replay:live`): real models, real clock.
 
-1. Model-ID check: every openai_compatible route in seed/models/default.yaml is looked up in its
-   provider's `GET {base_url}/models` list. Each platform key goes only to its own host (D-016).
-2. Live replay: the scripted demo calls run through the real pipeline and the real models on a
-   real clock. End-of-turn + final STT are still simulated (a fixed delay before t0 is fed), so
-   this is a model-latency smoke test, not the golden-call R1 gate (P2.8 with real audio).
+1. Model-ID check: each openai_compatible route is looked up in its provider's `/models` list.
+   Each platform key goes only to its own host (D-016).
+2. Live replay: scripted calls run through the real pipeline and configured/candidate models on a
+   real clock, reporting latency, C7 quality, SKIP accuracy, duplicate suppressions, turns 2..N
+   prefix-cache hit ratio, CallState updates, agent_policy_watch warnings, and USD/call token cost.
+3. Multi-candidate bake-off (`--bakeoff` / `--candidate`): compares 2-3 suggest routes side-by-side.
 """
 
 from __future__ import annotations
@@ -12,23 +13,48 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
-from replay.quality import judge_card_stub
-from replay.synthetic import ReplayReport, check_line, record_match
-from sotto_worker.adapters.factory import has_credentials, platform_key
-from sotto_worker.clock import RealClock
-from sotto_worker.contracts import TranscriptEvent
+from replay.cost import estimate_per_call_token_cost
+from replay.synthetic import (
+    PolicyFailureProxy,
+    RecentCardTracker,
+    ReplayReport,
+    apply_scenario_overrides,
+    finalise_scenario_telemetry,
+    populate_report_cost,
+    record_evaluated_turn,
+)
+from sotto_worker.adapters.factory import (
+    demo_fake_text,
+    has_credentials,
+    key_env,
+    make_llm,
+    platform_key,
+    preload_adapters,
+)
+from sotto_worker.clock import Clock, RealClock
+from sotto_worker.cloud.metering.prices import PriceTable
+from sotto_worker.contracts import (
+    LLMAdapter,
+    LLMChunk,
+    LLMRequest,
+    LLMUsage,
+    ModelCapabilities,
+    TranscriptEvent,
+)
 from sotto_worker.pipeline.session import CallSession, Escalation
 from sotto_worker.protocol import CardMessage
-from sotto_worker.router import RoutingConfig
-from sotto_worker.runtime import build_demo_runtime
-from sotto_worker.scenarios import Scenario
-from sotto_worker.telemetry import CardTimingRecord, summarise
+from sotto_worker.router import ModelRouter, RoutingConfig, StageRoute
+from sotto_worker.runtime import SEED, build_demo_runtime
+from sotto_worker.scenarios import Scenario, ScriptLine
+from sotto_worker.server.catalog import Catalog
+from sotto_worker.telemetry import CardTimingRecord
 
 WARM_TIMEOUT_S = 2.0
 
@@ -41,12 +67,99 @@ class ModelCheck:
     status: str  # "ok", "missing", "no key", or "HTTP <code>" / an error name
 
 
+@dataclass(frozen=True)
+class CandidateSpec:
+    """One suggest route candidate for multi-model bake-off comparison."""
+
+    label: str
+    route: StageRoute
+
+
+@dataclass(frozen=True)
+class CandidateResult:
+    """Outcome for one candidate in a bake-off run."""
+
+    candidate: CandidateSpec
+    report: ReplayReport
+    cost_per_call_usd: float | None
+    skipped_reason: str | None = None
+
+
+class _FakeLiveCacheLLM:
+    """Offline fake adapter for real-clock tests simulating turns 2..N prefix-cache hits."""
+
+    provider = "fake"
+
+    def __init__(self, clock: Clock, model: str = "demo-fake") -> None:
+        self.model = model
+        self.capabilities = ModelCapabilities(streaming=True, prompt_caching=True)
+        self._clock = clock
+        self._seen_prefixes: set[str] = set()
+        self.requests = 0
+        self.in_chars = 0
+        self.out_chars = 0
+
+    async def warm(self) -> None:
+        return None
+
+    async def stream(self, req: LLMRequest) -> AsyncIterator[LLMChunk]:
+        self.requests += 1
+        msg_chars = sum(len(m.content) for m in req.messages)
+        self.in_chars += len(req.system) + msg_chars
+        await self._clock.sleep(25)
+        text = demo_fake_text(req)
+        self.out_chars += len(text)
+        prefix = req.cacheable_prefix or req.system
+        sys_tok = max(1, len(prefix) // 4) if prefix else 0
+        usr_tok = max(1, (len(req.system) - len(prefix) + msg_chars) // 4)
+        total_prompt = sys_tok + usr_tok
+        cached = sys_tok if prefix and prefix in self._seen_prefixes else 0
+        if prefix:
+            self._seen_prefixes.add(prefix)
+        words = text.split(" ")
+        for i, word in enumerate(words):
+            if i:
+                await self._clock.sleep(5)
+            yield LLMChunk(text=word if i == 0 else f" {word}")
+        yield LLMChunk(
+            text="",
+            usage=LLMUsage(
+                prompt_tokens=total_prompt,
+                completion_tokens=max(1, len(words) * 2),
+                cached_tokens=cached,
+                cache_read_input_tokens=cached,
+                cache_creation_input_tokens=0 if cached else sys_tok,
+            ),
+        )
+
+
+class _UsageCountingAdapter:
+    """Wraps an adapter to record request and char counts alongside optional PolicyFailureProxy."""
+
+    def __init__(self, inner: LLMAdapter, stage_bucket: list[int]) -> None:
+        self._inner = inner
+        self._bucket = stage_bucket
+        self.provider = inner.provider
+        self.model = inner.model
+        self.capabilities = inner.capabilities
+
+    async def warm(self) -> None:
+        await self._inner.warm()
+
+    async def stream(self, req: LLMRequest) -> AsyncIterator[LLMChunk]:
+        self._bucket[0] += 1
+        self._bucket[1] += len(req.system) + sum(len(m.content) for m in req.messages)
+        async for chunk in self._inner.stream(req):
+            self._bucket[2] += len(chunk.text)
+            yield chunk
+
+
 async def _list_ids(client: httpx.AsyncClient, base_url: str, key: str | None) -> set[str]:
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     response = await client.get(base_url.rstrip("/") + "/models", headers=headers, timeout=15)
     response.raise_for_status()
     ids = {str(item.get("id", "")) for item in response.json().get("data", [])}
-    return {i.removeprefix("models/") for i in ids}  # Gemini lists "models/<id>"
+    return {i.removeprefix("models/") for i in ids}  # Strip provider namespace prefix
 
 
 async def check_model_ids(
@@ -82,23 +195,192 @@ def format_checks(results: Sequence[ModelCheck]) -> str:
     return "\n".join(lines)
 
 
+def _coerce_setting(key: str, raw: str) -> Any:
+    if key in ("max_tokens", "first_token_ms"):
+        return int(raw)
+    if key == "temperature":
+        return float(raw)
+    return raw
+
+
+def parse_candidate(spec: str, catalog: Catalog, default_routing: RoutingConfig) -> CandidateSpec:
+    """Parse `--candidate` spec: 'default', 'backup', or '<vendor>:<model>[:k=v...]'."""
+    cleaned = spec.strip()
+    if cleaned == "default":
+        route = default_routing.stages["suggest"]
+        return CandidateSpec(label=f"default/{route.model}", route=route)
+    if cleaned == "backup":
+        route = default_routing.stages["suggest_backup"]
+        return CandidateSpec(label=f"backup/{route.model}", route=route)
+    parts = cleaned.split(":")
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        raise ValueError(
+            f"invalid candidate {spec!r}; expected 'default', 'backup', or 'vendor:model[:k=v]'"
+        )
+    vendor_id, model = parts[0], parts[1]
+    if vendor_id == "fake":
+        route = StageRoute(provider="fake", model=model)
+        return CandidateSpec(label=f"fake/{model}", route=route)
+    provider = catalog.providers.get(vendor_id)
+    if provider is None or provider.kind != "llm":
+        raise ValueError(f"unknown LLM vendor {vendor_id!r} in candidate {spec!r}")
+    base_route = provider.route
+    settings = dict(base_route.get("settings") or {})
+    first_token_ms = default_routing.stages["suggest"].first_token_ms
+    for kv in parts[2:]:
+        if "=" not in kv:
+            raise ValueError(f"invalid setting {kv!r} in candidate {spec!r}; expected key=value")
+        k, v = kv.split("=", 1)
+        if k == "first_token_ms":
+            first_token_ms = int(v)
+        else:
+            settings[k] = _coerce_setting(k, v)
+    route = StageRoute(
+        provider=str(base_route["provider"]),
+        model=model,
+        base_url=base_route.get("base_url"),
+        api_key_env=base_route.get("api_key_env"),
+        first_token_ms=first_token_ms,
+        settings=settings,
+    )
+    effort = settings.get("reasoning_effort")
+    suffix = f" ({effort})" if effort is not None else ""
+    return CandidateSpec(label=f"{vendor_id}/{model}{suffix}", route=route)
+
+
+def default_bakeoff_candidates(
+    seed_routing: RoutingConfig, catalog: Catalog
+) -> list[CandidateSpec]:
+    """Build 2-3 fast candidate suggest routes directly from seed YAML config & catalog."""
+    candidates: list[CandidateSpec] = []
+    seen: set[tuple[str, str, str | None, tuple[tuple[str, Any], ...]]] = set()
+
+    def _add(label: str, route: StageRoute) -> None:
+        key = (
+            route.provider,
+            route.model,
+            route.base_url,
+            tuple(sorted(route.settings.items())),
+        )
+        if key not in seen:
+            seen.add(key)
+            candidates.append(CandidateSpec(label=label, route=route))
+
+    suggest = seed_routing.stages.get("suggest")
+    if suggest is not None:
+        eff = suggest.settings.get("reasoning_effort")
+        _add(f"suggest/{suggest.model}" + (f" ({eff})" if eff else ""), suggest)
+    backup = seed_routing.stages.get("suggest_backup")
+    if backup is not None:
+        eff = backup.settings.get("reasoning_effort")
+        _add(f"backup/{backup.model}" + (f" ({eff})" if eff else ""), backup)
+
+    for vendor_id in ("groq", "gemini"):
+        entry = catalog.providers.get(vendor_id)
+        if entry is None:
+            continue
+        base_settings = dict(entry.route.get("settings") or {})
+        eff = base_settings.get("reasoning_effort")
+        for model in entry.models:
+            if len(candidates) >= 3:
+                return candidates
+            route = StageRoute(
+                provider=str(entry.route["provider"]),
+                model=model,
+                base_url=entry.route.get("base_url"),
+                api_key_env=entry.route.get("api_key_env"),
+                first_token_ms=suggest.first_token_ms if suggest else None,
+                settings=dict(base_settings),
+            )
+            _add(f"{vendor_id}/{model}" + (f" ({eff})" if eff else ""), route)
+    return candidates
+
+
+def _build_fake_routing(base_cfg: RoutingConfig) -> RoutingConfig:
+    stages = dict(base_cfg.stages)
+    for stage_name in ("suggest", "call_state", "quality_judge", "context_merge"):
+        orig = stages.get(stage_name)
+        stages[stage_name] = StageRoute(
+            provider="fake",
+            model=f"demo-fake-{stage_name}",
+            first_token_ms=orig.first_token_ms if orig else None,
+            settings=dict(orig.settings) if orig else {},
+        )
+    stages.pop("suggest_backup", None)
+    return RoutingConfig(stages=stages)
+
+
 async def replay_live(
     scenarios: Sequence[Scenario],
     env: Mapping[str, str],
     *,
     final_after_t0_ms: int = 350,
     force_fake: bool = False,
+    config: RoutingConfig | None = None,
+    backup_disabled: Sequence[str] = (),
+    adapter_factory: Callable[[StageRoute, Clock, Mapping[str, str]], LLMAdapter] | None = None,
 ) -> ReplayReport:
-    """Each line: wait the simulated end-of-turn + STT delay, feed the final transcript with
-    t0 = when the speaker stopped, then wait until that turn is fully done (card, backup race,
-    holding line or late answer) before the next line, so turns never overlap."""
+    """Replay scripted calls through real or injected adapters on a real clock."""
     clock = RealClock()
     report = ReplayReport()
+    seed_cfg = config or RoutingConfig.load(SEED / "models" / "default.yaml")
+    effective_cfg = (
+        _build_fake_routing(seed_cfg) if (force_fake and adapter_factory is None) else seed_cfg
+    )
+
+    if not force_fake and adapter_factory is None:
+        preload_adapters(effective_cfg)
+
     for scenario in scenarios:
-        runtime = build_demo_runtime(clock, env, force_fake=force_fake)
+        base = build_demo_runtime(
+            clock,
+            env,
+            force_fake=force_fake and adapter_factory is None,
+            config=effective_cfg,
+        )
+        company, playbook = apply_scenario_overrides(
+            base, scenario, backup_disabled=backup_disabled
+        )
+        pw_proxies: list[PolicyFailureProxy] = []
+
+        def _make_stage_adapter(
+            route: StageRoute,
+            *,
+            _base_env: Mapping[str, str] = env,
+            _proxies: list[PolicyFailureProxy] = pw_proxies,
+        ) -> LLMAdapter:
+            if adapter_factory is not None:
+                inner = adapter_factory(route, clock, _base_env)
+            elif route.provider == "fake":
+                inner = _FakeLiveCacheLLM(clock, route.model)
+            else:
+                inner = make_llm(route, clock=clock, env=_base_env)
+            if route == effective_cfg.stages.get("quality_judge"):
+                proxy = PolicyFailureProxy(inner)
+                _proxies.append(proxy)
+                return proxy
+            return inner
+
+        def _tracked_factory(
+            route: StageRoute,
+            *,
+            _eff: RoutingConfig = effective_cfg,
+            _mk: Callable[[StageRoute], LLMAdapter] = _make_stage_adapter,
+        ) -> LLMAdapter:
+            stage_name = "suggest"
+            for name, cfg_route in _eff.stages.items():
+                if cfg_route == route:
+                    stage_name = name
+                    break
+            bucket = report.llm_usage.setdefault(stage_name, [0, 0, 0])
+            return _UsageCountingAdapter(_mk(route), bucket)
+
+        router = ModelRouter(effective_cfg, _tracked_factory, clock)
         cards: list[CardMessage] = []
-        records: list[CardTimingRecord] = []
+        scenario_records: list[CardTimingRecord] = []
+        scenario_pw_records: list[CardTimingRecord] = []
         escalations: list[Escalation] = []
+        call_state_updates = 0
 
         async def on_card(card: CardMessage, sink: list[CardMessage] = cards) -> None:
             sink.append(card)
@@ -106,54 +388,211 @@ async def replay_live(
         async def on_escalation(e: Escalation, sink: list[Escalation] = escalations) -> None:
             sink.append(e)
 
+        def on_timing(
+            rec: CardTimingRecord,
+            cust_sink: list[CardTimingRecord] = scenario_records,
+            pw_sink: list[CardTimingRecord] = scenario_pw_records,
+        ) -> None:
+            if rec.turn_kind == "agent_policy_watch":
+                pw_sink.append(rec)
+            else:
+                cust_sink.append(rec)
+
+        async def on_call_state(_state: str) -> None:
+            nonlocal call_state_updates
+            call_state_updates += 1
+
         session = CallSession(
             call_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"sotto-live:{scenario.id}")),
-            company=runtime.company,
-            router=runtime.router,
-            prompts=runtime.prompts,
-            playbook=runtime.playbook,
+            company=company,
+            router=router,
+            prompts=base.prompts,
+            playbook=playbook,
             clock=clock,
             on_card=on_card,
             on_escalation=on_escalation,
-            on_timing=records.append,
+            on_timing=on_timing,
+            context_brief=scenario.context_brief,
+            game_plan=scenario.game_plan,
+            on_call_state=on_call_state,
         )
-        # Call start, as the demo server and the Phase 4 worker do: open the model connections
-        # (TLS, HTTP/2) before the first customer turn, so it doesn't pay connection setup.
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(session.warm(), WARM_TIMEOUT_S)
+
+        tracker = RecentCardTracker()
+        llm_turn_records: list[CardTimingRecord] = []
+        overlapped = False
+        pending_check: tuple[int, ScriptLine, int, int, bool] | None = None
+        started_at = clock.now_ms()
+
         for idx, line in enumerate(scenario.lines):
-            t0 = clock.now_ms()
-            await clock.sleep(final_after_t0_ms)
-            before = len([c for c in cards if c.seq == 0])
+            if overlapped:
+                t0 = clock.now_ms()
+                overlapped = False
+            else:
+                t0 = clock.now_ms()
+                await clock.sleep(final_after_t0_ms)
+
+            before_cards = len([c for c in cards if c.seq == 0])
+            before_esc = len(escalations)
+            before_recs = len(scenario_records)
+            repeat_candidate = tracker.is_repeat_candidate(line, playbook)
+            if line.simulate_policy_watch_failure:
+                # Ensure the quality_judge adapter exists & is armed to fail this turn
+                qj_route = effective_cfg.stages.get("quality_judge")
+                if qj_route is not None and not pw_proxies:
+                    router.adapter_for("quality_judge", company.routing())
+                for proxy in pw_proxies:
+                    proxy.fail_next = True
+
             event = TranscriptEvent(
                 speaker=line.speaker,
                 text=line.text,
                 final=True,
-                start_ms=t0 - line.duration_ms,
+                start_ms=max(t0 - line.duration_ms, 0),
                 end_ms=t0,
             )
             await session.on_transcript(event, t0_ms=t0)
+            if line.overlap_next_ms is not None:
+                await clock.sleep(line.overlap_next_ms)
+                overlapped = True
+                pending_check = (idx, line, before_cards, before_esc, repeat_candidate)
+                continue
+
             await session.drain()
-            new_cards = [c for c in cards if c.seq == 0][before:]
-            check_line(report, scenario, line, new_cards)
-            record_match(report, runtime.playbook, line, new_cards)
-            if line.speaker == "customer":
-                history_lines = [f"{ln.speaker}: {ln.text}" for ln in scenario.lines[: idx + 1]]
-                for nc in new_cards:
-                    if nc.source in ("ai", "backup"):
-                        full_text = "".join(c.delta for c in cards if c.card_id == nc.card_id)
-                        report.quality.scores.append(
-                            judge_card_stub(
-                                card_id=nc.card_id,
-                                card_text=full_text,
-                                turn_text=line.text,
-                                history=history_lines,
-                            )
-                        )
+            await session._call_state.drain()
+            if pending_check is not None:
+                p_idx, p_line, p_before_cards, p_before_esc, p_repeat = pending_check
+                p_new = [c for c in cards if c.seq == 0][p_before_cards:before_cards]
+                record_evaluated_turn(
+                    report=report,
+                    scenario=scenario,
+                    line=p_line,
+                    idx=p_idx,
+                    session=session,
+                    playbook=playbook,
+                    tracker=tracker,
+                    all_cards=cards,
+                    new_cards=p_new,
+                    escalations_delta=before_esc - p_before_esc,
+                    repeat_candidate=p_repeat,
+                )
+                pending_check = None
+
+            new_cards = [c for c in cards if c.seq == 0][before_cards:]
+            record_evaluated_turn(
+                report=report,
+                scenario=scenario,
+                line=line,
+                idx=idx,
+                session=session,
+                playbook=playbook,
+                tracker=tracker,
+                all_cards=cards,
+                new_cards=new_cards,
+                escalations_delta=len(escalations) - before_esc,
+                repeat_candidate=repeat_candidate,
+            )
+            llm_turn_records.extend(
+                r for r in scenario_records[before_recs:] if r.source in ("ai", "backup")
+            )
+
         await session.close()
-        report.cards += len(records)
+        report.call_ms += max(
+            sum(ln.gap_ms + ln.duration_ms for ln in scenario.lines),
+            clock.now_ms() - started_at,
+        )
         report.escalations += len(escalations)
-        report.records += records
-        if records:
-            report.per_call[scenario.id] = summarise(records)
+        finalise_scenario_telemetry(
+            report=report,
+            scenario=scenario,
+            session=session,
+            scenario_records=scenario_records,
+            scenario_pw_records=scenario_pw_records,
+            llm_turn_records=llm_turn_records,
+            call_state_updates=call_state_updates,
+            providers_down=False,
+        )
+
+    populate_report_cost(report, effective_cfg, len(scenarios))
     return report
+
+
+async def run_bakeoff(
+    scenarios: Sequence[Scenario],
+    env: Mapping[str, str],
+    candidates: Sequence[CandidateSpec],
+    *,
+    base_config: RoutingConfig | None = None,
+    final_after_t0_ms: int = 350,
+    force_fake: bool = False,
+    adapter_factory: Callable[[StageRoute, Clock, Mapping[str, str]], LLMAdapter] | None = None,
+) -> list[CandidateResult]:
+    """Run all candidate suggest routes over the same scenarios and return comparison results."""
+    base_cfg = base_config or RoutingConfig.load(SEED / "models" / "default.yaml")
+    table = PriceTable.load()
+    catalog = Catalog.load(SEED / "models" / "providers.yaml")
+    results: list[CandidateResult] = []
+    for candidate in candidates:
+        if not force_fake and adapter_factory is None and not has_credentials(candidate.route, env):
+            missing = key_env(candidate.route) or "credentials"
+            results.append(
+                CandidateResult(
+                    candidate=candidate,
+                    report=ReplayReport(),
+                    cost_per_call_usd=None,
+                    skipped_reason=f"missing {missing}",
+                )
+            )
+            continue
+        stages = {**base_cfg.stages, "suggest": candidate.route}
+        cfg = RoutingConfig(stages=stages)
+        rep = await replay_live(
+            scenarios,
+            env,
+            final_after_t0_ms=final_after_t0_ms,
+            force_fake=force_fake,
+            config=cfg,
+            backup_disabled=("suggest_backup",),
+            adapter_factory=adapter_factory,
+        )
+        cost_usd = estimate_per_call_token_cost(rep, table, catalog, cfg, len(scenarios))
+        results.append(
+            CandidateResult(
+                candidate=candidate,
+                report=rep,
+                cost_per_call_usd=cost_usd,
+            )
+        )
+    return results
+
+
+def format_bakeoff_summary(results: Sequence[CandidateResult]) -> str:
+    """Format a multi-candidate comparison table across all Slice 8 gate metrics."""
+    lines = [
+        "Bake-off comparison (each candidate tested standalone without suggest_backup):",
+        "",
+        f"{'candidate':<34}{'p50 ms':>8}{'p95 ms':>8}{'C7':>12}{'SKIP%':>8}"
+        f"{'cache%':>8}{'USD/call':>12}  status",
+    ]
+    for item in results:
+        if item.skipped_reason:
+            lines.append(
+                f"{item.candidate.label:<34}{'-':>8}{'-':>8}{'-':>12}{'-':>8}"
+                f"{'-':>8}{'-':>12}  SKIPPED ({item.skipped_reason})"
+            )
+            continue
+        r = item.report
+        s = r.summary if r.records else None
+        p50 = str(s.p50_ms) if s else "-"
+        p95 = str(s.p95_ms) if s else "-"
+        c7 = f"{r.quality.pass_rate * 100:.0f}%/{r.quality.mean_coherence:.1f}"
+        skip = f"{r.skip_accuracy * 100:.0f}%"
+        cache = f"{r.cache_hit_ratio_2_plus * 100:.0f}%"
+        cost = f"${item.cost_per_call_usd:.5f}" if item.cost_per_call_usd is not None else "n/a"
+        status = "PASS" if r.passed else "FAIL"
+        lines.append(
+            f"{item.candidate.label:<34}{p50:>8}{p95:>8}{c7:>12}{skip:>8}"
+            f"{cache:>8}{cost:>12}  {status}"
+        )
+    return "\n".join(lines)
