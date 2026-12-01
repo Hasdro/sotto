@@ -49,14 +49,14 @@ describe("playbook", () => {
     follow_up: "",
     tags,
   });
-  // Six alike entries: a question naming all six keywords scores ≈ 0.40 against each — below the
-  // 0.42 bar, so no playbook card — and on equal scores the first three are the three nearest.
+  // Six alike entries: a question naming all six keywords scores well below 0.72 against each —
+  // so no playbook card — and on equal scores the first three are the three nearest.
   const SIX = [
     entry("deposit", "Deposit terms?", "Ten percent on booking.", ["deposit"]),
     entry("cards", "Card terms?", "Visa, Mastercard and Amex.", ["card"]),
     entry("due", "Instalment terms?", "On the first of each month.", ["instalment"]),
-    entry("gym", "Gym terms?", "Yes, on the roof.", ["gym"]),
-    entry("pool", "Pool terms?", "Yes, heated.", ["pool"]),
+    entry("gym", "Gym terms?", "Rooftop access included.", ["gym"]),
+    entry("pool", "Pool terms?", "Heated year round.", ["pool"]),
     entry("parking", "Parking terms?", "One covered space.", ["parking"]),
   ];
   const ASK = "Deposit by card, instalments, and do the gym, pool and parking cost extra?";
@@ -1193,9 +1193,10 @@ describe("Learned instructions (R11, D-034)", () => {
       onEscalation: (e) => esc1.push(e),
       onTiming: () => {},
     });
+    const t1Start = realClock.now();
     s1.onTranscript(
       { speaker: "customer", text: "Do you allow pets?", final: true, start_ms: 0, end_ms: 500 },
-      500,
+      t1Start,
     );
     await pass(200);
     s1.onTranscript(
@@ -1206,7 +1207,7 @@ describe("Learned instructions (R11, D-034)", () => {
         start_ms: 600,
         end_ms: 700,
       },
-      700,
+      realClock.now(),
     );
     await pass(6000);
     await s1.drain();
@@ -1251,7 +1252,7 @@ describe("Learned instructions (R11, D-034)", () => {
     });
     s2.onTranscript(
       { speaker: "customer", text: "Do you allow pets?", final: true, start_ms: 0, end_ms: 500 },
-      500,
+      realClock.now(),
     );
     await pass(1500);
     expect(cards2.map((c) => c.type)).toContain("holding");
@@ -1263,7 +1264,7 @@ describe("Learned instructions (R11, D-034)", () => {
         start_ms: 1600,
         end_ms: 2000,
       },
-      2000,
+      realClock.now(),
     );
     await pass(6000);
     await s2.drain();
@@ -1306,7 +1307,7 @@ describe("Learned instructions (R11, D-034)", () => {
     });
     s3.onTranscript(
       { speaker: "customer", text: "Do you allow pets?", final: true, start_ms: 0, end_ms: 500 },
-      500,
+      realClock.now(),
     );
     await pass(50);
     s3.onTranscript(
@@ -1317,13 +1318,19 @@ describe("Learned instructions (R11, D-034)", () => {
         start_ms: 550,
         end_ms: 600,
       },
-      600,
+      realClock.now(),
     );
     await pass(1000);
     await s3.drain();
     expect(cards3.filter((c) => c.done)).toHaveLength(2);
-    expect(cards3.map((c) => c.delta).join("")).toContain("First streaming card.");
-    expect(cards3.map((c) => c.delta).join("")).toContain("Second card.");
+    const byCard = [...new Set(cards3.map((c) => c.card_id))].map((id) =>
+      cards3
+        .filter((c) => c.card_id === id)
+        .map((c) => c.delta)
+        .join(""),
+    );
+    expect(byCard).toContain("First streaming card.");
+    expect(byCard).toContain("Second card.");
   });
 
   it("enforces Contextual Bypass Gate (blocks objections, repeats, and say=false) and context_sources toggles", async () => {

@@ -145,7 +145,6 @@ export type SessionDeps = {
   policyWatchPrompt?: PromptRecord | undefined;
   /** C5 / Slice 4: toggle background CallStateUpdater (defaults to true). */
   callStateEnabled?: boolean | undefined;
-  callStateEnabled?: boolean | undefined;
   /** C5 / Slice 4: notified whenever background CallStateUpdater finishes an update. */
   onCallState?: ((state: string) => unknown) | undefined;
   /** Slice 3: pluggable context envelope or direct call_context brief. */

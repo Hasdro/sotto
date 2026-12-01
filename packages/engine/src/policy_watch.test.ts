@@ -5,7 +5,6 @@ import fixture from "./__tests__/bundle.json" with { type: "json" };
 import { buildRuntime, type CallSummary, LocalCall } from "./call.ts";
 import { PlaybookIndex } from "./playbook.ts";
 import {
-  AgentPolicyWatcher,
   compilePolicyRules,
   POLICY_WATCH_TIMEOUT_MS,
   scanStage1,
@@ -330,21 +329,21 @@ describe("agent_policy_watch (D-139, Slice 5)", () => {
       },
       keys: {},
     });
-    let summary: CallSummary | null = null;
+    const summaryBox: { current: CallSummary | null } = { current: null };
     const msgs: { type: string; card?: CardMessage }[] = [];
     const call = new LocalCall({
       runtime: rt,
       send: (m) => msgs.push(m as { type: string; card?: CardMessage }),
       onEnded: (s) => {
-        summary = s;
+        summaryBox.current = s;
       },
     });
     call.begin();
     call.say("agent", "We guarantee custom SLA credits if downtime happens.");
     await call.end();
     expect(msgs.some((m) => m.type === "card" && m.card?.type === "warning")).toBe(true);
-    expect(summary?.cards).toBe(0);
-    expect(summary?.p50_ms).toBeNull();
-    expect(summary?.p95_ms).toBeNull();
+    expect(summaryBox.current?.cards).toBe(0);
+    expect(summaryBox.current?.p50_ms).toBeNull();
+    expect(summaryBox.current?.p95_ms).toBeNull();
   });
 });

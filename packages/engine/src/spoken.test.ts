@@ -108,7 +108,9 @@ describe("configurable bilingual VAD & midThought (Slice 5)", () => {
     vi.useFakeTimers({
       toFake: ["setTimeout", "clearTimeout", "performance", "Date"],
     });
-    let sock: (SocketLike & { emit: (m: unknown) => void; open: () => void }) | null = null;
+    const sockRef: {
+      current: (SocketLike & { emit: (m: unknown) => void; open: () => void }) | null;
+    } = { current: null };
     const turns: string[] = [];
     const cfg: EngineConfig = {
       ...(bundle.engine_config as EngineConfig),
@@ -148,26 +150,29 @@ describe("configurable bilingual VAD & midThought (Slice 5)", () => {
             s.onopen?.({});
           },
         };
-        sock = s;
+        sockRef.current = s;
         return s;
       },
     });
     await audio.start();
-    sock?.open();
+    sockRef.current?.open();
     for (const f of [...toneFrames(400), ...silenceFrames(360)]) {
       audio.push(f.buffer as ArrayBuffer);
     }
-    sock?.emit({
+    sockRef.current?.emit({
       type: "Turn",
       transcript: "أبي الباقة عشان",
       end_of_turn: true,
       turn_is_formatted: true,
       words: [{ start: 0, end: 300 }],
     });
-    // Mid-thought hold (650 - 350 = 300 ms) keeps turn open past 200 ms, then releases after 350 ms.
-    await vi.advanceTimersByTimeAsync(200);
+    // Without sentence-ending punctuation, TAIL_WAIT_MS (400 ms) runs before mid-thought hold
+    // (650 - 350 = 300 ms), keeping the turn open past 600 ms and releasing at 700 ms.
+    await vi.advanceTimersByTimeAsync(400);
     expect(turns).toEqual([]);
     await vi.advanceTimersByTimeAsync(200);
+    expect(turns).toEqual([]);
+    await vi.advanceTimersByTimeAsync(150);
     expect(turns).toEqual(["أبي الباقة عشان"]);
     await audio.stop();
   });

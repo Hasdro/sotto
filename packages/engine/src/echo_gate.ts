@@ -36,11 +36,14 @@ export class EchoGate {
   }
 
   isEcho(segment: { startMs: number; endMs: number; text: string }): boolean {
-    const length = Math.max(segment.endMs - segment.startMs, 1);
+    const sStart = Math.min(segment.startMs, segment.endMs);
+    const sEnd = Math.max(segment.startMs, segment.endMs);
+    const length = Math.max(sEnd - sStart, 1);
     const words = wordSet(segment.text);
     for (const a of this.agentSegments) {
-      const overlap =
-        Math.min(segment.endMs, a.endMs + this.delayMs) - Math.max(segment.startMs, a.startMs);
+      const aStart = Math.min(a.startMs, a.endMs);
+      const aEnd = Math.max(a.startMs, a.endMs);
+      const overlap = Math.min(sEnd, aEnd + this.delayMs) - Math.max(sStart, aStart);
       if (overlap <= 0) continue;
       if (overlap / length >= this.overlapRatio) return true;
       if (a.text && words.size > 0) {

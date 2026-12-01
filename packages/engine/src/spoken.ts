@@ -391,7 +391,7 @@ export class CustomerAudio {
       }
     } else if (change === "end") {
       const end = now - this.completeSilenceMs;
-      const start = this.speechStart ?? end;
+      const start = Math.min(this.speechStart ?? end, end - this.vad.speechMs);
       this.closing = [start, end, this.streamMs - this.completeSilenceMs];
       try {
         this.stt?.finalize();
