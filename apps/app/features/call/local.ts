@@ -7,6 +7,7 @@ import {
   buildRuntime,
   type CallBundle,
   type CallSummary,
+  ContextEnvelope,
   LocalCallBridge,
   reviewCall,
   type SttToken,
@@ -31,7 +32,9 @@ import {
   attachedCallName,
   attachedContact,
   attachedGamePlanText,
+  buildContextSources,
   saveBriefFor,
+  subscribeAttached,
 } from "../crm/attached";
 import { stateOf } from "../flags/catalog";
 import { learnAfterCall } from "../learning/learn";
@@ -63,6 +66,20 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     undefined,
     fetchFn,
   );
+  const envelope = new ContextEnvelope({
+    company: runtime.company,
+    engineConfig: bundle.engine_config,
+    sources: buildContextSources({ engineConfig: bundle.engine_config }),
+  });
+  const syncEnvelope = () => {
+    for (const id of ["crm:zoho", "agent_note", "prior_calls"] as const) {
+      envelope.remove(id);
+    }
+    for (const src of buildContextSources({ engineConfig: bundle.engine_config })) {
+      envelope.upsert(src);
+    }
+  };
+  const unsubscribeAttached = subscribeAttached(syncEnvelope);
 
   const emit = (raw: DemoServerMessage) => {
     let msg: DemoServerMessage;
@@ -214,6 +231,8 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
       }).catch((err) => console.warn("[engine] escalation not sent", err));
     },
     onEnded: ended,
+    onCallState: (callState) => handlers.onCallState?.(callState),
+    contextEnvelope: envelope,
     crmBrief: attachedBriefText, // R10: the record the agent attached in the context rail
     gamePlan: attachedGamePlanText, // B2: saved prep game plan for the live suggest prompt
   });
@@ -235,7 +254,10 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
         return false;
       }
       // Set before the engine sees the start, so its first messages already know.
-      if (parsed.data.type === "start") setPracticeRun(isPracticeId(parsed.data.scenario_id));
+      if (parsed.data.type === "start") {
+        syncEnvelope();
+        setPracticeRun(isPracticeId(parsed.data.scenario_id));
+      }
       bridge.handle(parsed.data);
       return true;
     },
@@ -249,6 +271,7 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
       stop: () => bridge.agentStop(),
     },
     close() {
+      unsubscribeAttached();
       setCallLive(false);
       bridge.close();
     },

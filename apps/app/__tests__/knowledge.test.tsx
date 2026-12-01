@@ -1,58 +1,352 @@
-/** Settings → AI knowledge (owner, 22 Oct): admins write what the AI must know; it saves to the
- * company's settings; other roles never see it. */
+import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import { UIProvider } from "@sotto/ui";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
-import { Knowledge } from "../features/settings/Knowledge";
-import { LocaleProvider } from "../lib/locale";
-import { api } from "../lib/server";
+import type { ReactElement } from "react";
 
-let mockRole = "admin";
-jest.mock("../lib/useCloud", () => ({
-  useCloud: () => ({ status: "signed_in", me: { user: { id: "u1", role: mockRole } } }),
-}));
-jest.mock("../lib/server", () => ({ api: jest.fn() }));
+const mockPush = jest.fn();
+const mockRefreshCloud = jest.fn(async () => undefined);
+const mockCloudApi = jest.fn();
+const mockBootstrapMaterial = jest.fn();
+const mockBuildRuntime = jest.fn();
 
-const wrap = () =>
-  render(
-    <LocaleProvider>
-      <UIProvider direction="ltr">
-        <Knowledge />
-      </UIProvider>
-    </LocaleProvider>,
-  );
+let mockScheme: "light" | "dark" = "light";
+let mockLocale: "en" | "ar" = "en";
+let mockViewportWidth = 1280;
 
-describe("AI knowledge", () => {
-  beforeEach(() => {
-    mockRole = "admin";
-    jest.mocked(api).mockReset();
-    jest
-      .mocked(api)
-      .mockImplementation(async (_p: string, init?: { method?: string; body?: unknown }) => ({
-        settings: {
-          context:
-            init?.method === "PUT" ? (init.body as { context: string }).context : "We sell solar.",
+function makeMockCloudState() {
+  return {
+    status: "signed_in" as const,
+    me: {
+      user: { id: "u1", email: "admin@acme.com", name: "Admin", role: "admin" as const },
+      company: {
+        id: "c1",
+        name: "Acme",
+        plan: "pro",
+        status: "active" as const,
+        days_left: null,
+        seats: 10,
+        seats_used: 3,
+        minutes_month: 1000,
+        minutes_used: 100,
+        can_call: true,
+        blocked_reason: null,
+      },
+      features: { ai_knowledge: true, playbook_bootstrap: true },
+    },
+    bundle: {
+      user: { id: "u1", email: "admin@acme.com", name: "Admin", role: "admin" as const },
+      company: {
+        id: "c1",
+        name: "Acme",
+        context: "",
+        ai_knowledge: true,
+        company_dna: "",
+        dna_fields: {
+          product_offer: "",
+          target_buyer_icp: "",
+          differentiators_proof: "",
+          pricing_terms_bounds: "",
+          never_promise_rules: "",
+          default_call_goal: "",
+          legacy_migrated_context: "",
         },
-      }));
+      },
+      providers: [{ id: "openai", enabled: true }],
+      routing: { live_suggest: "openai:gpt-4o-mini", summary: "openai:gpt-4o-mini" },
+      features: { ai_knowledge: true, playbook_bootstrap: true },
+      prompts: {
+        company_dna_draft: {
+          name: "company_dna_draft",
+          version: "1",
+          body: "Draft structured Company Sales DNA JSON from {{bootstrap.source}} for {{company.name}}: {{bootstrap.material}}",
+        },
+      },
+    },
+  };
+}
+
+let mockCloudState = makeMockCloudState();
+
+jest.mock("expo-router", () => ({
+  useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn() }),
+}));
+
+jest.mock("react-native", () => {
+  const rn = jest.requireActual("react-native");
+  rn.useWindowDimensions = () => ({ width: mockViewportWidth, height: 800, scale: 1, fontScale: 1 });
+  return rn;
+});
+
+jest.mock("@sotto/engine", () => {
+  const actual = jest.requireActual("@sotto/engine");
+  return {
+    ...actual,
+    buildRuntime: (...args: unknown[]) => mockBuildRuntime(...args),
+  };
+});
+
+jest.mock("../lib/locale", () => {
+  const i18n = jest.requireActual("../lib/i18n");
+  return {
+    useI18n: () => ({
+      locale: mockLocale,
+      direction: mockLocale === "ar" ? "rtl" : "ltr",
+      t: (key: string, vars?: Record<string, string | number>) =>
+        i18n.t(key, mockLocale, vars),
+      setLocale: jest.fn(),
+    }),
+  };
+});
+
+jest.mock("../lib/cloud", () => {
+  const actual = jest.requireActual("../lib/cloud");
+  return {
+    ...actual,
+    cloudState: () => mockCloudState,
+    subscribeCloud: () => () => undefined,
+    cloudApi: (...args: unknown[]) => mockCloudApi(...args),
+    refreshCloud: () => mockRefreshCloud(),
+  };
+});
+
+jest.mock("../lib/useCloud", () => ({
+  useCloud: () => mockCloudState,
+}));
+
+jest.mock("../features/bootstrap/api", () => ({
+  bootstrapApi: {
+    material: (...args: unknown[]) => mockBootstrapMaterial(...args),
+  },
+}));
+
+import { Knowledge } from "../features/settings/Knowledge";
+
+function renderEl(el: ReactElement) {
+  return render(
+    <UIProvider scheme={mockScheme} direction={mockLocale === "ar" ? "rtl" : "ltr"}>
+      {el}
+    </UIProvider>,
+  );
+}
+
+const EMPTY_DNA = {
+  product_offer: "",
+  target_buyer_icp: "",
+  differentiators_proof: "",
+  pricing_terms_bounds: "",
+  never_promise_rules: "",
+  default_call_goal: "",
+  legacy_migrated_context: "",
+};
+
+function makeDnaResponse(overrides: Partial<typeof EMPTY_DNA> = {}) {
+  const fields = { ...EMPTY_DNA, ...overrides };
+  return {
+    ...fields,
+    dna_fields: fields,
+    dna: "Company DNA",
+    ai_knowledge: true,
+    ai_knowledge_state: "on",
+  };
+}
+
+describe("Knowledge (Admin Company Sales DNA)", () => {
+  beforeEach(() => {
+    mockScheme = "light";
+    mockLocale = "en";
+    mockViewportWidth = 1280;
+    mockPush.mockClear();
+    mockRefreshCloud.mockClear();
+    mockCloudApi.mockReset();
+    mockBootstrapMaterial.mockReset();
+    mockBuildRuntime.mockReset();
+    mockCloudState = makeMockCloudState();
   });
 
-  it("loads the company's knowledge and saves the edit", async () => {
-    await wrap();
-    const field = await screen.findByDisplayValue("We sell solar.");
-    await fireEvent.changeText(field, "  We sell solar in Dubai.  ");
-    await fireEvent.press(screen.getByTestId("knowledge-save"));
-    await waitFor(() =>
-      expect(jest.mocked(api)).toHaveBeenCalledWith("/api/company/settings", {
-        method: "PUT",
-        body: { context: "We sell solar in Dubai." },
-      }),
+  it("loads structured DNA fields, shows verified-proof hint, and saves PUT /api/v1/company/dna", async () => {
+    mockCloudApi.mockImplementation(
+      async (path: string, init?: { method?: string; body?: unknown }) => {
+        if (path === "/api/v1/company/dna" && (!init?.method || init.method === "GET")) {
+          return makeDnaResponse({
+            product_offer: "Managed payroll software for SMBs",
+            target_buyer_icp: "Finance directors at 20-200 seat teams",
+            differentiators_proof: "99.98% uptime audited in 2025",
+            pricing_terms_bounds: "$12/seat/mo, max 10% annual discount",
+            never_promise_rules: "Never promise custom ERP builds without engineering sign-off",
+            default_call_goal: "Book a 20-minute payroll walkthrough",
+          });
+        }
+        if (path === "/api/v1/company/dna" && init?.method === "PUT") {
+          return makeDnaResponse(init.body as Partial<typeof EMPTY_DNA>);
+        }
+        return {};
+      },
     );
-    expect(await screen.findByText("Saved. The next call uses it.")).toBeOnTheScreen();
+
+    const ui = await renderEl(<Knowledge />);
+    await waitFor(() => {
+      expect(ui.getByDisplayValue("Managed payroll software for SMBs")).toBeTruthy();
+    });
+
+    expect(ui.getByText(/What we sell/)).toBeTruthy();
+    expect(ui.getByText(/Ideal customer/)).toBeTruthy();
+    expect(ui.getByText(/Differentiators & verified proof/)).toBeTruthy();
+    expect(ui.getByText(/Only state verified facts/)).toBeTruthy();
+    expect(ui.getByText(/Pricing, plans & negotiation bounds/)).toBeTruthy();
+    expect(ui.getByText(/Hard 'Never promise' boundaries/)).toBeTruthy();
+    expect(ui.getByText(/Default call goal/)).toBeTruthy();
+    expect(ui.queryByTestId("dna-legacy-banner")).toBeNull();
+
+    await fireEvent.changeText(
+      ui.getByTestId("dna-field-product_offer"),
+      "Managed payroll & tax compliance suite",
+    );
+
+    await fireEvent.press(ui.getByTestId("dna-save"));
+
+    await waitFor(() => {
+      expect(mockCloudApi).toHaveBeenCalledWith(
+        "/api/v1/company/dna",
+        expect.objectContaining({
+          method: "PUT",
+          body: expect.objectContaining({
+            product_offer: "Managed payroll & tax compliance suite",
+            never_promise_rules: "Never promise custom ERP builds without engineering sign-off",
+            default_call_goal: "Book a 20-minute payroll walkthrough",
+          }),
+        }),
+      );
+    });
+    expect(mockRefreshCloud).toHaveBeenCalled();
   });
 
-  it("is not shown to agents or managers", async () => {
-    mockRole = "agent";
-    await wrap();
-    expect(screen.queryByTestId("settings-knowledge")).toBeNull();
-    expect(jest.mocked(api)).not.toHaveBeenCalled();
+  it("renders editable legacy_migrated_context banner and lets admin clear and save it", async () => {
+    mockCloudApi.mockImplementation(
+      async (path: string, init?: { method?: string; body?: unknown }) => {
+        if (path === "/api/v1/company/dna" && (!init?.method || init.method === "GET")) {
+          return makeDnaResponse({
+            product_offer: "CRM suite",
+            legacy_migrated_context: "Old freeform note: mention SOC2 and 14-day pilot.",
+          });
+        }
+        if (path === "/api/v1/company/dna" && init?.method === "PUT") {
+          return makeDnaResponse(init.body as Partial<typeof EMPTY_DNA>);
+        }
+        return {};
+      },
+    );
+
+    const ui = await renderEl(<Knowledge />);
+    await waitFor(() => {
+      expect(ui.getByTestId("dna-legacy-banner")).toBeTruthy();
+    });
+    expect(
+      ui.getByDisplayValue("Old freeform note: mention SOC2 and 14-day pilot."),
+    ).toBeTruthy();
+
+    await fireEvent.press(ui.getByTestId("dna-legacy-clear"));
+    expect(ui.queryByTestId("dna-legacy-banner")).toBeNull();
+
+    await fireEvent.press(ui.getByTestId("dna-save"));
+    await waitFor(() => {
+      expect(mockCloudApi).toHaveBeenCalledWith(
+        "/api/v1/company/dna",
+        expect.objectContaining({
+          method: "PUT",
+          body: expect.objectContaining({ legacy_migrated_context: "" }),
+        }),
+      );
+    });
+  });
+
+  it("previews website/pasted pitch auto-fill before saving PUT /api/v1/company/dna", async () => {
+    mockCloudApi.mockImplementation(
+      async (path: string, init?: { method?: string; body?: unknown }) => {
+        if (path === "/api/v1/company/dna" && (!init?.method || init.method === "GET")) {
+          return makeDnaResponse();
+        }
+        if (path === "/api/v1/company/dna" && init?.method === "PUT") {
+          return makeDnaResponse(init.body as Partial<typeof EMPTY_DNA>);
+        }
+        return {};
+      },
+    );
+    mockBootstrapMaterial.mockResolvedValue({
+      source: "website",
+      url: "https://acme.example",
+      text: "Acme automates fleet maintenance. Starting at $99/mo. Never promise hardware.",
+    });
+    mockBuildRuntime.mockResolvedValue({
+      router: {
+        stream: async function* () {
+          yield JSON.stringify({
+            product_offer: "Fleet maintenance automation SaaS",
+            target_buyer_icp: "Fleet operations managers",
+            differentiators_proof: "",
+            pricing_terms_bounds: "Starting at $99/mo",
+            never_promise_rules: "Never promise hardware",
+            default_call_goal: "Book a live fleet audit",
+          });
+        },
+      },
+    });
+
+    const ui = await renderEl(<Knowledge />);
+    await waitFor(() => expect(ui.getByTestId("dna-autofill-open")).toBeTruthy());
+
+    await fireEvent.press(ui.getByTestId("dna-autofill-open"));
+    await waitFor(() => expect(ui.getByTestId("dna-autofill-sheet")).toBeTruthy());
+
+    await fireEvent.changeText(ui.getByTestId("dna-autofill-url"), "https://acme.example");
+    await fireEvent.press(ui.getByTestId("dna-autofill-generate"));
+
+    await waitFor(() => {
+      expect(ui.getByTestId("dna-autofill-preview")).toBeTruthy();
+      expect(ui.getByText(/Fleet maintenance automation SaaS/)).toBeTruthy();
+    });
+
+    // Must NOT save automatically before Admin explicitly confirms
+    expect(
+      mockCloudApi.mock.calls.filter(
+        ([path, init]) =>
+          path === "/api/v1/company/dna" && (init as { method?: string })?.method === "PUT",
+      ),
+    ).toHaveLength(0);
+
+    await fireEvent.press(ui.getByTestId("dna-autofill-apply"));
+    expect(ui.getByDisplayValue("Fleet maintenance automation SaaS")).toBeTruthy();
+    expect(
+      mockCloudApi.mock.calls.filter(
+        ([path, init]) =>
+          path === "/api/v1/company/dna" && (init as { method?: string })?.method === "PUT",
+      ),
+    ).toHaveLength(0);
+
+    await fireEvent.press(ui.getByTestId("dna-save"));
+    await waitFor(() => {
+      expect(mockCloudApi).toHaveBeenCalledWith(
+        "/api/v1/company/dna",
+        expect.objectContaining({
+          method: "PUT",
+          body: expect.objectContaining({
+            product_offer: "Fleet maintenance automation SaaS",
+            pricing_terms_bounds: "Starting at $99/mo",
+          }),
+        }),
+      );
+    });
+  });
+
+  it("renders cleanly in Arabic dark mobile (390px) mode", async () => {
+    mockLocale = "ar";
+    mockScheme = "dark";
+    mockViewportWidth = 390;
+    mockCloudApi.mockResolvedValue(makeDnaResponse({ product_offer: "نظام الفوترة" }));
+
+    const ui = await renderEl(<Knowledge />);
+    await waitFor(() => {
+      expect(ui.getByDisplayValue("نظام الفوترة")).toBeTruthy();
+    });
+    expect(ui.getByText(/ماذا نبيع/)).toBeTruthy();
+    expect(ui.getByText(/اذكر حقائق موثّقة فقط/)).toBeTruthy();
   });
 });

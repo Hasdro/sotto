@@ -270,6 +270,7 @@ export function CallView({
         lookup={mock ? mockLookup : undefined}
         perform={mock ? mockPerform : undefined}
         callId={state.callId ?? undefined}
+        callState={state.callState}
       />
     </SafeBoundary>
   );
