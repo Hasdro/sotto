@@ -96,24 +96,25 @@ export type VadThresholds = {
   flushAfterMs: number;
 };
 
+function clampTimingMs(raw: unknown, fallback: number): number {
+  const n = typeof raw === "number" ? raw : Number(raw);
+  return Number.isFinite(n) && raw !== null && raw !== ""
+    ? Math.max(FRAME_MS, Math.round(n))
+    : fallback;
+}
+
 /** Resolve VAD thresholds from `engine_config.timing` with Slice 5 defaults (350/650/1500). */
 export function vadThresholdsFromEngineConfig(
   engineConfig?: Pick<EngineConfig, "timing"> | { timing?: Partial<EngineTimingConfig> } | null,
 ): VadThresholds {
   const timing = engineConfig?.timing;
   return {
-    completeSilenceMs: Math.max(
-      FRAME_MS,
-      Math.round(Number(timing?.complete_silence_ms ?? DEFAULT_COMPLETE_SILENCE_MS)),
+    completeSilenceMs: clampTimingMs(timing?.complete_silence_ms, DEFAULT_COMPLETE_SILENCE_MS),
+    midThoughtSilenceMs: clampTimingMs(
+      timing?.mid_thought_silence_ms,
+      DEFAULT_MID_THOUGHT_SILENCE_MS,
     ),
-    midThoughtSilenceMs: Math.max(
-      FRAME_MS,
-      Math.round(Number(timing?.mid_thought_silence_ms ?? DEFAULT_MID_THOUGHT_SILENCE_MS)),
-    ),
-    flushAfterMs: Math.max(
-      FRAME_MS,
-      Math.round(Number(timing?.flush_after_ms ?? DEFAULT_FLUSH_AFTER_MS)),
-    ),
+    flushAfterMs: clampTimingMs(timing?.flush_after_ms, DEFAULT_FLUSH_AFTER_MS),
   };
 }
 
@@ -461,7 +462,12 @@ export class CustomerAudio {
     if (this.stopped) return;
     const stt = this.stt;
     if (stt !== null) {
-      await Promise.race([stt.end(), this.deps.clock.sleep(STOP_WAIT_MS)]);
+      const stopTimer = new AbortController();
+      await Promise.race([
+        stt.end().finally(() => stopTimer.abort()),
+        this.deps.clock.sleep(STOP_WAIT_MS, stopTimer.signal),
+      ]);
+      stopTimer.abort();
     }
     this.stopped = true;
     if (this.pending.length) {

@@ -1,5 +1,5 @@
 /** The model adapters' edges: key hosts, request shapes, stream parsing, errors (T-042). */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AnthropicChat,
   checkKeyHost,
@@ -94,6 +94,15 @@ describe("OpenAI-compatible chat", () => {
     expect(body.messages[0]).toEqual({ role: "system", content: "Be brief." });
     expect(body).toMatchObject({ max_tokens: 50, temperature: 0.2, reasoning_effort: "low" });
     expect(headersOf(sent[0]).authorization).toBe("Bearer k");
+
+    // Undefined/null reasoning_effort must NOT be serialized into payload
+    await collect(
+      chat.stream(
+        { ...REQ, settings: { reasoning_effort: undefined } },
+        new AbortController().signal,
+      ),
+    );
+    expect("reasoning_effort" in JSON.parse(String(sent[1]?.init.body))).toBe(false);
   });
   it("uses max_completion_tokens for OpenAI itself and sends no key header without a key", async () => {
     const { sent, fetchFn } = recorder(() => sse(["[DONE]"]));
@@ -199,6 +208,44 @@ describe("OpenAI-compatible chat", () => {
       "bad model name",
     );
     expect(badCalls).toBe(1);
+
+    // Retry fails after stripping stream_options -> throws retry HTTP status cleanly
+    const retryFail = new OpenAIChat(
+      "openai_compatible",
+      "m",
+      "http://127.0.0.1:11434/v1",
+      null,
+      (async (_u: string, init: RequestInit) => {
+        const b = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if ("stream_options" in b) return new Response("stream_options invalid", { status: 400 });
+        return new Response("upstream crash", { status: 500 });
+      }) as unknown as typeof fetch,
+    );
+    await expect(collect(retryFail.stream(REQ, new AbortController().signal))).rejects.toThrow(
+      "answered 500: upstream crash",
+    );
+
+    // Same SSE chunk carrying BOTH text delta and usage object
+    const combined = new OpenAIChat(
+      "openai_compatible",
+      "m",
+      "http://127.0.0.1:11434/v1",
+      null,
+      (async () =>
+        sse([
+          JSON.stringify({
+            choices: [{ delta: { content: "Hi" } }],
+            usage: { prompt_tokens: 10, completion_tokens: 2, cached_tokens: 4 },
+          }),
+          "[DONE]",
+        ])) as unknown as typeof fetch,
+    );
+    const combChunks = await collectChunks(
+      combined.streamChunks(REQ, new AbortController().signal),
+    );
+    expect(combChunks).toEqual([
+      { text: "Hi", usage: { prompt_tokens: 10, completion_tokens: 2, cached_tokens: 4 } },
+    ]);
   });
 
   it("propagates 429 statusCode and Retry-After header ms", async () => {
@@ -310,12 +357,47 @@ describe("Anthropic chat", () => {
       { type: "text", text: "Static prefix.", cache_control: { type: "ephemeral" } },
       { type: "text", text: "\nDynamic suffix." },
     ]);
+
+    // Prefix mismatch falls back to single ephemeral block; message_stop emits message_start usage
+    const { sent: missSent, fetchFn: missFetch } = recorder(() =>
+      sse([
+        JSON.stringify({
+          type: "message_start",
+          message: {
+            usage: {
+              input_tokens: 25,
+              cache_creation_input_tokens: 5,
+              cache_read_input_tokens: 10,
+            },
+          },
+        }),
+        JSON.stringify({ type: "content_block_delta", delta: { type: "text_delta", text: "Ok" } }),
+        JSON.stringify({ type: "message_stop" }),
+      ]),
+    );
+    const missChunks = await collectChunks(
+      new AnthropicChat("claude-test", "k", missFetch).streamChunks(
+        { ...REQ, system: "Full prompt", cacheable_prefix: "Different" },
+        new AbortController().signal,
+      ),
+    );
+    expect(JSON.parse(String(missSent[0]?.init.body)).system).toEqual([
+      { type: "text", text: "Full prompt", cache_control: { type: "ephemeral" } },
+    ]);
+    expect(missChunks.at(-1)?.usage).toMatchObject({
+      prompt_tokens: 40,
+      cached_tokens: 10,
+      cache_creation_input_tokens: 5,
+    });
   });
 });
 
 describe("demo model", () => {
-  it("coaches an Arabic objection in Arabic and stops when aborted", async () => {
-    const m = new DemoModel(realClock, 0, 0);
+  afterEach(() => vi.useRealTimers());
+
+  it("coaches an Arabic objection in Arabic and stops cleanly on mid-stream abort", async () => {
+    const instantClock = { now: () => 0, sleep: async () => {} };
+    const m = new DemoModel(instantClock, 0, 0);
     const ar = {
       ...REQ,
       messages: [{ role: "user" as const, content: "Kind of turn: objection in Arabic" }],
@@ -334,6 +416,16 @@ describe("demo model", () => {
     const ctrl = new AbortController();
     ctrl.abort();
     expect(await collect(m.stream(REQ, ctrl.signal))).toBe("");
+
+    // Abort mid-stream between words
+    const slow = new DemoModel(instantClock, 0, 20);
+    const midCtrl = new AbortController();
+    const got: string[] = [];
+    for await (const ch of slow.stream(ar, midCtrl.signal)) {
+      got.push(ch);
+      midCtrl.abort();
+    }
+    expect(got).toHaveLength(1);
     await expect(m.warm()).resolves.toBe(undefined);
   });
 });

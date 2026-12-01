@@ -372,13 +372,8 @@ export class VerdictParser {
   finish(): string {
     let out = "";
     if (this.verdict === "pending") {
-      const head = this.buffer.trim();
-      const headUp = head.toUpperCase();
-      if (headUp === NO_ANSWER) {
-        this.resolveNoAnswer();
-        return "";
-      }
-      if (headUp === SKIP || (headUp.startsWith(SKIP) && !isIdentChar(headUp[SKIP.length] ?? ""))) {
+      const headUp = this.buffer.trim().toUpperCase();
+      if (headUp === SKIP) {
         this.resolveSkip();
         return "";
       }

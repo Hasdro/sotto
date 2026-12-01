@@ -289,6 +289,7 @@ export class LocalCall {
   private sttVendorUsed: string | null = null;
   private keepWarm: ReturnType<typeof setInterval> | null = null;
   private playback: AbortController | null = null;
+  private mergeCtrl: AbortController | null = null;
   private ended = false;
 
   private readonly deps: LocalCallDeps;
@@ -338,12 +339,12 @@ export class LocalCall {
       styleMemory: deps.runtime.bundle.style_memory ?? undefined,
       agentTone: deps.runtime.bundle.card_tone?.tone,
       howWeTalk: deps.runtime.bundle.card_tone?.how_we_talk,
-      bannedPhrases: deps.runtime.bundle.card_tone
-        ? [
-            ...(deps.runtime.bundle.card_tone.banned_en ?? []),
-            ...(deps.runtime.bundle.card_tone.banned_ar ?? []),
-          ]
-        : undefined,
+      bannedPhrases: (() => {
+        const ct = deps.runtime.bundle.card_tone;
+        if (!ct) return undefined;
+        const merged = [...(ct.banned_en ?? []), ...(ct.banned_ar ?? [])].filter((p) => p.trim());
+        return merged.length > 0 ? merged : undefined;
+      })(),
       gamePlan: () => deps.gamePlan?.()?.trim() || deps.runtime.bundle.game_plan?.trim() || null,
       holdingAtMs: deps.runtime.holdingAtMs,
       lateAnswerUntilMs: deps.runtime.lateAnswerUntilMs,
@@ -363,10 +364,12 @@ export class LocalCall {
   begin(): void {
     this.deps.send({ type: "call_started", call_id: this.callId });
     if (this.contextEnvelope) {
+      this.mergeCtrl = new AbortController();
       this.contextEnvelope.scheduleMerge({
         router: this.deps.runtime.router,
         prompt: this.deps.runtime.bundle.prompts.context_merge,
         now: this.clock.now(),
+        signal: this.mergeCtrl.signal,
       });
     }
     void this.session.warm();
@@ -489,8 +492,14 @@ export class LocalCall {
     await Promise.all([this.audioStop(), this.agentStop()]);
     this.ended = true;
     this.playback?.abort();
+    this.mergeCtrl?.abort();
     if (this.keepWarm) clearInterval(this.keepWarm);
-    await Promise.race([this.session.drain(), this.clock.sleep(9000)]);
+    const drainTimer = new AbortController();
+    await Promise.race([
+      this.session.drain().finally(() => drainTimer.abort()),
+      this.clock.sleep(9000, drainTimer.signal),
+    ]);
+    drainTimer.abort();
     this.session.close();
     const firsts = this.timings.map((t) => t.firstDeltaMs).sort((a, b) => a - b);
     const llm = this.timings.find((t) => t.provider && t.provider !== "fake");

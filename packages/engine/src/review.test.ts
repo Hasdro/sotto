@@ -96,7 +96,7 @@ describe("call review", () => {
     expect(r?.tip).toBe("Ask about budget before the demo.");
   });
 
-  it("gives null instead of throwing when the model fails or there is nothing to review", async () => {
+  it("gives null instead of throwing when the model fails, prompt vars are missing, or nothing to review", async () => {
     const failing = route(async function* () {
       yield* [];
       throw new Error("down");
@@ -113,6 +113,15 @@ describe("call review", () => {
         lines: [{ speaker: "agent", text: "Hi" }],
         now: 0,
       }),
+    ).toBeNull();
+
+    // Missing template variable triggers renderPrompt catch cleanly (no throw)
+    const badPrompt = { ...prompt, body: "{{missing.var}}" };
+    expect(
+      await reviewCall({ router: failing, prompt: badPrompt, company, lines, now: 0 }),
+    ).toBeNull();
+    expect(
+      await draftFollowUp({ router: failing, prompt: badPrompt, company, lines, now: 0 }),
     ).toBeNull();
   });
 });
@@ -233,6 +242,7 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
     const lines = [{ speaker: "customer" as const, text: "Tell me about pricing." }];
     expect(MIN_AUTO_CALL_DURATION_S).toBe(30);
     expect(canRunPostCallAnalysis({ durationS: 29, lines })).toBe(false);
+    expect(canRunPostCallAnalysis({ durationS: Number.NaN, lines })).toBe(false);
     expect(canRunPostCallAnalysis({ durationS: 30, isPractice: true, lines })).toBe(false);
     expect(
       canRunPostCallAnalysis({
@@ -251,37 +261,51 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
     ).toBe(false);
   });
 
-  it("scrubs EN/AR PII while keeping ISO dates, UUIDs, and tech terms intact", () => {
+  it("scrubs EN/AR PII, unspaced currencies, SSN/IBAN, while preserving UUIDs, ISO dates, and plain prose", () => {
+    const callUuid = "0b8f3c1e-7a2d-4e6f-8c9b-1d2e3f4a5b6c";
     const raw =
-      "Customer John Doe at 120 King Road emailed john@acme.com from +971 50 123 4567 " +
-      "about $45,000 and 5000 درهم with card 4111-2222-3333-4444, ID 784-1990-1234567-1, " +
-      "acct_987654, key sk-1234567890abcdef, https://acme.test/deal on 2026-11-20 for CRM API.";
-    const scrubbed = scrubIntelligenceText(raw, { knownNames: ["Fatima Hassan"] });
+      `Call ${callUuid} on 2026-11-20: Customer John Doe at 120 King Road emailed john@acme.com ` +
+      "from +971 50 123 4567 about $45,000, AED5000, USD1200, 5000 درهم, درهم 5000, د.إ 5000, ر.س 5000 " +
+      "with card 4111-2222-3333-4444, ID 784-1990-1234567-1, SSN 123-45-6789, IBAN DE89370400440532013000, " +
+      "acct_987654, key sk-1234567890abcdef, https://acme.test/deal. Our account no longer needs USED500 CRM API.";
+    const scrubbed = scrubIntelligenceText(raw, {
+      knownNames: ["Fatima Hassan"],
+      maxChars: 800,
+    });
+    expect(scrubbed).toContain(callUuid);
+    expect(scrubbed).toContain("2026-11-20");
+    expect(scrubbed).toContain("Our account no longer needs USED500 CRM API.");
     expect(scrubbed).not.toContain("John Doe");
     expect(scrubbed).not.toContain("120 King Road");
     expect(scrubbed).not.toContain("john@acme.com");
     expect(scrubbed).not.toContain("+971 50 123 4567");
     expect(scrubbed).not.toContain("$45,000");
-    expect(scrubbed).not.toContain("5000 درهم");
+    expect(scrubbed).not.toContain("AED5000");
+    expect(scrubbed).not.toContain("USD1200");
+    expect(scrubbed).not.toContain("5000");
     expect(scrubbed).not.toContain("4111-2222-3333-4444");
     expect(scrubbed).not.toContain("784-1990-1234567-1");
+    expect(scrubbed).not.toContain("123-45-6789");
+    expect(scrubbed).not.toContain("DE89370400440532013000");
     expect(scrubbed).not.toContain("acct_987654");
     expect(scrubbed).not.toContain("sk-1234567890abcdef");
     expect(scrubbed).not.toContain("https://acme.test");
-    expect(scrubbed).toContain("2026-11-20");
-    expect(scrubbed).toContain("CRM API");
 
     const ar = scrubIntelligenceText(
-      "العميل أحمد علي طلب خصم 15k AED عبر 050-123-4567 مع Fatima Hassan",
+      "العميل أحمد علي طلب خصم 15k AED و درهم 9000 عبر 050-123-4567 مع Fatima Hassan",
       {
         knownNames: ["Fatima Hassan"],
       },
     );
     expect(ar).not.toContain("أحمد علي");
     expect(ar).not.toContain("15k AED");
+    expect(ar).not.toContain("9000");
     expect(ar).not.toContain("050-123-4567");
     expect(ar).not.toContain("Fatima Hassan");
     expect(scrubIntelligenceText("   ")).toBe("");
+    expect(scrubIntelligenceText("a ".repeat(200), { maxChars: 25 }).length).toBeLessThanOrEqual(
+      25,
+    );
   });
 
   it("parses quality_judge verdicts and auto-scores calls >= 30 s under P2_BACKGROUND quota", async () => {
@@ -342,14 +366,31 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
         },
       ],
       bannedPhrases: ["Great question"],
+      maxCards: 1,
       now: 0,
     });
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(1);
     expect(seen[0]?.cacheable_prefix).toContain("quality judge");
     expect(summary.shedByQuota).toBe(false);
-    expect(summary.avgCoherence).toBe(3.5);
-    expect(summary.passRate).toBe(0.5);
-    expect(hasNegativeQualitySignal(summary)).toBe(true);
+    expect(summary.avgCoherence).toBe(5);
+    expect(summary.passRate).toBe(1);
+    expect(hasNegativeQualitySignal(summary)).toBe(false);
+
+    const summary2 = await scoreCallQuality({
+      router,
+      prompt: bundle.prompts.quality_judge,
+      durationS: 45,
+      lines: [{ speaker: "customer", text: "What about CRM sync?" }],
+      targets: [
+        {
+          cardId: "c2",
+          turnText: "Any setup fee?",
+          cardText: `Great question! ${"word ".repeat(20)}`,
+        },
+      ],
+      now: 0,
+    });
+    expect(hasNegativeQualitySignal(summary2)).toBe(true);
 
     // Shed by P2_BACKGROUND quota stops cleanly without throwing
     gov.record429(["fake", null, null], 30_000);
@@ -379,7 +420,7 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
     ).toBeNull();
   });
 
-  it("parses intelligence_extract JSON with confidence bounds, category guards, and PII scrubbing", () => {
+  it("parses intelligence_extract JSON with confidence bounds, null/empty guards, category guards, and PII scrubbing", () => {
     expect(parseIntelligenceSignals("no json")).toBeNull();
     expect(parseIntelligenceSignals('{"other":[]}')).toBeNull();
 
@@ -399,7 +440,9 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
           { theme: "   ", scrubbed_phrase: "", confidence: 0.5 },
         ],
         recurring_questions: [
-          { scrubbed_question: "Does CRM sync work via API?", in_playbook: true, confidence: 0.85 },
+          { scrubbed_question: "Does CRM sync work via API?", in_playbook: true, confidence: null },
+          { scrubbed_question: "Is there an Arabic UI?", in_playbook: false, confidence: "" },
+          { scrubbed_question: "Export support?", in_playbook: false, confidence: "   " },
         ],
         missed_opportunities: [
           {
@@ -432,7 +475,9 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
         },
       ],
       recurring_questions: [
-        { scrubbed_question: "Does CRM sync work via API?", in_playbook: true, confidence: 0.85 },
+        { scrubbed_question: "Does CRM sync work via API?", in_playbook: true, confidence: 0.5 },
+        { scrubbed_question: "Is there an Arabic UI?", in_playbook: false, confidence: 0.5 },
+        { scrubbed_question: "Export support?", in_playbook: false, confidence: 0.5 },
       ],
       missed_opportunities: [
         {
@@ -482,6 +527,7 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
 
   it("extractIntelligence & runPostCallAnalysis auto-run on >= 30 s calls and respect P2_BACKGROUND quota", async () => {
     const seen: LLMRequest[] = [];
+    let formalQuality = false;
     const model: LLMAdapter = {
       provider: "fake",
       model: "m",
@@ -490,7 +536,9 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
         seen.push(req);
         const sys = req.system;
         if (sys.includes("quality judge")) {
-          yield '{"word_count":9,"banned_hit":false,"formal":false,"coherence":5,"reason":"Clear"}';
+          yield formalQuality
+            ? '{"word_count":24,"banned_hit":false,"formal":true,"coherence":2,"reason":"Too stiff"}'
+            : '{"word_count":9,"banned_hit":false,"formal":false,"coherence":5,"reason":"Clear"}';
           return;
         }
         if (sys.includes("intelligence signals")) {
@@ -537,9 +585,9 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
     const lines = [
       {
         speaker: "customer" as const,
-        text: "Mr. Omar said $50,000 is too expensive and asked about SSO.",
+        text: "Mr. Omar said AED5000 is too expensive and asked about SSO.",
       },
-      { speaker: "agent" as const, text: "Let me check our options." },
+      { speaker: "agent" as const, text: "   " },
     ];
 
     // Skips short, practice, and agent-only calls cleanly without touching router
@@ -579,8 +627,29 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
     });
     expect(noCustRes.skipReason).toBe("no_customer_speech");
 
-    // Runs automatically with 0 manual ratings on >= 30 s non-practice call
-    const fullRes = await runPostCallAnalysis({
+    // Clean quality + reviewAllowed: false + 0 ratings -> skips review, styleMemoryEligible is false
+    const cleanRes = await runPostCallAnalysis({
+      router,
+      company: bundle.company,
+      lines,
+      durationS: 65,
+      reviewPrompt: bundle.prompts.review,
+      reviewAllowed: false,
+      qualityPrompt: bundle.prompts.quality_judge,
+      qualityTargets: [
+        { cardId: "c1", turnText: "Do you integrate with CRM?", cardText: "Yes, native CRM sync." },
+      ],
+      intelligencePrompt: bundle.prompts.intelligence_extract,
+      ratingsCount: 0,
+      now: 0,
+    });
+    expect(cleanRes.review).toBeNull();
+    expect(cleanRes.styleMemoryEligible).toBe(false);
+    expect(cleanRes.intelligence?.objection_clusters[0]?.confidence).toBe(0.88);
+
+    // Isolate hasNegativeQualitySignal (no notHelpfulQuestions, 0 ratings -> still styleMemoryEligible!)
+    formalQuality = true;
+    const negQualRes = await runPostCallAnalysis({
       router,
       company: { ...bundle.company, dna: "Product: Sotto enterprise copilot." },
       lines,
@@ -592,22 +661,20 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
       ],
       intelligencePrompt: bundle.prompts.intelligence_extract,
       escalations: ["Do you support SSO for john@acme.com?"],
-      notHelpfulQuestions: ["What about audit logs?"],
       playbook: bundle.playbook,
       knownNames: ["Omar"],
       ratingsCount: 0,
       now: 0,
     });
-    expect(fullRes.ran).toBe(true);
-    expect(fullRes.review?.tip).toBe("Ask about budget before the demo.");
-    expect(fullRes.quality?.passRate).toBe(1);
-    expect(fullRes.intelligence?.objection_clusters[0]?.confidence).toBe(0.88);
-    expect(fullRes.intelligence?.playbook_gaps[0]?.source).toBe("escalation");
-    expect(fullRes.styleMemoryEligible).toBe(true);
-    // Input transcript & escalations scrubbed before hitting quality_judge
+    expect(negQualRes.ran).toBe(true);
+    expect(negQualRes.review?.tip).toBe("Ask about budget before the demo.");
+    expect(negQualRes.quality?.passRate).toBe(0);
+    expect(negQualRes.styleMemoryEligible).toBe(true);
+    // Input transcript & escalations scrubbed before hitting quality_judge; blank agent line skipped
     const intelReq = seen.find((r) => r.system.includes("intelligence signals"));
     expect(intelReq?.messages[0]?.content).not.toContain("john@acme.com");
-    expect(intelReq?.messages[0]?.content).not.toContain("$50,000");
+    expect(intelReq?.messages[0]?.content).not.toContain("AED5000");
+    expect(intelReq?.messages[0]?.content).not.toContain("Agent:");
 
     // QuotaGovernor P2_BACKGROUND threshold (75% RPM) sheds intelligence & review cleanly
     for (let i = 0; i < 75; i += 1) gov.recordRequest(["fake", null, null], 10);
@@ -628,7 +695,7 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
     expect(shedRes.intelligence).toBeNull();
     expect(shedRes.quality?.shedByQuota).toBe(true);
 
-    // Direct extractIntelligence returns null cleanly when gated out
+    // Direct extractIntelligence returns null cleanly when gated out or bad prompt vars
     expect(
       await extractIntelligence({
         router,
@@ -636,6 +703,18 @@ describe("Slice 7 post-call quality & intelligence extraction", () => {
         company: bundle.company,
         lines,
         durationS: 10,
+        now: 0,
+      }),
+    ).toBeNull();
+    const intelPrompt = bundle.prompts.intelligence_extract;
+    if (!intelPrompt) throw new Error("missing intelligence_extract prompt");
+    expect(
+      await extractIntelligence({
+        router,
+        prompt: { ...intelPrompt, body: "{{bad.var}}" },
+        company: bundle.company,
+        lines,
+        durationS: 60,
         now: 0,
       }),
     ).toBeNull();

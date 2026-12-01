@@ -1,5 +1,5 @@
 /** Tests for client EchoGate port (Slice 5) and LocalCall agentStart wiring. */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "./__tests__/bundle.json" with { type: "json" };
 import type { SocketLike } from "./adapters/stt.ts";
 import { buildRuntime, LocalCallBridge } from "./call.ts";
@@ -8,28 +8,44 @@ import type { CallBundle } from "./types.ts";
 
 const bundle = fixture.bundle as unknown as CallBundle;
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("EchoGate", () => {
-  it("suppresses overlapping or text-matching agent voice segments", () => {
+  it("suppresses overlapping or text-matching segments and allows barge-ins or empty text", () => {
     const gate = new EchoGate();
-    gate.agentVoice(1000, 2200, "Our premium plan starts at fifty dollars a month.");
+    gate.agentVoice(1000, 1600, "Our premium plan starts at fifty dollars a month.");
 
     // Strong temporal overlap (>= 0.6) within 400ms echo tail.
     expect(
       gate.isEcho({
         startMs: 1100,
-        endMs: 2400,
+        endMs: 1900,
         text: "muffled audio",
       }),
     ).toBe(true);
 
-    // Partial temporal overlap with high text overlap (>= 0.7).
+    // Partial temporal overlap (< 0.6) with high text overlap (>= 0.7).
     expect(
       gate.isEcho({
-        startMs: 2450,
-        endMs: 3600,
+        startMs: 1700,
+        endMs: 3000,
         text: "premium plan starts at fifty dollars",
       }),
     ).toBe(true);
+
+    // Partial temporal overlap (< 0.6) with low word overlap (< 0.7) -> real customer barge-in passes.
+    expect(
+      gate.isEcho({
+        startMs: 1700,
+        endMs: 3000,
+        text: "Wait what about mobile enterprise security compliance?",
+      }),
+    ).toBe(false);
+
+    // Empty / punctuation-only text with low temporal overlap -> not treated as echo.
+    expect(gate.isEcho({ startMs: 1700, endMs: 3000, text: "... !!" })).toBe(false);
 
     // Distinct customer speech after echo window passes through.
     expect(
@@ -50,9 +66,12 @@ describe("EchoGate", () => {
     expect(gate.isEcho({ startMs: 59_000, endMs: 59_500, text: "line 59" })).toBe(true);
   });
 
-  it("wires LocalCall.agentStart() into EchoGate so leaked agent speech triggers zero customer cards", async () => {
+  it("wires LocalCall.agentStart() into EchoGate, suppresses echo, and resumes on distinct customer turns", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"],
+    });
     const socks: (SocketLike & { emit: (m: unknown) => void; open: () => void })[] = [];
-    const msgs: { type: string }[] = [];
+    const msgs: { type: string; card?: { source: string; delta: string; done: boolean } }[] = [];
     const runtime = buildRuntime({
       ...bundle,
       keys: { GROQ_API_KEY: "k" },
@@ -60,7 +79,7 @@ describe("EchoGate", () => {
     });
     const bridge = new LocalCallBridge({
       runtime,
-      send: (m) => msgs.push(m),
+      send: (m) => msgs.push(m as (typeof msgs)[number]),
       tokens: async () => ({ token: "t", param: "token" }),
       socketFactory: () => {
         const s = {
@@ -88,14 +107,14 @@ describe("EchoGate", () => {
     });
     bridge.handle({ type: "audio_start", sample_rate: 16000 });
     bridge.agentStart();
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.advanceTimersByTimeAsync(0);
     expect(socks).toHaveLength(2);
     const custSock = socks[0];
     const agentSock = socks[1];
     custSock?.open();
     agentSock?.open();
 
-    // Agent speaks via agent STT track, leaking into customer STT track right at the same time.
+    // Agent speaks via agent STT track, leaking into customer STT track at the same timestamp.
     const loud = new Int16Array(320).fill(3000).buffer;
     const quiet = new Int16Array(320).buffer;
     for (let i = 0; i < 12; i += 1) {
@@ -113,7 +132,7 @@ describe("EchoGate", () => {
       turn_is_formatted: true,
       words: [{ start: 0, end: 300 }],
     });
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.advanceTimersByTimeAsync(10);
     custSock?.emit({
       type: "Turn",
       transcript: "What's the payment plan?",
@@ -121,9 +140,24 @@ describe("EchoGate", () => {
       turn_is_formatted: true,
       words: [{ start: 20, end: 320 }],
     });
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.advanceTimersByTimeAsync(50);
     expect(msgs.some((m) => m.type === "card")).toBe(false);
+
+    // Subsequent distinct customer turn after echo window produces a card normally.
+    await vi.advanceTimersByTimeAsync(1500);
+    for (let i = 0; i < 12; i += 1) bridge.audio(loud);
+    for (let i = 0; i < 20; i += 1) bridge.audio(quiet);
+    custSock?.emit({
+      type: "Turn",
+      transcript: "What's the payment plan?",
+      end_of_turn: true,
+      turn_is_formatted: true,
+      words: [{ start: 1800, end: 2300 }],
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(msgs.some((m) => m.type === "card" && m.card?.done)).toBe(true);
+
     bridge.handle({ type: "end" });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.advanceTimersByTimeAsync(50);
   });
 });

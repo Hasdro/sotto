@@ -89,6 +89,11 @@ describe("strict VerdictParser (Slice 4)", () => {
       kind: null,
       shown: "",
     });
+    expect(feedAll(["ANSWER: Hi."], ["skip", "tip"])).toMatchObject({
+      verdict: "skip",
+      kind: null,
+      shown: "",
+    });
     expect(feedAll(["NO_SAFE_ANSWER"], ["skip", "say"])).toMatchObject({
       verdict: "skip",
       kind: null,

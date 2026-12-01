@@ -83,13 +83,21 @@ describe("QuotaGovernor", () => {
     expect(gov.allow(k, { priority: "P0_LIVE", estTokens: 50 }).allowed).toBe(true);
   });
 
-  it("enforces P1_SAFETY hard limit, 429 Retry-After cooldowns, and fallback reconciliation", async () => {
+  it("supports limitsByKey overrides, P1_SAFETY TPM limit, and default 15s 429 cooldown", async () => {
     vi.useFakeTimers({
       toFake: ["setTimeout", "clearTimeout", "performance", "Date"],
     });
-    const gov = new QuotaGovernor(realClock, {
-      defaultLimits: { rpm: 2, tpm: 100 },
+    const customKey = providerKeyFor({
+      provider: "openai_compatible",
+      model: "m",
+      api_key_env: "CUSTOM_KEY",
+      base_url: "https://api.example.com/v1",
     });
+    const gov = new QuotaGovernor(realClock, {
+      defaultLimits: { rpm: 2, tpm: 100, backgroundShedRatio: 0.75 },
+      limitsByKey: [[customKey, { rpm: 5, tpm: 200, backgroundShedRatio: 0.75 }]],
+    });
+    expect(gov.limitsFor(customKey)).toEqual({ rpm: 5, tpm: 200, backgroundShedRatio: 0.75 });
     const k = providerKeyFor({ provider: "fake", model: "m" });
     expect(gov.inCooldown(k)).toBe(false);
 
@@ -105,14 +113,24 @@ describe("QuotaGovernor", () => {
       reason: "safety_hard_limit",
     });
 
-    gov.record429(k, 2500);
+    // TPM limit alone triggers P1_SAFETY hard limit even when RPM < limit
+    gov.recordRequest(customKey, 200);
+    expect(gov.allow(customKey, { priority: "P1_SAFETY", estTokens: 1 })).toEqual({
+      allowed: false,
+      reason: "safety_hard_limit",
+    });
+
+    // Default 429 cooldown (15_000 ms) when retryAfterMs is omitted
+    gov.record429(k);
     expect(gov.inCooldown(k)).toBe(true);
     expect(gov.allow(k, { priority: "P0_LIVE", estTokens: 1 })).toEqual({
       allowed: false,
       reason: "http_429_cooldown",
       cooldown: true,
     });
-    await vi.advanceTimersByTimeAsync(2501);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(gov.inCooldown(k)).toBe(true);
+    await vi.advanceTimersByTimeAsync(2);
     expect(gov.inCooldown(k)).toBe(false);
   });
 
@@ -128,12 +146,22 @@ describe("QuotaGovernor", () => {
     expect(isRateLimitError(errMs)).toBe(true);
     expect(extractRetryAfterMs(errMs)).toBe(3200);
     expect(isRateLimitError(new Error("boom"))).toBe(false);
+    expect(isRateLimitError(null)).toBe(false);
+    expect(extractRetryAfterMs(null)).toBeNull();
 
     const errHdr = Object.assign(new Error("429"), {
       statusCode: 429,
       response: { headers: { "retry-after": "5" } },
     });
     expect(extractRetryAfterMs(errHdr)).toBe(5000);
+    expect(
+      extractRetryAfterMs(
+        Object.assign(new Error("429"), {
+          status: 429,
+          response: { headers: new Headers({ "retry-after": "2" }) },
+        }),
+      ),
+    ).toBe(2000);
     expect(
       extractRetryAfterMs(
         Object.assign(new Error("429"), {

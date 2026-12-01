@@ -243,6 +243,7 @@ export class ModelRouter {
     const estimatedBySource = new Map<Source, number>();
     const entryBySource = new Map<Source, WindowEntry>();
     const keyBySource = new Map<Source, ProviderKey>();
+    const pendingUsage = new Map<Source, LLMUsage>();
     const outer = opts.signal;
 
     const pump = async (
@@ -326,38 +327,36 @@ export class ModelRouter {
     };
     outer?.addEventListener("abort", abortAll, { once: true });
 
-    const pEst = estimateRequestTokens(
-      req,
-      Number(primaryRoute.settings?.max_tokens ?? req.max_tokens),
-    );
-    const pDecision = this.quota.allow(providerKeyFor(primaryRoute), {
-      priority: effPriority,
-      estTokens: pEst,
-    });
-    if (!pDecision.allowed) {
-      if (effPriority === "P0_LIVE" && backupStage !== null) {
-        startBackup("circuit_open");
-        if (!controllers.has("backup")) {
-          outer?.removeEventListener("abort", abortAll);
-          throw new QuotaShedError(`${stage}: ${pDecision.reason ?? "quota"}`);
-        }
-      } else {
-        outer?.removeEventListener("abort", abortAll);
-        throw new QuotaShedError(`${stage}: ${pDecision.reason ?? "quota"}`);
-      }
-    } else if (backupStage !== null && isDemoted(primaryRoute)) startBackup("demoted");
-    else if (primaryCircuit.isOpen() && backupStage !== null) startBackup("circuit_open");
-    else start("primary", stage);
-
-    let deadline: Promise<"deadline"> | null = null;
     const deadlineCtrl = new AbortController();
-    if (primaryRoute.first_token_ms !== undefined && controllers.has("primary")) {
-      const wait = opts.t0 + primaryRoute.first_token_ms - this.clock.now();
-      deadline = this.clock.sleep(wait, deadlineCtrl.signal).then(() => "deadline" as const);
-    }
-
     let winner: Source | null = null;
     try {
+      const pEst = estimateRequestTokens(
+        req,
+        Number(primaryRoute.settings?.max_tokens ?? req.max_tokens),
+      );
+      const pDecision = this.quota.allow(providerKeyFor(primaryRoute), {
+        priority: effPriority,
+        estTokens: pEst,
+      });
+      if (!pDecision.allowed) {
+        if (effPriority === "P0_LIVE" && backupStage !== null) {
+          startBackup("circuit_open");
+          if (!controllers.has("backup")) {
+            throw new QuotaShedError(`${stage}: ${pDecision.reason ?? "quota"}`);
+          }
+        } else {
+          throw new QuotaShedError(`${stage}: ${pDecision.reason ?? "quota"}`);
+        }
+      } else if (backupStage !== null && isDemoted(primaryRoute)) startBackup("demoted");
+      else if (primaryCircuit.isOpen() && backupStage !== null) startBackup("circuit_open");
+      else start("primary", stage);
+
+      let deadline: Promise<"deadline"> | null = null;
+      if (primaryRoute.first_token_ms !== undefined && controllers.has("primary")) {
+        const wait = opts.t0 + primaryRoute.first_token_ms - this.clock.now();
+        deadline = this.clock.sleep(wait, deadlineCtrl.signal).then(() => "deadline" as const);
+      }
+
       for (;;) {
         if (outer?.aborted) return;
         if (!queue.size) {
@@ -380,13 +379,17 @@ export class ModelRouter {
           if (item.kind === "end" && winner !== null) return;
           failed.add(item.source);
           if (item.source === "primary") {
+            deadlineCtrl.abort();
+            deadline = null;
             primaryCircuit.failure();
             report(stage, primaryRoute, "error");
           }
           if (winner !== null) throw item.kind === "error" ? item.error : new Error("stream ended");
           startBackup("error");
-          // Backup first (demoted or circuit open) and it failed: the primary is the last try.
-          if (item.source === "backup" && !controllers.has("primary")) start("primary", stage);
+          // Backup first (demoted or circuit open) and it failed: only try primary if quota allows.
+          if (item.source === "backup" && pDecision.allowed && !controllers.has("primary")) {
+            start("primary", stage);
+          }
           if ([...controllers.keys()].every((s) => failed.has(s))) {
             throw new AllProvidersFailed(`${stage}: every provider failed`);
           }
@@ -394,7 +397,10 @@ export class ModelRouter {
         }
         if (item.kind === "end") return;
         if (winner === null) {
-          if (!item.text && item.usage) continue;
+          if (!item.text && item.usage) {
+            pendingUsage.set(item.source, item.usage);
+            continue;
+          }
           winner = item.source;
           const route = item.source === "primary" ? primaryRoute : this.route(backupStage ?? stage);
           result.winner = item.source;
@@ -406,23 +412,25 @@ export class ModelRouter {
           controllers.get(loser)?.abort();
           deadlineCtrl.abort();
         }
-        if (item.usage) {
-          result.promptTokens = item.usage.prompt_tokens;
-          result.completionTokens = item.usage.completion_tokens;
-          result.cachedTokens = item.usage.cached_tokens;
-          if (item.usage.cache_read_input_tokens !== undefined) {
-            result.cacheReadInputTokens = item.usage.cache_read_input_tokens;
+        const usage = item.usage ?? (item.source === winner ? pendingUsage.get(winner) : undefined);
+        if (usage) {
+          pendingUsage.delete(item.source);
+          result.promptTokens = usage.prompt_tokens;
+          result.completionTokens = usage.completion_tokens;
+          result.cachedTokens = usage.cached_tokens;
+          if (usage.cache_read_input_tokens !== undefined) {
+            result.cacheReadInputTokens = usage.cache_read_input_tokens;
           }
-          if (item.usage.cache_creation_input_tokens !== undefined) {
-            result.cacheCreationInputTokens = item.usage.cache_creation_input_tokens;
+          if (usage.cache_creation_input_tokens !== undefined) {
+            result.cacheCreationInputTokens = usage.cache_creation_input_tokens;
           }
           result.cacheHitRatio =
-            item.usage.prompt_tokens > 0 ? item.usage.cached_tokens / item.usage.prompt_tokens : 0;
+            usage.prompt_tokens > 0 ? usage.cached_tokens / usage.prompt_tokens : 0;
           const qKey = keyBySource.get(item.source);
           if (qKey) {
             this.quota.recordActualUsage(qKey, {
               estimatedTokens: estimatedBySource.get(item.source) ?? 0,
-              actualTokens: item.usage.prompt_tokens + item.usage.completion_tokens,
+              actualTokens: usage.prompt_tokens + usage.completion_tokens,
               entry: entryBySource.get(item.source),
             });
           }

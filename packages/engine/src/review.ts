@@ -126,11 +126,11 @@ const CARD_RE =
 const EMIRATES_ID_RE = /\b784[-\s]?\d{4}[-\s]?\d{7}[-\s]?\d\b/g;
 const SSN_RE = /\b\d{3}[-\s]\d{2}[-\s]\d{4}\b/g;
 const ACCOUNT_ID_RE =
-  /\b(?:[A-Z]{2}\d{2}[A-Z0-9]{10,28}|(?:acct|cust|acc|user)_[A-Za-z0-9]{4,}|(?:account|acct|id)\s*(?:#|:|number|no\.?)\s*[A-Za-z0-9-]{4,})\b/gi;
+  /\b(?:[A-Z]{2}\d{2}[A-Z0-9]{10,28}|(?:acct|cust|acc|user)_[A-Za-z0-9]{4,}|(?:account|acct|id)\s*(?:(?:#|:|no\.)\s*[A-Za-z0-9-]{4,}|(?:number|no)?\s+(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{4,}))\b/gi;
 const STREET_ADDRESS_RE =
   /\b\d{1,5}[A-Za-z]?\s+(?:[A-Z][a-zA-Z0-9.'-]+\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Way|Parkway|Pkwy|Terrace|Square|Sq)\b\.?/g;
 const PRICE_RE =
-  /(?:[$€£¥₹]|(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR)\b|\b(?:درهم|دراهم|ريال|ريالات|دولار|دولارات|دينار|دنانير|د\.إ|ر\.س))\s*\d[\d,]*(?:\.\d+)?[kKmM]?|\b\d[\d,]*(?:\.\d+)?[kKmM]?\s*(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR|dollars?|dirhams?|euros?|pounds?|درهم|دراهم|ريال|ريالات|دولار|دولارات|دينار|دنانير|د\.إ|ر\.س)(?![A-Za-z0-9_])/gi;
+  /(?:[$€£¥₹]|(?<![\p{L}\p{N}_])(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR|درهم|دراهم|ريال|ريالات|دولار|دولارات|دينار|دنانير|د\.إ|ر\.س))\s*\d[\d,]*(?:\.\d+)?[kKmM]?(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])\d[\d,]*(?:\.\d+)?[kKmM]?\s*(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR|dollars?|dirhams?|euros?|pounds?|درهم|دراهم|ريال|ريالات|دولار|دولارات|دينار|دنانير|د\.إ|ر\.س)(?![\p{L}\p{N}_])/giu;
 const PHONE_RE =
   /(?<![\w-])(?!\d{4}-\d{2}-\d{2}\b)(?![0-9a-f]{8}-[0-9a-f]{4}-)(?:(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}|\+?\d{7,15})(?![\w-])/gi;
 const HONORIFIC_NAME_RE =
@@ -138,7 +138,7 @@ const HONORIFIC_NAME_RE =
 const LABELED_NAME_RE =
   /\b([Cc]ustomer|[Cc]lient|[Pp]rospect|[Ll]ead|[Cc]ontact)\s+([A-Z][a-z]{1,20}(?:\s+[A-Z][a-z]{1,20})?)\b/g;
 const AR_HONORIFIC_RE =
-  /(?:السيد[ةه]?|الأستاذ[ةه]?|الاستاذ[ةه]?|المهندس[ةه]?|الدكتور[ةه]?|الشيخ|العميل[ةه]?|الزبون[ةه]?)\s+[\u0621-\u064a]+(?:\s+[\u0621-\u064a]+)?/g;
+  /(?:السيد[ةه]?|الأستاذ[ةه]?|الاستاذ[ةه]?|المهندس[ةه]?|الدكتور[ةه]?|الشيخ|العميل[ةه]?|الزبون[ةه]?)\s+[\u0621-\u064a]+(?:\s+[\u0621-\u064a]+)?/gu;
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -311,8 +311,8 @@ export async function reviewCall(opts: {
   try {
     const dna = dnaPromptValue(opts.company);
     const body = renderPrompt(opts.prompt.body, {
-      "company.name": stripTurnMarker(opts.company.name),
-      "company.call_goal": stripTurnMarker(opts.company.call_goal),
+      "company.name": stripTurnMarker(opts.company.name ?? ""),
+      "company.call_goal": stripTurnMarker(opts.company.call_goal ?? ""),
       "company.dna": dna,
       "company.context": stripTurnMarker(opts.company.context?.trim() || dna),
       "call.transcript": stripTurnMarker(transcriptText(opts.lines).slice(-12_000)),
@@ -360,8 +360,8 @@ export async function draftFollowUp(opts: {
   try {
     const dna = dnaPromptValue(opts.company);
     const body = renderPrompt(opts.prompt.body, {
-      "company.name": stripTurnMarker(opts.company.name),
-      "company.tone": stripTurnMarker(opts.company.tone),
+      "company.name": stripTurnMarker(opts.company.name ?? ""),
+      "company.tone": stripTurnMarker(opts.company.tone ?? ""),
       "company.dna": dna,
       "company.context": stripTurnMarker(opts.company.context?.trim() || dna),
       "call.transcript": stripTurnMarker(transcriptText(opts.lines).slice(-12_000)),
@@ -599,7 +599,8 @@ export type IntelligenceSignals = {
 };
 
 function clampConfidence(v: unknown): number {
-  if (typeof v === "boolean") return 0.5;
+  if (v === null || v === undefined || typeof v === "boolean") return 0.5;
+  if (typeof v === "string" && !v.trim()) return 0.5;
   const n = typeof v === "number" ? v : Number(v);
   if (!Number.isFinite(n)) return 0.5;
   return Math.round(Math.min(1, Math.max(0, n)) * 1000) / 1000;
@@ -790,12 +791,12 @@ export async function extractIntelligence(
   }
   try {
     const scrubbedTranscript = opts.lines
-      .map((l) => {
+      .flatMap((l) => {
         const cleaned = scrubIntelligenceText(l.text, {
           knownNames: opts.knownNames,
           maxChars: 1000,
         });
-        return `${l.speaker === "customer" ? "Customer" : "Agent"}: ${cleaned || l.text.trim()}`;
+        return cleaned ? [`${l.speaker === "customer" ? "Customer" : "Agent"}: ${cleaned}`] : [];
       })
       .join("\n")
       .slice(-12_000);

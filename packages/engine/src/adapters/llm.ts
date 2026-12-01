@@ -244,7 +244,8 @@ export class OpenAIChat implements LLMAdapter {
       body.max_tokens = req.max_tokens;
       body.temperature = req.temperature;
     }
-    if ("reasoning_effort" in req.settings) body.reasoning_effort = req.settings.reasoning_effort;
+    if (req.settings.reasoning_effort != null)
+      body.reasoning_effort = req.settings.reasoning_effort;
     let res = await this.fetchFn(this.url, {
       method: "POST",
       headers: this.headers(),

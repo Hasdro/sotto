@@ -9,6 +9,7 @@ import {
   DEFAULT_MID_THOUGHT_SILENCE_MS,
   EndOfTurnVAD,
   FRAME_MS,
+  languageFor,
   midThought,
   SENTENCE_END,
   StickyLanguageDetector,
@@ -33,13 +34,39 @@ afterEach(() => {
 });
 
 describe("configurable bilingual VAD & midThought (Slice 5)", () => {
-  it("resolves defaults (350/650/1500) and honors engine_config.timing overrides", () => {
+  it("resolves defaults (350/650/1500), honors overrides, and guards non-finite values", () => {
     expect(vadThresholdsFromEngineConfig(null)).toEqual({
       completeSilenceMs: DEFAULT_COMPLETE_SILENCE_MS,
       midThoughtSilenceMs: DEFAULT_MID_THOUGHT_SILENCE_MS,
       flushAfterMs: DEFAULT_FLUSH_AFTER_MS,
     });
     expect(vadThresholdsFromEngineConfig(undefined)).toEqual({
+      completeSilenceMs: 350,
+      midThoughtSilenceMs: 650,
+      flushAfterMs: 1500,
+    });
+    // Non-finite, null, empty, and sub-frame values fall back or clamp cleanly
+    expect(
+      vadThresholdsFromEngineConfig({
+        timing: {
+          complete_silence_ms: Number.NaN,
+          mid_thought_silence_ms: Number.POSITIVE_INFINITY,
+          flush_after_ms: 5,
+        },
+      }),
+    ).toEqual({
+      completeSilenceMs: 350,
+      midThoughtSilenceMs: 650,
+      flushAfterMs: FRAME_MS,
+    });
+    expect(
+      vadThresholdsFromEngineConfig({
+        timing: {
+          complete_silence_ms: null as unknown as number,
+          mid_thought_silence_ms: "" as unknown as number,
+        },
+      }),
+    ).toEqual({
       completeSilenceMs: 350,
       midThoughtSilenceMs: 650,
       flushAfterMs: 1500,
@@ -93,6 +120,8 @@ describe("configurable bilingual VAD & midThought (Slice 5)", () => {
     ["كم سعر الباقة السنوية؟", false],
     ["تم الإرسال.", false],
     ["We are ready.", false],
+    ["...", true],
+    ["!!!", false],
     ["", false],
   ])("midThought(%j) -> %s", (text, expected) => {
     expect(midThought(text)).toBe(expected);
@@ -104,38 +133,38 @@ describe("configurable bilingual VAD & midThought (Slice 5)", () => {
     expect(SENTENCE_END.test("Wait..")).toBe(false);
   });
 
-  it("CustomerAudio uses engineConfig timing thresholds", async () => {
+  it("CustomerAudio honors engineConfig/timing, speech resume, unsent buffer cap, and STT failover", async () => {
     vi.useFakeTimers({
       toFake: ["setTimeout", "clearTimeout", "performance", "Date"],
     });
     const sockRef: {
-      current: (SocketLike & { emit: (m: unknown) => void; open: () => void }) | null;
+      current:
+        | (SocketLike & { emit: (m: unknown) => void; open: () => void; closeErr?: () => void })
+        | null;
     } = { current: null };
     const turns: string[] = [];
-    const cfg: EngineConfig = {
-      ...(bundle.engine_config as EngineConfig),
-      timing: {
-        complete_silence_ms: 350,
-        mid_thought_silence_ms: 650,
-        flush_after_ms: 1500,
-        holding_at_ms: 1400,
-        late_answer_until_ms: 5000,
-      },
-    };
+    const notices: string[] = [];
     const audio = new CustomerAudio({
-      routes: [{ provider: "assemblyai", model: "m" }],
+      routes: [
+        { provider: "assemblyai", model: "m" },
+        { provider: "speechmatics", model: "m" },
+      ],
       tokens: async () => ({ token: "t", param: "token" }),
       clock: realClock,
       onTurn: (e) => turns.push(e.text),
       onPartial: () => {},
-      onNotice: () => {},
-      engineConfig: cfg,
+      onNotice: (m) => notices.push(m),
+      timing: {
+        complete_silence_ms: 350,
+        mid_thought_silence_ms: 650,
+        flush_after_ms: 1500,
+      },
       socketFactory: () => {
         const s = {
           readyState: 0,
           binaryType: "",
           onopen: null as ((ev: unknown) => void) | null,
-          onclose: null,
+          onclose: null as ((ev: { code?: number; reason?: string }) => void) | null,
           onerror: null,
           onmessage: null as ((ev: { data: unknown }) => void) | null,
           send(d: string | ArrayBuffer) {
@@ -154,8 +183,15 @@ describe("configurable bilingual VAD & midThought (Slice 5)", () => {
         return s;
       },
     });
-    await audio.start();
+    // Buffer > MAX_UNSENT_FRAMES (500) before socket opens -> oldest dropped cleanly
+    const startP = audio.start();
+    for (let i = 0; i < 510; i += 1) {
+      audio.push(new Int16Array(320).buffer);
+    }
+    await startP;
     sockRef.current?.open();
+
+    // First turn: mid-thought holds, then customer resumes speaking -> merged into one turn
     for (const f of [...toneFrames(400), ...silenceFrames(360)]) {
       audio.push(f.buffer as ArrayBuffer);
     }
@@ -164,26 +200,52 @@ describe("configurable bilingual VAD & midThought (Slice 5)", () => {
       transcript: "أبي الباقة عشان",
       end_of_turn: true,
       turn_is_formatted: true,
-      words: [{ start: 0, end: 300 }],
+      words: [{ start: 10_100, end: 10_400 }],
     });
-    // Without sentence-ending punctuation, TAIL_WAIT_MS (400 ms) runs before mid-thought hold
-    // (650 - 350 = 300 ms), keeping the turn open past 600 ms and releasing at 700 ms.
-    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(450); // enters mid-thought hold (this.hold = true)
     expect(turns).toEqual([]);
-    await vi.advanceTimersByTimeAsync(200);
-    expect(turns).toEqual([]);
-    await vi.advanceTimersByTimeAsync(150);
-    expect(turns).toEqual(["أبي الباقة عشان"]);
-    await audio.stop();
+    // Customer resumes speaking during hold -> clears closing & continues same turn
+    for (const f of [...toneFrames(200), ...silenceFrames(360)]) {
+      audio.push(f.buffer as ArrayBuffer);
+    }
+    sockRef.current?.emit({
+      type: "Turn",
+      transcript: "فريقنا كبير.",
+      end_of_turn: true,
+      turn_is_formatted: true,
+      words: [{ start: 10_500, end: 10_800 }],
+    });
+    expect(turns).toEqual(["أبي الباقة عشان فريقنا كبير."]);
+
+    // Primary STT socket drops -> fails over to backup STT route with notice
+    sockRef.current?.onclose?.({ code: 4000, reason: "drop" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notices.some((n) => n.includes("switching to the backup vendor"))).toBe(true);
+
+    // Late pending turn flushed on stop()
+    sockRef.current?.open();
+    sockRef.current?.emit({ message: "RecognitionStarted" });
+    sockRef.current?.emit({
+      message: "AddTranscript",
+      metadata: { transcript: "Last words", start_time: 12, end_time: 12.5 },
+    });
+    const stopP = audio.stop();
+    await vi.advanceTimersByTimeAsync(2500);
+    await stopP;
+    expect(turns).toContain("Last words");
   });
 });
 
 describe("StickyLanguageDetector in auto mode", () => {
-  it("ignores single English tech loanwords/acronyms in Arabic calls and respects ALL-CAPS English", () => {
+  it("ignores URLs and single English tech loanwords/acronyms, and respects explicit card_language", () => {
+    expect(languageFor({ card_language: "ar" }, "Hello world")).toBe("ar");
+    expect(languageFor({ card_language: "en" }, "مرحبا")).toBe("en");
+
     const det = new StickyLanguageDetector();
     expect(det.detect("مرحبا، نبحث عن نظام مبيعات لفريقنا.")).toBe("ar");
     expect(det.detect("هل يدعم الربط مع CRM و API و cloud؟")).toBe("ar");
-    expect(det.detect("CRM API cloud ERP?")).toBe("ar");
+    expect(det.detect("https://docs.example.com/api-guide CRM API cloud ERP?")).toBe("ar");
+    expect(det.detect("Demo")).toBe("ar"); // single English word never flips Arabic call
 
     const enDet = new StickyLanguageDetector();
     expect(enDet.detect("CAN WE SEE THE FLOOR PLAN TODAY?")).toBe("en");

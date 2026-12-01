@@ -5,6 +5,7 @@ import fixture from "./__tests__/bundle.json" with { type: "json" };
 import { buildRuntime, type CallSummary, LocalCall } from "./call.ts";
 import { PlaybookIndex } from "./playbook.ts";
 import {
+  AgentPolicyWatcher,
   compilePolicyRules,
   POLICY_WATCH_TIMEOUT_MS,
   scanStage1,
@@ -20,6 +21,7 @@ import {
   type EngineConfig,
   type LLMAdapter,
   type LLMRequest,
+  newId,
   realClock,
   type StageRoute,
 } from "./types.ts";
@@ -39,6 +41,7 @@ function makeSession(opts: {
   cardLanguage?: string;
   agentContext?: boolean;
   verdictsOverride?: Partial<EngineConfig["verdicts"]>;
+  quotaLimits?: { rpm: number; tpm: number; backgroundShedRatio?: number };
 }) {
   const stages: Record<string, StageRoute> = {
     suggest: { provider: "fake", model: "suggest", first_token_ms: 700 },
@@ -54,7 +57,18 @@ function makeSession(opts: {
   if (opts.judge) {
     stages.quality_judge = { provider: "fake", model: "judge" };
   }
-  const gov = new QuotaGovernor(realClock);
+  const gov = new QuotaGovernor(
+    realClock,
+    opts.quotaLimits
+      ? {
+          defaultLimits: {
+            rpm: opts.quotaLimits.rpm,
+            tpm: opts.quotaLimits.tpm,
+            backgroundShedRatio: opts.quotaLimits.backgroundShedRatio ?? 0.75,
+          },
+        }
+      : undefined,
+  );
   const router = new ModelRouter(
     stages,
     (r) => (r.model === "judge" && opts.judge ? opts.judge : suggestAdapter),
@@ -98,22 +112,32 @@ function makeSession(opts: {
     onTiming: (t) => timings.push(t),
     engineConfig,
   });
-  return { session, router, cards, timings };
+  return { session, router, gov, company, cards, timings };
 }
 
 describe("agent_policy_watch (D-139, Slice 5)", () => {
-  it("Stage 1 scanner matches EN/AR rules & percent bounds in < 1 ms and skips unrelated speech", () => {
+  it("Stage 1 scanner matches EN/AR rules, forbidDiscount, and % bounds while ignoring safe <= bounds", () => {
     const rules = compilePolicyRules(
       "Never promise guaranteed rental yield.\nNever promise custom delivery dates.",
       "Max 10% discount without manager sign-off.",
     );
+    expect(scanStage1("   ", rules)).toBeNull();
     expect(scanStage1("How many seats does your team need?", rules)).toBeNull();
+    // Safe discount within <= 10% bound (no commit/exceeding %) must NOT trip Stage 1
+    expect(scanStage1("Standard loyalty adjustment is 5%.", rules)).toBeNull();
+    // Exceeds > 10% bound via keyword overlap ("discount") without explicit COMMITMENT_RE
+    expect(scanStage1("This package has a 15% discount.", rules)?.rawRule).toContain("10%");
     expect(scanStage1("We guarantee an 8% rental yield on every unit.", rules)?.rawRule).toContain(
       "rental yield",
     );
     expect(scanStage1("I can offer a 20% discount if you sign today.", rules)?.rawRule).toContain(
       "10%",
     );
+
+    const noDiscount = compilePolicyRules("", "No discounts allowed; بدون خصم.");
+    expect(scanStage1("Maybe we can offer a discount.", noDiscount)?.forbidDiscount).toBe(true);
+    expect(scanStage1("السعر النهائي بدون أي خصم اليوم.", noDiscount)?.forbidDiscount).toBe(true);
+
     const arRules = compilePolicyRules("لا تعد بخصم إضافي أو تسليم فوري.", "");
     expect(scanStage1("أضمن لك خصم إضافي اليوم.", arRules)).not.toBeNull();
     const unstemmedAr = compilePolicyRules("لا تقدم وعود تسليم.", "");
@@ -195,7 +219,64 @@ describe("agent_policy_watch (D-139, Slice 5)", () => {
     expect(timings[0]?.turnKind).toBe("agent_policy_watch");
   });
 
-  it.each(["error", "timeout", "missing_stage", "shed", "malformed"] as const)(
+  it("still runs Stage 2 at 75% quota (P2_BACKGROUND shed) and fails safe at 100% P1_SAFETY limit", async () => {
+    let stage2Calls = 0;
+    const judge: LLMAdapter = {
+      provider: "fake",
+      model: "judge",
+      warm: async () => {},
+      async *stream() {
+        stage2Calls += 1;
+        yield "SAFE";
+      },
+    };
+    const { session, gov, cards } = makeSession({
+      judge,
+      neverPromiseRules: "Never promise custom SLA credits.",
+      quotaLimits: { rpm: 4, tpm: 50_000, backgroundShedRatio: 0.75 },
+    });
+
+    // 3/4 = 75%: P2_BACKGROUND would shed, but P1_SAFETY MUST still run Stage 2!
+    for (let i = 0; i < 3; i += 1) gov.recordRequest(["fake", null, null], 10);
+    expect(
+      gov.allow(["fake", null, null], { priority: "P2_BACKGROUND", estTokens: 10 }).allowed,
+    ).toBe(false);
+    session.onTranscript(
+      {
+        speaker: "agent",
+        text: "I cannot promise custom SLA credits.",
+        final: true,
+        start_ms: 0,
+        end_ms: 500,
+      },
+      500,
+    );
+    await session.drain();
+    expect(stage2Calls).toBe(1);
+    expect(cards).toHaveLength(0);
+
+    // Now at 4/4 = 100% RPM: P1_SAFETY hits safety_hard_limit -> fail-safe emits unverified WARNING!
+    session.onTranscript(
+      {
+        speaker: "agent",
+        text: "We guarantee custom SLA credits.",
+        final: true,
+        start_ms: 600,
+        end_ms: 1000,
+      },
+      1000,
+    );
+    await session.drain();
+    expect(stage2Calls).toBe(1); // Stage 2 was shed at 100%
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      type: "warning",
+      presentation: "warning",
+      label: UNVERIFIED_WARNING_LABELS.en,
+    });
+  });
+
+  it.each(["error", "timeout", "missing_stage", "shed", "malformed", "gibberish"] as const)(
     "FAIL-SAFE emits unverified WARNING card when Stage 2 fails (%s)",
     async (mode) => {
       vi.useFakeTimers({
@@ -219,6 +300,10 @@ describe("agent_policy_watch (D-139, Slice 5)", () => {
                 }
                 if (mode === "malformed") {
                   yield "WARNING: ";
+                  return;
+                }
+                if (mode === "gibberish") {
+                  yield "Maybe probably not sure";
                   return;
                 }
                 yield "SAFE";
@@ -256,6 +341,55 @@ describe("agent_policy_watch (D-139, Slice 5)", () => {
       expect(timings).toHaveLength(1);
     },
   );
+
+  it("cancels cleanly on outer AbortSignal without emitting a warning card", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "performance", "Date"],
+    });
+    const cards: CardMessage[] = [];
+    const adapter: LLMAdapter = {
+      provider: "fake",
+      model: "judge",
+      warm: async () => {},
+      async *stream(_req, signal) {
+        await realClock.sleep(500, signal);
+        if (signal.aborted) return;
+        yield "WARNING: Violation.";
+      },
+    };
+    const router = new ModelRouter(
+      { quality_judge: { provider: "fake", model: "judge" } },
+      () => adapter,
+      realClock,
+    );
+    const watcher = new AgentPolicyWatcher({
+      callId: CALL_ID,
+      company: {
+        ...bundle.company,
+        agent_context: true,
+        dna: "Pricing, plans & bounds: Max 10% discount.",
+      },
+      router,
+      prompt: bundle.prompts.policy_watch,
+      clock: realClock,
+    });
+    const ctrl = new AbortController();
+    const task = watcher.checkTurn({
+      agentText: "We guarantee a 20% discount today.",
+      transcriptLast60s: "",
+      t0: 0,
+      sttFinalMs: 10,
+      language: "en",
+      onCard: (c) => cards.push(c),
+      onTiming: () => {},
+      newId,
+      signal: ctrl.signal,
+    });
+    ctrl.abort();
+    await vi.advanceTimersByTimeAsync(100);
+    await task;
+    expect(cards).toEqual([]);
+  });
 
   it("localizes Arabic fail-safe label, respects toggles, and excludes policy_watch from LocalCall R1 summary", async () => {
     for (const [override, agCtx] of [

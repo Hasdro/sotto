@@ -507,10 +507,13 @@ export class CallSession {
         const recentTopics = new Set(
           this.recentCards.map((c) => c.topicId).filter((id): id is string => Boolean(id)),
         );
-        const recentTexts = new Set(this.recentCards.map((c) => c.text.trim().toLowerCase()));
+        const recentTexts = new Set(
+          this.recentCards.map((c) => c.text.replace(/\s+/g, " ").trim().toLowerCase()),
+        );
         const topHit = top[0] ?? null;
         const alreadyCovered =
-          topHit !== null && recentTexts.has(topHit.entry.short_answer.trim().toLowerCase());
+          topHit !== null &&
+          recentTexts.has(topHit.entry.short_answer.replace(/\s+/g, " ").trim().toLowerCase());
         if (
           this.allowedVerdicts().includes("say") &&
           topHit !== null &&
@@ -597,6 +600,7 @@ export class CallSession {
         result,
         signal: ctrl.signal,
       })) {
+        if (handle.aborted || ctrl.signal.aborted) return "skip";
         const text = parser.feed(chunk);
         if (parser.verdict === "no_answer") return "no_answer";
         if (parser.verdict === "skip") return "skip";
