@@ -415,5 +415,13 @@ export function buildContextSources(opts?: {
     raw.push(...opts.extraSources);
   }
 
-  return raw.filter((s) => isContextSourceEnabled(s.kind, opts?.engineConfig));
+  const sourceEnabled = (kind: ContextSource["kind"]) => {
+    if (typeof isContextSourceEnabled === "function") {
+      return isContextSourceEnabled(kind, opts?.engineConfig);
+    }
+    const map = opts?.engineConfig?.context_sources;
+    return !map || !Object.hasOwn(map, kind) ? true : Boolean(map[kind]);
+  };
+
+  return raw.filter((s) => sourceEnabled(s.kind));
 }

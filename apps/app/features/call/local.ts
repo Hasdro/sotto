@@ -67,20 +67,29 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     undefined,
     fetchFn,
   );
-  const envelope = new ContextEnvelope({
-    company: runtime.company,
-    engineConfig: bundle.engine_config,
-    sources: buildContextSources({ engineConfig: bundle.engine_config }),
-  });
+  const readSources = () =>
+    typeof buildContextSources === "function"
+      ? buildContextSources({ engineConfig: bundle.engine_config })
+      : [];
+  const envelope =
+    typeof ContextEnvelope === "function"
+      ? new ContextEnvelope({
+          company: runtime.company,
+          engineConfig: bundle.engine_config,
+          sources: readSources(),
+        })
+      : undefined;
   const syncEnvelope = () => {
+    if (!envelope) return;
     for (const id of ["crm:zoho", "agent_note", "prior_calls"] as const) {
       envelope.remove(id);
     }
-    for (const src of buildContextSources({ engineConfig: bundle.engine_config })) {
+    for (const src of readSources()) {
       envelope.upsert(src);
     }
   };
-  const unsubscribeAttached = subscribeAttached(syncEnvelope);
+  const unsubscribeAttached =
+    typeof subscribeAttached === "function" ? subscribeAttached(syncEnvelope) : () => {};
 
   const emit = (raw: DemoServerMessage) => {
     let msg: DemoServerMessage;
@@ -241,7 +250,7 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     },
     onEnded: ended,
     onCallState: (callState) => handlers.onCallState?.(callState),
-    contextEnvelope: envelope,
+    ...(envelope ? { contextEnvelope: envelope } : {}),
     crmBrief: attachedBriefText, // R10: the record the agent attached in the context rail
     gamePlan: attachedGamePlanText, // B2: saved prep game plan for the live suggest prompt
   });

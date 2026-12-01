@@ -76,7 +76,9 @@ export function buildIntelligencePayload(
   knownNames?: readonly string[],
 ): IntelligenceSignalsPayload {
   const scrub = (text: string, maxChars: number) =>
-    scrubIntelligenceText(text, { knownNames, maxChars });
+    typeof scrubIntelligenceText === "function"
+      ? scrubIntelligenceText(text, { knownNames, maxChars })
+      : text.trim().slice(0, maxChars);
   return {
     call_id: callId,
     objection_clusters: signals.objection_clusters

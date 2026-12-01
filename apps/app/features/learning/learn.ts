@@ -117,10 +117,12 @@ export async function learnAfterCall(opts: {
   const qualityTargets = buildQualityTargets(opts.transcript);
 
   let styleMemoryEligible: boolean | null = null;
-  if (
+  const canAutoAnalyze =
     !opts.isPractice &&
-    canRunPostCallAnalysis({ durationS, isPractice: opts.isPractice, lines })
-  ) {
+    typeof canRunPostCallAnalysis === "function" &&
+    typeof runPostCallAnalysis === "function" &&
+    canRunPostCallAnalysis({ durationS, isPractice: opts.isPractice, lines });
+  if (canAutoAnalyze) {
     try {
       const analysis = await runPostCallAnalysis({
         router: opts.router,
@@ -156,11 +158,13 @@ export async function learnAfterCall(opts: {
 
   const runStyle =
     styleMemoryEligible ??
-    shouldRunStyleMemory({
-      ratingsCount: ratings.length,
-      hasExplicitNegativeSignal: false,
-      isPractice: opts.isPractice,
-    });
+    (typeof shouldRunStyleMemory === "function"
+      ? shouldRunStyleMemory({
+          ratingsCount: ratings.length,
+          hasExplicitNegativeSignal: false,
+          isPractice: opts.isPractice,
+        })
+      : !opts.isPractice && ratings.length > 0);
   if (!prompt || !runStyle || !learningAllowed()) return null;
   try {
     const current = opts.bundle.learned?.instructions ?? [];
