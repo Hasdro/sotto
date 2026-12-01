@@ -2,10 +2,10 @@
 
 ## Resume Checkpoint
 - **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence`
-- **LAST_COMPLETED_SLICE:** `Wave 1 Complete (Wave 1A merged @ 6fda97d, Wave 1B merged @ ceafbe0, Wave 1C merged on phase9/zero-nonsense-intelligence)`
-- **OPEN_WORKTREES:** `Launching Wave 2 (Shared Card Format, Live UI, Admin DNA & Company Intelligence UI)`
-- **VERIFIED_CHECKS:** `pnpm gen` synced (`bundle.json`); `pnpm replay --all` PASS (`p50=649 ms`, `p95=1093 ms <= 1500 ms`); `@sotto/engine` 14/14 files, 173/173 passed in 850 ms (`95.58%` stmts, `85.23%` branches); `pnpm -r --if-present typecheck` PASS (all 5 TS pkgs); `apps/agent-worker` `1062 passed` (1 cross-stream check `test_the_app_reads_the_same_catalog_file` fixed by Wave 2 `catalog.ts`), `check_coverage.py` `90.40%` (`pipeline/ 95.85%`, `router/ 97.13%`, `adapters/ 92.24%`), `mypy` 288 files 0 errors, `ruff` + `check-boundaries.sh` ok; `supabase test db` local-only
-- **NEXT_RESUME_ACTION:** Complete Wave 2 (`phase9/zni-wave2-ui`), review (`web-performance-auditor` + `code-reviewer` + `pnpm a11y` + `check_bundle_size.py`) & merge, then execute Wave 3 (`phase9/zni-wave3-bakeoff`, pausing before live paid `pnpm replay:live`).
+- **LAST_COMPLETED_SLICE:** `Wave 2 — Shared Card Format, Minimal Live UI, Admin Sales DNA & Company Intelligence UI (merged into phase9/zero-nonsense-intelligence; web-performance-auditor PASS + code-reviewer APPROVE)`
+- **OPEN_WORKTREES:** `Launching Wave 3 (Golden Suite & Replay Harness — pausing before live paid pnpm replay:live)`
+- **VERIFIED_CHECKS:** `pnpm gen` 0 drift; `pnpm -r --if-present typecheck` 5/5 TS pkgs ok; `@sotto/shared` 36/36, `@sotto/ui` 195+117, `@sotto/app` 110 suites / 757 passed, `test_features.py` 15/15 passed; web bundle `656.08 KB gz <= 700 KB` (`__common` 242.1 KB gz); `pnpm a11y` 106 checks 0 serious/critical; `pnpm replay --all` p50 649 / p95 1093 ms; `supabase test db` local-only
+- **NEXT_RESUME_ACTION:** Complete Wave 3 golden suite (`04–08`) + replay harness (`phase9/zni-wave3-bakeoff`), review (`latency-guardian` + `test-engineer`) & merge, then ask owner before spending live vendor credits on `pnpm replay:live`.
 
 ---
 
@@ -58,14 +58,14 @@
 ---
 
 ## Wave 2 — Shared Format, Live UI, Admin DNA & Intelligence UI (Blocked until Wave 1 merged)
-**Branch:** `phase9/zni-wave2-ui` | **Status:** `[ ] pending Wave 1`
-- [ ] Slice 6 shared formatter: `packages/shared/src/cardFormat.ts` (`formatCardContent`), remove duplicate `splitCardWhy`
-- [ ] Slice 6 live UI: `SuggestionCard.tsx` (`live`, `presentation`, suppress badges/Why/ratings while live), `CardStack.tsx`, `app/mini.tsx` (sanitized `copyText`), `app/history/*` & after-call `Why?`/ratings, `features/cards/reducer.ts` monotonic `turnSeq` ordering
-- [ ] Slice 3 UI: `GET/PUT /api/v1/company/dna` wiring in `Knowledge.tsx` + `admin/settings.tsx` (structured fields + legacy migration banner + website/pitch auto-fill drawer, EN+AR), `features/crm/attached.ts` (`agent_note` quick context, opt-in `prior_calls` matcher, `crm:zoho` `ContextSource` bridge), `app/call.tsx` (`CallStatePanel` fed by `CallStateUpdater`)
-- [ ] Slice 7 UI: add `"company_intelligence"` to `apps/app/features/flags/catalog.ts` (fixes `test_the_app_reads_the_same_catalog_file`), auto-trigger post-call quality + PII-scrubbed intelligence signal upload (`learning/learn.ts`, `coaching/signals.ts`), `features/intelligence/*` + `app/intelligence.tsx` (Objections, Missed Opportunities, Recurring Questions, Playbook Gaps + 1-click Add to Playbook / Dismiss), links in `coaching.tsx` / `reports.tsx` / `AppShell.tsx`, and sync `scripts/a11y.mjs` `OWNER_VIEWS` with `PLATFORM_VIEWS` (`"engine"`)
-- [ ] Tests (Jest/Vitest EN+AR, Light/Dark, 390/1280) + `pnpm a11y` + `check_bundle_size.py` (`<= 700 KB`)
-- [ ] Specialist Reviews before merge: `web-performance-auditor` + `code-reviewer`
-- [ ] Merged into `phase9/zero-nonsense-intelligence`
+**Branch:** `phase9/zni-wave2-ui` | **Status:** `[x] merged`
+- [x] Slice 6 shared formatter: `packages/shared/src/cardFormat.ts` (`formatCardContent` evaluating `TIP:`/`WARNING:` prefixes cleanly), removed duplicate `splitCardWhy`
+- [x] Slice 6 live UI: `SuggestionCard.tsx` (`live`, `presentation`), `CardStack.tsx`, `app/mini.tsx` + `DesktopBridge.tsx` (sanitized `copyText`, streaming `cardPresentation` persisted in `local.ts`), `app/history/*` & after-call `Why?`/ratings, `features/cards/reducer.ts` monotonic `turnSeq` ordering
+- [x] Slice 3 UI: `GET/PUT /api/v1/company/dna` wiring in `Knowledge.tsx` + `admin/settings.tsx` (`<FeatureGate feature="ai_knowledge">`, role guard, structured fields, legacy banner, `<SegmentedControl>` auto-fill drawer via `/playbook/bootstrap/material`, localized errors, route-split `dna.ts`), `features/crm/attached.ts` + `ListenStart.tsx` + `local.ts` (`agent_note` fast path, metadata-first `prior_calls`, `crm:zoho` `ContextSource`, `clearBoundCall()`), `app/call.tsx` (`CallStatePanel` fed by `CallStateUpdater`)
+- [x] Slice 7 UI: added `"company_intelligence"` to `apps/app/features/flags/catalog.ts` (`test_features.py` 15/15 pass), removed `MIN_RATINGS = 3`, auto-triggered PII-scrubbed intelligence signals (`learning/learn.ts`, `coaching/signals.ts` w/ immediate `flushOutbox()`), `features/intelligence/*` + `app/intelligence.tsx` (`objection` + `faq`/`product` API alignment, `<Spinner />`, 40-word cap, early toggle, 1-click Add to Playbook / Dismiss, route-split `strings.ts`), links in `coaching.tsx` / `reports.tsx` / `AppShell.tsx`, synced `scripts/a11y.mjs` `OWNER_VIEWS` + `/intelligence`
+- [x] Tests: `@sotto/shared` 36, `@sotto/ui` 195+117, `@sotto/app` 110 suites / 757 passed, `test_features.py` 15, `pnpm a11y` 106 checks 0 serious/critical, bundle `656.08 KB gz <= 700 KB` (`__common` 242.1 KB gz)
+- [x] Specialist Reviews passed: `web-performance-auditor` (`PASS`), `code-reviewer` (`APPROVE`)
+- [x] Merged into `phase9/zero-nonsense-intelligence`
 
 ---
 
