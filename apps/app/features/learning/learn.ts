@@ -1,8 +1,8 @@
 /**
- * After a call with at least three ratings (D-034, T-059): the device sends the minimised packet
- * to the `learned_extract` prompt on the summary stage, then sends only the resulting list to the
- * server. The new list reaches the live prompt through the next bundle, never the call that just
- * ended or one already running.
+ * Post-call intelligence & style memory (D-034, T-059, Slice 7): automatically analyzes finished
+ * non-practice calls >= 30 s, queues PII-scrubbed intelligence signals when enabled, and updates
+ * personal style rules on >= 1 rating or a negative `quality_judge` signal. New rules reach the
+ * live prompt through the next bundle, never the call that just ended or one already running.
  */
 import {
   type CallBundle,
@@ -13,10 +13,15 @@ import {
   runPostCallAnalysis,
   shouldRunStyleMemory,
 } from "@sotto/engine";
-import { cloudApi, cloudState, refreshFeatures } from "../../lib/cloud";
+import { cloudActive, cloudApi, cloudState, refreshFeatures } from "../../lib/cloud";
 import { type DeviceEntry, deviceCall } from "../../lib/deviceHistory";
+import { flushOutbox } from "../../lib/outbox";
 import { coachingApi } from "../coaching/api";
-import { buildSignals, enqueueIntelligenceSignals } from "../coaching/signals";
+import {
+  buildSignals,
+  enqueueIntelligenceSignals,
+  intelligenceSignalsAllowed,
+} from "../coaching/signals";
 import { stateOf } from "../flags/catalog";
 import { type RatedCard, ratingsFor } from "../rating/ratings";
 import { buildPacket, MAX_ITEMS } from "./packet";
@@ -117,6 +122,8 @@ export async function learnAfterCall(opts: {
   const qualityTargets = buildQualityTargets(opts.transcript);
 
   let styleMemoryEligible: boolean | null = null;
+  const intelAllowed =
+    typeof intelligenceSignalsAllowed === "function" ? intelligenceSignalsAllowed() : false;
   const canAutoAnalyze =
     !opts.isPractice &&
     typeof canRunPostCallAnalysis === "function" &&
@@ -137,7 +144,7 @@ export async function learnAfterCall(opts: {
           ...(opts.bundle.card_tone?.banned_en ?? []),
           ...(opts.bundle.card_tone?.banned_ar ?? []),
         ],
-        intelligencePrompt: opts.bundle.prompts.intelligence_extract,
+        intelligencePrompt: intelAllowed ? opts.bundle.prompts.intelligence_extract : undefined,
         escalations: opts.escalations,
         notHelpfulQuestions,
         playbook: opts.bundle.playbook,
@@ -145,10 +152,13 @@ export async function learnAfterCall(opts: {
         ratingsCount: ratings.length,
         now: opts.now,
       });
-      if (analysis.intelligence) {
-        enqueueIntelligenceSignals(opts.callId, analysis.intelligence, {
+      if (analysis.intelligence && intelAllowed) {
+        const queuedId = enqueueIntelligenceSignals(opts.callId, analysis.intelligence, {
           knownNames: opts.knownNames,
         });
+        if (queuedId && typeof cloudActive === "function" && cloudActive()) {
+          void flushOutbox().catch(() => {});
+        }
       }
       styleMemoryEligible = analysis.styleMemoryEligible;
     } catch (err) {

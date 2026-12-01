@@ -1,5 +1,5 @@
 import { buildRuntime, type CallBundle, type CompanyDna, renderPrompt } from "@sotto/engine";
-import { cloudApi } from "../../lib/cloud";
+import { CloudError, cloudApi } from "../../lib/cloud";
 import type { Locale } from "../../lib/i18n";
 
 export type CompanyDnaFields = CompanyDna;
@@ -8,7 +8,7 @@ export type CompanyDnaResponse = CompanyDnaFields & {
   dna_fields: CompanyDnaFields;
   dna: string;
   ai_knowledge: boolean;
-  ai_knowledge_state?: string;
+  ai_knowledge_state?: "on" | "off_by_platform" | "off_by_org" | string;
 };
 
 export type DnaEditableKey = Exclude<keyof CompanyDnaFields, "legacy_migrated_context">;
@@ -111,7 +111,7 @@ export const DNA_FIELD_META: readonly DnaFieldMeta[] = [
     label: { en: "Default call goal", ar: "الهدف الافتراضي للمكالمة" },
     placeholder: {
       en: "Book a 15-minute technical walkthrough.",
-      ar: "حجز جلسة عرض عملي لمدة ١٥ دقيقة.",
+      ar: "حجز جلسة عرض عملي لمدة 15 دقيقة.",
     },
   },
 ];
@@ -157,6 +157,7 @@ export const DNA_UI = {
   },
   sourceWebsite: { en: "Website URL", ar: "رابط الموقع" },
   sourcePitch: { en: "Paste pitch", ar: "لصق النص" },
+  sourceSwitchLabel: { en: "Source type", ar: "نوع المصدر" },
   urlLabel: { en: "Company website URL", ar: "رابط موقع الشركة" },
   urlPlaceholder: { en: "https://company.example", ar: "https://company.example" },
   pitchLabel: { en: "Pitch, brochure, or FAQ text", ar: "نص تعريفي أو عرض مبيعات" },
@@ -180,15 +181,35 @@ export const DNA_UI = {
     en: "Could not fetch website content. Paste your pitch text directly instead.",
     ar: "تعذّر جلب محتوى الموقع. يمكنك لصق النص مباشرة كبديل.",
   },
-  adminSettingsDesc: {
-    en: "Manage structured offer, buyer ICP, verified proof, pricing limits, and never-promise rules.",
-    ar: "إدارة وصف المنتج، العميل المثالي، الإثباتات الموثّقة، حدود الأسعار، وما يُمنع الوعد به.",
+  bootstrapOffError: {
+    en: "Website scanning is disabled by your workspace admin. Switch to Paste pitch instead.",
+    ar: "مسح المواقع معطّل حالياً. استخدم خيار لصق النص بدلاً من ذلك.",
   },
-  adminSettingsAction: {
-    en: "Open Company Sales DNA",
-    ar: "فتح هوية المبيعات",
+  consentRequiredError: {
+    en: "Website scanning requires admin bootstrap consent first, or switch to Paste pitch.",
+    ar: "يتطلب مسح المواقع موافقة المشرف أولاً، أو استخدم خيار لصق النص.",
+  },
+  adminOnlyError: {
+    en: "Only workspace admins can edit Company Sales DNA.",
+    ar: "يستطيع مشرفو الشركة فقط تعديل هوية المبيعات.",
+  },
+  aiDisabledBanner: {
+    en: "Company Sales DNA editing is disabled for this workspace.",
+    ar: "تحرير هوية المبيعات معطّل لهذه الشركة.",
   },
 } as const satisfies Record<string, LocalizedText>;
+
+export function localizeDnaError(err: unknown, fallback: string, locale: Locale): string {
+  if (!(err instanceof CloudError)) return fallback;
+  const code = (err.code ?? "").toLowerCase();
+  if (code.includes("consent")) return DNA_UI.consentRequiredError[locale];
+  if (code.includes("feature_off") || code.includes("off_by")) {
+    return DNA_UI.bootstrapOffError[locale];
+  }
+  if (code === "forbidden" || err.status === 403) return DNA_UI.adminOnlyError[locale];
+  if (locale === "ar") return fallback;
+  return err.message || fallback;
+}
 
 export function normalizeDnaFields(raw?: Partial<CompanyDnaFields> | null): CompanyDnaFields {
   return {

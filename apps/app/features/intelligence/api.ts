@@ -1,7 +1,7 @@
 import { cloudApi } from "../../lib/cloud";
 
 export type IntelligenceClusterKind =
-  | "objection_cluster"
+  | "objection"
   | "recurring_question"
   | "missed_opportunity"
   | "playbook_gap";
@@ -21,7 +21,7 @@ export type IntelligenceCluster = {
   signal_type: "verified" | "inference";
   linked_playbook_id: string | null;
   covered_in_playbook: boolean;
-  status: "open" | "covered" | "dismissed" | string;
+  status: "open" | "added" | "covered" | "dismissed" | string;
   is_early_signal: boolean;
   first_seen_at: number;
   last_seen_at: number;
@@ -56,19 +56,37 @@ export type AddToPlaybookBody = {
   answer: string;
   details?: string;
   follow_up?: string;
-  kind?: "answer" | "objection" | "policy";
+  kind?: "faq" | "objection" | "product";
   tags?: string[];
+};
+
+export type IntelligenceFetchOptions = {
+  days?: number;
+  includeEarly?: boolean;
+  minCalls?: number;
+  minConfidence?: number;
 };
 
 const enc = (id: string) => encodeURIComponent(id);
 
 export const intelligenceApi = {
-  fetch: (days = 30, includeEarly = false) =>
-    cloudApi<IntelligenceResponse>(
-      `/api/v1/intelligence?days=${days}&include_early=${includeEarly ? "true" : "false"}`,
-    ),
+  fetch: (daysOrOpts: number | IntelligenceFetchOptions = 30, includeEarlyArg = false) => {
+    const opts =
+      typeof daysOrOpts === "number"
+        ? { days: daysOrOpts, includeEarly: includeEarlyArg }
+        : daysOrOpts;
+    const days = opts.days ?? 30;
+    const includeEarly = opts.includeEarly ?? false;
+    const params = new URLSearchParams({
+      days: String(days),
+      include_early: includeEarly ? "true" : "false",
+    });
+    if (opts.minCalls !== undefined) params.set("min_calls", String(opts.minCalls));
+    if (opts.minConfidence !== undefined) params.set("min_confidence", String(opts.minConfidence));
+    return cloudApi<IntelligenceResponse>(`/api/v1/intelligence?${params.toString()}`);
+  },
   addToPlaybook: (clusterId: string, body: AddToPlaybookBody) =>
-    cloudApi<{ cluster_id: string; playbook_id: string; status: string }>(
+    cloudApi<{ cluster_id: string; playbook_id: string; status: string; deduplicated?: boolean }>(
       `/api/v1/intelligence/clusters/${enc(clusterId)}/add-to-playbook`,
       { method: "POST", body },
     ),

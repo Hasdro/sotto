@@ -1,8 +1,19 @@
 import type { CallBundle } from "@sotto/engine";
-import { Badge, Button, radius, Sheet, space, Text, TextField, useTheme } from "@sotto/ui";
-import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
-import { CloudError, refreshCloud } from "../../lib/cloud";
+import {
+  Badge,
+  Button,
+  radius,
+  SegmentedControl,
+  Sheet,
+  space,
+  Text,
+  TextField,
+  useTheme,
+} from "@sotto/ui";
+import { useEffect, useRef, useState } from "react";
+import { StyleSheet, View } from "react-native";
+import { useFeature } from "../../components/FeatureGate";
+import { refreshCloud } from "../../lib/cloud";
 import { useI18n } from "../../lib/locale";
 import { useCloud } from "../../lib/useCloud";
 import { bootstrapApi } from "../bootstrap/api";
@@ -15,6 +26,7 @@ import {
   draftCompanyDna,
   EMPTY_DNA_FIELDS,
   fetchCompanyDna,
+  localizeDnaError,
   normalizeDnaFields,
   saveCompanyDna,
 } from "./dna";
@@ -24,19 +36,24 @@ type Status = { kind: "idle" } | { kind: "saved" } | { kind: "error"; message: s
 export function Knowledge() {
   const { color } = useTheme();
   const { locale } = useI18n();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+
   const cloud = useCloud();
+  const aiFeature = useFeature("ai_knowledge");
   const rtl = locale === "ar";
   const textAlign = rtl ? "right" : "left";
 
   const signedIn = cloud.status === "signed_in";
+  const isAdmin = cloud.status === "signed_in" ? cloud.me.user.role === "admin" : false;
   const bundle = cloud.status === "signed_in" ? cloud.bundle : null;
-  const seededDna = (bundle?.company as { dna_fields?: Partial<CompanyDnaFields> } | undefined)
-    ?.dna_fields;
+  const seededDna = bundle?.company.dna_fields;
   const hasSeededDna = Boolean(seededDna);
 
   const [fields, setFields] = useState<CompanyDnaFields>(() =>
     seededDna ? normalizeDnaFields(seededDna) : EMPTY_DNA_FIELDS,
   );
+  const [serverAiOn, setServerAiOn] = useState<boolean>(true);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
 
@@ -50,23 +67,28 @@ export function Knowledge() {
   const [preview, setPreview] = useState<Partial<Record<DnaEditableKey, string>> | null>(null);
 
   useEffect(() => {
-    if (!signedIn) return;
+    if (!signedIn || !isAdmin) return;
     let live = true;
     fetchCompanyDna()
       .then((res) => {
         if (!live) return;
+        setServerAiOn(res.ai_knowledge !== false);
         setFields(res.dna_fields);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!live) return;
         if (!hasSeededDna) {
-          setStatus({ kind: "error", message: DNA_UI.loadError[locale] });
+          const lang = localeRef.current;
+          setStatus({
+            kind: "error",
+            message: localizeDnaError(err, DNA_UI.loadError[lang], lang),
+          });
         }
       });
     return () => {
       live = false;
     };
-  }, [signedIn, hasSeededDna, locale]);
+  }, [signedIn, isAdmin, hasSeededDna]);
 
   const setField = (key: keyof CompanyDnaFields, val: string) => {
     setFields((prev) => ({ ...prev, [key]: val }));
@@ -83,12 +105,12 @@ export function Knowledge() {
     setStatus({ kind: "idle" });
     try {
       const saved = await saveCompanyDna(fields);
+      setServerAiOn(saved.ai_knowledge !== false);
       setFields(saved.dna_fields);
       setStatus({ kind: "saved" });
       await refreshCloud().catch(() => undefined);
     } catch (e) {
-      const msg = e instanceof CloudError ? e.message : DNA_UI.saveError[locale];
-      setStatus({ kind: "error", message: msg });
+      setStatus({ kind: "error", message: localizeDnaError(e, DNA_UI.saveError[locale], locale) });
     } finally {
       setBusy(false);
     }
@@ -121,8 +143,7 @@ export function Knowledge() {
       });
       setPreview(drafted);
     } catch (e) {
-      const msg = e instanceof CloudError ? e.message : DNA_UI.fetchError[locale];
-      setDraftError(msg);
+      setDraftError(localizeDnaError(e, DNA_UI.fetchError[locale], locale));
     } finally {
       setDrafting(false);
     }
@@ -149,6 +170,26 @@ export function Knowledge() {
       <View style={styles.box} testID="settings-knowledge">
         <Text variant="secondary" tone="muted" style={{ textAlign }}>
           {DNA_UI.signInRequired[locale]}
+        </Text>
+      </View>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <View style={styles.box} testID="settings-knowledge">
+        <Text variant="secondary" tone="muted" testID="dna-admin-only" style={{ textAlign }}>
+          {DNA_UI.adminOnlyError[locale]}
+        </Text>
+      </View>
+    );
+  }
+
+  if (aiFeature.state !== "available" || !serverAiOn) {
+    return (
+      <View style={styles.box} testID="settings-knowledge">
+        <Text variant="secondary" tone="muted" testID="dna-disabled" style={{ textAlign }}>
+          {DNA_UI.aiDisabledBanner[locale]}
         </Text>
       </View>
     );
@@ -283,32 +324,16 @@ export function Knowledge() {
         }
       >
         <View style={styles.sheetBody}>
-          <View style={styles.modeRow}>
-            {(["website", "paste"] as const).map((mode) => {
-              const active = sourceMode === mode;
-              const label =
-                mode === "website" ? DNA_UI.sourceWebsite[locale] : DNA_UI.sourcePitch[locale];
-              return (
-                <Pressable
-                  key={mode}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setSourceMode(mode)}
-                  style={[
-                    styles.modeTab,
-                    {
-                      backgroundColor: active ? color.signalFill : color.surfaceSunken,
-                      borderColor: active ? color.primary : color.border,
-                    },
-                  ]}
-                >
-                  <Text variant="secondary" weight={active ? "semibold" : "medium"}>
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SegmentedControl
+            testID="dna-autofill-source-tabs"
+            accessibilityLabel={DNA_UI.sourceSwitchLabel[locale]}
+            value={sourceMode}
+            onChange={setSourceMode}
+            options={[
+              { value: "website", label: DNA_UI.sourceWebsite[locale] },
+              { value: "paste", label: DNA_UI.sourcePitch[locale] },
+            ]}
+          />
 
           {sourceMode === "website" ? (
             <TextField
@@ -424,16 +449,6 @@ const styles = StyleSheet.create({
   },
   sheetBody: {
     gap: space.md,
-  },
-  modeRow: {
-    flexDirection: "row",
-    gap: space.sm,
-  },
-  modeTab: {
-    paddingHorizontal: space.md,
-    paddingVertical: space.xs,
-    borderRadius: radius.sm,
-    borderWidth: 1,
   },
   previewBox: {
     borderWidth: 1,

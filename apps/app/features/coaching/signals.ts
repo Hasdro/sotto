@@ -5,9 +5,10 @@
  * line, like an escalation). Nothing else from the call leaves the device.
  */
 import { type IntelligenceSignals, scrubIntelligenceText } from "@sotto/engine";
-import { cloudApi } from "../../lib/cloud";
+import { cloudApi, cloudState } from "../../lib/cloud";
 import type { DeviceEntry } from "../../lib/deviceHistory";
 import { enqueue, registerOutboxSender } from "../../lib/outbox";
+import { stateOf } from "../flags/catalog";
 import type { RatedCard } from "../rating/ratings";
 import { type Theme, themeOf } from "../reports/objections";
 
@@ -112,11 +113,23 @@ export function buildIntelligencePayload(
   };
 }
 
+/**
+ * True when signed in and `company_intelligence` is not disabled by the org or platform
+ * (agents with `"no_permission"` on the dashboard still contribute scrubbed call signals).
+ */
+export function intelligenceSignalsAllowed(): boolean {
+  const s = cloudState();
+  if (s.status !== "signed_in") return false;
+  const st = stateOf(s.me.features, "company_intelligence").state;
+  return st !== "off_by_platform" && st !== "off_by_org";
+}
+
 export function enqueueIntelligenceSignals(
   callId: string,
   signals: IntelligenceSignals,
   opts?: { knownNames?: readonly string[] },
 ): string | null {
+  if (typeof cloudState === "function" && !intelligenceSignalsAllowed()) return null;
   ensureIntelligenceOutboxRegistered();
   const payload = buildIntelligencePayload(callId, signals, opts?.knownNames);
   const count =

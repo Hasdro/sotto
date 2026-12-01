@@ -24,10 +24,10 @@ import {
 import { useRouter } from "expo-router";
 import { type ReactNode, useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { FeatureGate } from "../../components/FeatureGate";
 import { ConsentPanel } from "../../features/admin/Consent";
 import { type RecordCalls, useCompanyDefaults } from "../../features/admin/defaults";
 import { type CardLanguage, useCompanySettings } from "../../features/admin/settings";
-import { DNA_UI } from "../../features/settings/dna";
 import type { Locale, StringKey } from "../../lib/i18n";
 import { useI18n } from "../../lib/locale";
 
@@ -113,7 +113,9 @@ export default function SettingsScreen() {
           onSave={(v) => change({ manager_email: v })}
         />
       </Section>
-      <CompanyDnaSection />
+      <FeatureGate feature="ai_knowledge">
+        <CompanyDnaSection />
+      </FeatureGate>
       <Section icon="shield" title={t("admin.defaults.vendors")}>
         <View style={styles.field}>
           <ConsentPanel state={defaults} hideTitle />
@@ -250,18 +252,18 @@ function ManagerEmail({ value, onSave }: { value: string; onSave: (v: string) =>
 
 function CompanyDnaSection() {
   const router = useRouter();
-  const { locale } = useI18n();
+  const { t } = useI18n();
   return (
-    <Section icon="spark" title={DNA_UI.heading[locale]}>
+    <Section icon="spark" title={t("dna.section.title")}>
       <Text variant="secondary" tone="muted">
-        {DNA_UI.adminSettingsDesc[locale]}
+        {t("dna.section.desc")}
       </Text>
       <View style={styles.field}>
         <Button
           testID="admin-settings-open-dna"
           variant="secondary"
           size="md"
-          label={DNA_UI.adminSettingsAction[locale]}
+          label={t("dna.section.open")}
           onPress={() => router.push("/settings#knowledge" as never)}
         />
       </View>

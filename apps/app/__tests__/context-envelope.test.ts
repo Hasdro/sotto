@@ -3,8 +3,11 @@ import type { Brief } from "../features/crm/api";
 import {
   agentNote,
   attachBrief,
+  bindCall,
   buildContextSources,
   clearAttached,
+  clearBoundCall,
+  crmContextKey,
   matchPriorCalls,
   priorCallsEnabled,
   resetAttached,
@@ -192,5 +195,23 @@ describe("Pluggable ContextEnvelope preparation", () => {
       "agent_note",
       "integration:calendar",
     ]);
+  });
+
+  it("clearBoundCall preserves pre-call attachments but clears stale bound call attachments", () => {
+    attachBrief(makeBrief());
+    setAgentNote("Pre-call note");
+    setPriorCallsEnabled(true);
+
+    // Pre-call state (`call === null`): preserved across starting a new call.
+    clearBoundCall();
+    expect(agentNote()).toBe("Pre-call note");
+    expect(crmContextKey()).toContain("Nadia Harb");
+
+    // Once bound to a call, ending and restarting from EndedView clears the old call's context.
+    bindCall("call-prev");
+    clearBoundCall();
+    expect(agentNote()).toBe("");
+    expect(priorCallsEnabled()).toBe(false);
+    expect(buildContextSources({ priorCalls: [] })).toEqual([]);
   });
 });

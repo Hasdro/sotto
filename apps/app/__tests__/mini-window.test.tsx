@@ -59,6 +59,33 @@ describe("miniStateOf (UX-005)", () => {
     expect(m.source).toBe("practice");
   });
 
+  it("live: preserves resolved tip presentation across streamed deltas without prefix bleed", () => {
+    const s = sessionOf([
+      hello,
+      { type: "call_started", call_id: CALL },
+      card({
+        seq: 0,
+        type: "question",
+        source: "ai",
+        presentation: "tip",
+        delta: "TIP: Confirm CRM",
+        done: false,
+      }),
+      card({
+        seq: 1,
+        type: "question",
+        source: "ai",
+        presentation: undefined,
+        delta: " timeline.\nWHY: Avoid surprises.",
+        done: true,
+      }),
+    ]);
+    const m = miniStateOf(s, "computer");
+    expect(m.live).toBe(true);
+    expect(m.card?.presentation).toBe("tip");
+    expect(m.card?.text).toBe("Confirm CRM timeline.");
+  });
+
   it("ended: nothing stays in the mini window, even though the call screen keeps its cards", () => {
     const s = sessionOf([
       hello,

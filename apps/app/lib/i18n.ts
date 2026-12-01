@@ -1060,6 +1060,11 @@ const en = {
   "learning.cardLink": "See, edit or switch them off",
   "nav.coaching": "Coaching",
   "nav.intelligence": "Intelligence",
+  "intelligence.link": "Company Intelligence",
+  "dna.section.title": "Company Sales DNA",
+  "dna.section.desc":
+    "Manage structured offer, buyer ICP, verified proof, pricing limits, and never-promise rules.",
+  "dna.section.open": "Open Company Sales DNA",
   "coaching.title": "Coaching",
   "coaching.subtitle": "What to practice, from the calls your team already made.",
   "coaching.scope.self": "Your own calls, last {days} days.",
@@ -2147,6 +2152,11 @@ const ar: Record<StringKey, string> = {
   "learning.cardLink": "اعرضها أو عدّلها أو أوقفها",
   "nav.coaching": "التدريب",
   "nav.intelligence": "ذكاء الشركة",
+  "intelligence.link": "ذكاء الشركة",
+  "dna.section.title": "هوية المبيعات للشركة",
+  "dna.section.desc":
+    "إدارة وصف المنتج، العميل المثالي، الإثباتات الموثّقة، حدود الأسعار، وما يُمنع الوعد به.",
+  "dna.section.open": "فتح هوية المبيعات",
   "coaching.title": "التدريب",
   "coaching.subtitle": "ما يجب التدرّب عليه، من مكالمات فريقك.",
   "coaching.scope.self": "مكالماتك أنت، آخر {days} يومًا.",

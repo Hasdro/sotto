@@ -16,7 +16,12 @@ function makeMockCloudState() {
   return {
     status: "signed_in" as const,
     me: {
-      user: { id: "u1", email: "admin@acme.com", name: "Admin", role: "admin" as const },
+      user: {
+        id: "u1",
+        email: "admin@acme.com",
+        name: "Admin",
+        role: "admin" as "admin" | "agent",
+      },
       company: {
         id: "c1",
         name: "Acme",
@@ -30,7 +35,10 @@ function makeMockCloudState() {
         can_call: true,
         blocked_reason: null,
       },
-      features: { ai_knowledge: true, playbook_bootstrap: true },
+      features: {
+        ai_knowledge: { state: "available" as string },
+        playbook_bootstrap: { state: "available" as string },
+      },
     },
     bundle: {
       user: { id: "u1", email: "admin@acme.com", name: "Admin", role: "admin" as const },
@@ -123,6 +131,7 @@ jest.mock("../features/bootstrap/api", () => ({
 }));
 
 import { Knowledge } from "../features/settings/Knowledge";
+import { CloudError } from "../lib/cloud";
 
 function renderEl(el: ReactElement) {
   return render(
@@ -350,5 +359,76 @@ describe("Knowledge (Admin Company Sales DNA)", () => {
     });
     expect(ui.getByText(/ماذا نبيع/)).toBeTruthy();
     expect(ui.getByText(/اذكر حقائق موثّقة فقط/)).toBeTruthy();
+  });
+
+  it("supports pasted pitch auto-fill fallback preview without overwriting fields on locale toggle", async () => {
+    mockCloudApi.mockResolvedValue(makeDnaResponse({ product_offer: "Original offer" }));
+    mockBuildRuntime.mockRejectedValue(new Error("offline model"));
+
+    const ui = await renderEl(<Knowledge />);
+    await waitFor(() => {
+      expect(ui.getByDisplayValue("Original offer")).toBeTruthy();
+    });
+    const fetchCount = mockCloudApi.mock.calls.length;
+
+    // Unsaved edits must survive switching EN -> AR without re-fetching /api/v1/company/dna.
+    await fireEvent.changeText(ui.getByTestId("dna-field-product_offer"), "Unsaved WIP edit");
+    mockLocale = "ar";
+    await ui.rerender(
+      <UIProvider scheme="light" direction="rtl">
+        <Knowledge />
+      </UIProvider>,
+    );
+    expect(ui.getByDisplayValue("Unsaved WIP edit")).toBeTruthy();
+    expect(mockCloudApi.mock.calls.length).toBe(fetchCount);
+
+    mockLocale = "en";
+    await ui.rerender(
+      <UIProvider scheme="light" direction="ltr">
+        <Knowledge />
+      </UIProvider>,
+    );
+    await fireEvent.press(ui.getByTestId("dna-autofill-open"));
+    await fireEvent.press(ui.getByText("Paste pitch"));
+    await fireEvent.changeText(
+      ui.getByTestId("dna-autofill-pitch"),
+      "Acme manages fleet telemetry. $49/seat monthly. Never promise custom hardware. Book a 15m demo.",
+    );
+    await fireEvent.press(ui.getByTestId("dna-autofill-generate"));
+
+    await waitFor(() => {
+      expect(ui.getByTestId("dna-autofill-preview")).toBeTruthy();
+      expect(ui.getByText(/\$49\/seat monthly/)).toBeTruthy();
+    });
+  });
+
+  it("guards non-admin users, ai_knowledge disabled state, and localizes Arabic CloudError", async () => {
+    mockCloudState.me.user.role = "agent";
+    const nonAdmin = await renderEl(<Knowledge />);
+    expect(nonAdmin.getByTestId("dna-admin-only")).toBeTruthy();
+    expect(mockCloudApi).not.toHaveBeenCalled();
+
+    mockCloudState = makeMockCloudState();
+    mockCloudState.me.features.ai_knowledge = { state: "off_by_org" };
+    const offUi = await renderEl(<Knowledge />);
+    expect(offUi.getByTestId("dna-disabled")).toBeTruthy();
+
+    mockCloudState = makeMockCloudState();
+    mockLocale = "ar";
+    mockCloudApi.mockResolvedValue(makeDnaResponse());
+    mockBootstrapMaterial.mockRejectedValue(
+      new CloudError(403, "consent_required", "Bootstrap consent required"),
+    );
+
+    const ar = await renderEl(<Knowledge />);
+    await waitFor(() => expect(ar.getByTestId("dna-autofill-open")).toBeTruthy());
+    await fireEvent.press(ar.getByTestId("dna-autofill-open"));
+    await fireEvent.changeText(ar.getByTestId("dna-autofill-url"), "https://acme.example");
+    await fireEvent.press(ar.getByTestId("dna-autofill-generate"));
+
+    await waitFor(() => {
+      expect(ar.getByText(/يتطلب مسح المواقع موافقة المشرف/)).toBeTruthy();
+      expect(ar.queryByText(/Bootstrap consent required/)).toBeNull();
+    });
   });
 });

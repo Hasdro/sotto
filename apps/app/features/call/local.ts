@@ -8,11 +8,13 @@ import {
   type CallBundle,
   type CallSummary,
   ContextEnvelope,
+  isContextSourceEnabled,
   LocalCallBridge,
   reviewCall,
   type SttToken,
 } from "@sotto/engine";
 import {
+  type CardPresentation,
   DemoClientMessage as DemoClientSchema,
   type DemoServerMessage,
   parseDemoServerMessage,
@@ -28,11 +30,15 @@ import {
   setDeviceReview,
 } from "../../lib/deviceHistory";
 import {
+  agentNote,
+  agentNoteSource,
   attachedBriefText,
   attachedCallName,
   attachedContact,
   attachedGamePlanText,
   buildContextSources,
+  clearBoundCall,
+  crmContextKey,
   saveBriefFor,
   subscribeAttached,
 } from "../crm/attached";
@@ -56,6 +62,7 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
   let startedAt = Date.now();
   let source: CallSource = "computer";
   const cardText = new Map<string, string>();
+  const cardPresentation = new Map<string, CardPresentation>();
   // React Native's built-in fetch cannot stream a response; Expo's can (cards word by word).
   const fetchFn =
     Platform.OS === "web" ? undefined : (require("expo/fetch") as { fetch: typeof fetch }).fetch;
@@ -67,6 +74,9 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     undefined,
     fetchFn,
   );
+  let lastPriorKey = typeof crmContextKey === "function" ? crmContextKey() : "";
+  let lastNote = typeof agentNote === "function" ? agentNote() : "";
+
   const readSources = () =>
     typeof buildContextSources === "function"
       ? buildContextSources({ engineConfig: bundle.engine_config })
@@ -87,9 +97,32 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     for (const src of readSources()) {
       envelope.upsert(src);
     }
+    if (typeof crmContextKey === "function") lastPriorKey = crmContextKey();
+    if (typeof agentNote === "function") lastNote = agentNote();
+  };
+  const syncAttachedUpdate = () => {
+    if (!envelope) return;
+    const nextPriorKey = typeof crmContextKey === "function" ? crmContextKey() : lastPriorKey;
+    const nextNote = typeof agentNote === "function" ? agentNote() : lastNote;
+    if (nextPriorKey !== lastPriorKey) {
+      syncEnvelope();
+      return;
+    }
+    if (nextNote !== lastNote) {
+      lastNote = nextNote;
+      envelope.remove("agent_note");
+      const noteSrc = typeof agentNoteSource === "function" ? agentNoteSource() : null;
+      const enabled =
+        typeof isContextSourceEnabled === "function"
+          ? isContextSourceEnabled("agent_note", bundle.engine_config)
+          : bundle.engine_config?.context_sources?.agent_note !== false;
+      if (noteSrc && enabled) {
+        envelope.upsert(noteSrc);
+      }
+    }
   };
   const unsubscribeAttached =
-    typeof subscribeAttached === "function" ? subscribeAttached(syncEnvelope) : () => {};
+    typeof subscribeAttached === "function" ? subscribeAttached(syncAttachedUpdate) : () => {};
 
   const emit = (raw: DemoServerMessage) => {
     let msg: DemoServerMessage;
@@ -127,6 +160,8 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     if (msg.type === "call_started") {
       source = callSource() ?? "computer";
       transcript = [];
+      cardText.clear();
+      cardPresentation.clear();
       startedAt = Date.now();
     } else if (msg.type === "transcript") {
       transcript.push({ kind: "line", speaker: msg.speaker, text: msg.text, at_ms: msg.at_ms });
@@ -135,14 +170,17 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     } else if (msg.type === "card") {
       const c = msg.card;
       const text = (cardText.get(c.card_id) ?? "") + c.delta;
+      if (c.presentation) cardPresentation.set(c.card_id, c.presentation);
       if (c.done) {
         cardText.delete(c.card_id);
+        const presentation = c.presentation ?? cardPresentation.get(c.card_id);
+        cardPresentation.delete(c.card_id);
         if (text.trim()) {
           transcript.push({
             kind: "card",
             type: c.type,
             source: c.source,
-            ...(c.presentation ? { presentation: c.presentation } : {}),
+            ...(presentation ? { presentation } : {}),
             id: c.card_id,
             text: text.trim(),
             at_ms: Date.now() - startedAt,
@@ -273,6 +311,7 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
       }
       // Set before the engine sees the start, so its first messages already know.
       if (parsed.data.type === "start") {
+        if (typeof clearBoundCall === "function") clearBoundCall();
         syncEnvelope();
         setPracticeRun(isPracticeId(parsed.data.scenario_id));
       }

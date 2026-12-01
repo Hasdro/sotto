@@ -14,7 +14,7 @@ export const INTEL_UI = {
   },
   earlyToggleLabel: {
     en: "Early / low-frequency signals (< 3 calls)",
-    ar: "إشارات مبكرة / منخفضة التكرار (< ٣ مكالمات)",
+    ar: "إشارات مبكرة / منخفضة التكرار (< 3 مكالمات)",
   },
   earlyToggleDesc: {
     en: "Keep single-call anecdotes separate from confirmed multi-call trends.",
@@ -26,7 +26,7 @@ export const INTEL_UI = {
   gapsTitle: { en: "Playbook Gaps", ar: "فجوات الدليل" },
   earlySectionTitle: {
     en: "Early signals (< 3 calls)",
-    ar: "إشارات مبكرة (< ٣ مكالمات)",
+    ar: "إشارات مبكرة (< 3 مكالمات)",
   },
   earlySectionSubtitle: {
     en: "Needs more calls or human confirmation before changing playbook defaults.",
@@ -38,10 +38,14 @@ export const INTEL_UI = {
   uncoveredBadge: { en: "Uncovered", ar: "غير مغطّى" },
   addButton: { en: "Add to Playbook", ar: "إضافة إلى الدليل" },
   dismissButton: { en: "Dismiss", ar: "تجاهل" },
+  loading: {
+    en: "Loading company intelligence…",
+    ar: "جارٍ تحميل ذكاء الشركة…",
+  },
   emptyTitle: { en: "No call intelligence yet", ar: "لا توجد بيانات ذكاء بعد" },
   emptyBody: {
     en: "Finished calls over 30 seconds automatically contribute scrubbed objections, questions, and gap signals.",
-    ar: "تساهم المكالمات المنتهية التي تتجاوز ٣٠ ثانية تلقائياً بإشارات منقّاة للاعتراضات والأسئلة والفجوات.",
+    ar: "تساهم المكالمات المنتهية التي تتجاوز 30 ثانية تلقائياً بإشارات منقّاة للاعتراضات والأسئلة والفجوات.",
   },
   sectionEmpty: {
     en: "No confirmed trends in this window yet.",
@@ -78,16 +82,22 @@ export const INTEL_UI = {
     en: "Enter an approved answer before saving to the Playbook.",
     ar: "أدخل إجابة معتمدة قبل الحفظ في الدليل.",
   },
+  answerTooLong: {
+    en: "Keep the recommended answer to 40 words or fewer so agents can say it live.",
+    ar: "اجعل الإجابة المعتمدة 40 كلمة أو أقل ليتمكن الموظف من قولها مباشرة.",
+  },
   actionError: {
     en: "Could not update cluster. Please try again.",
     ar: "تعذّر تحديث البند. حاول مجدداً.",
   },
-  linkLabel: { en: "Company Intelligence", ar: "ذكاء الشركة" },
 } as const satisfies Record<string, Localized>;
 
 export function formatCallsCount(n: number, locale: Locale): string {
   if (locale === "ar") {
-    return `${n} مكالمات`;
+    if (n === 1) return "مكالمة واحدة";
+    if (n === 2) return "مكالمتان";
+    if (n >= 3 && n <= 10) return `${n} مكالمات`;
+    return `${n} مكالمة`;
   }
   return n === 1 ? "1 call" : `${n} calls`;
 }

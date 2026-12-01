@@ -21,7 +21,7 @@ export function sampleIntelligence(locale: Locale, includeEarly: boolean): Intel
     objections: [
       {
         id: "sample-obj-1",
-        kind: "objection_cluster",
+        kind: "objection",
         topic_key: "annual_lock_in",
         canonical_title: ar
           ? "تفضيل الفوترة ربع السنوية على الالتزام السنوي"

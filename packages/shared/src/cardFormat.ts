@@ -43,13 +43,15 @@ export function formatCardContent(
 
   const resolvedPresentation =
     opts?.presentation ??
-    (opts?.type
+    (opts?.type === "holding" || opts?.type === "warning"
       ? defaultCardPresentation(opts.type)
       : sawTipPrefix
         ? "tip"
         : sawWarningPrefix
           ? "warning"
-          : "say");
+          : opts?.type
+            ? defaultCardPresentation(opts.type)
+            : "say");
   const isHolding = resolvedPresentation === "holding" || opts?.type === "holding";
   const isWarning = !isHolding && (resolvedPresentation === "warning" || opts?.type === "warning");
   const isTip = !isHolding && !isWarning && resolvedPresentation === "tip";

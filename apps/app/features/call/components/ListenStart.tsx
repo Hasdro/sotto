@@ -9,6 +9,7 @@ import {
   ToggleRow,
   useTheme,
 } from "@sotto/ui";
+import { useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 import { ExternalLinkButton } from "../../../components/ExternalLinkButton";
 import { cloudOrigin } from "../../../lib/cloud";
@@ -20,6 +21,7 @@ import {
   matchPriorCalls,
   setAgentNote,
   setPriorCallsEnabled,
+  useAttachedState,
   useQuickContext,
 } from "../../crm/attached";
 import { callAppName } from "../callApp";
@@ -66,22 +68,44 @@ export function ListenStart({ computer, callApp = null, onStart, onCheck, onPrac
   const wide = useIsWide();
   const { autoPickup } = usePrefs();
   const quick = useQuickContext();
-  const matchedCount = quick.priorCalls ? matchPriorCalls(allDeviceCalls()).length : 0;
+  const attached = useAttachedState();
+  const crmPerson = attached.crm.kind === "attached" ? attached.crm.brief.person : null;
+  const crmAccount = attached.crm.kind === "attached" ? attached.crm.brief.account : null;
+  const matchName = crmPerson?.name ?? null;
+  const matchCompany = crmAccount?.name ?? null;
+  const matchPhone = crmPerson?.phone ?? null;
+  const matchTitle = crmPerson?.title ?? null;
+  const matchedCount = useMemo(
+    () =>
+      quick.priorCalls
+        ? matchPriorCalls(allDeviceCalls(), {
+            name: matchName,
+            company: matchCompany,
+            phone: matchPhone,
+            title: matchTitle,
+          }).length
+        : 0,
+    [quick.priorCalls, matchName, matchCompany, matchPhone, matchTitle],
+  );
   const plan = startPlan(computer, callApp);
   const ar = locale === "ar";
   const quickLabel = ar ? "سياق سريع للمكالمة (اختياري)" : "Quick call context (optional)";
   const quickPlaceholder = ar
-    ? "مثال: سقف خصم التجديد ١٠٪ أو متابعة عرض Q3"
+    ? "مثال: سقف خصم التجديد 10% أو متابعة عرض Q3"
     : "e.g. Renewal discount cap 10%, follow up on Q3 rollout";
   const priorLabel = ar ? "ربط المكالمات السابقة محلياً" : "Include matching prior calls";
   const priorDesc = quick.priorCalls
     ? ar
-      ? matchedCount > 0
-        ? `تم العثور على ${matchedCount} مكالمة سابقة مطابقة`
-        : "لا توجد مكالمات مطابقة لهذا العميل بعد"
-      : matchedCount > 0
-        ? `Matched ${matchedCount} local call(s) by contact/company`
-        : "No prior local matches for this contact yet"
+      ? matchedCount === 1
+        ? "تم العثور على مكالمة سابقة مطابقة (1)"
+        : matchedCount > 1
+          ? `تم العثور على ${matchedCount} مكالمات سابقة مطابقة`
+          : "لا توجد مكالمات مطابقة لهذا العميل بعد"
+      : matchedCount === 1
+        ? "Matched 1 local call by contact/company"
+        : matchedCount > 1
+          ? `Matched ${matchedCount} local calls by contact/company`
+          : "No prior local matches for this contact yet"
     : ar
       ? "استخدم ملخصات المكالمات المحفوظة على هذا الجهاز عند وجود تطابق"
       : "Pull takeaways from saved device calls matching this contact or company";

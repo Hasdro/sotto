@@ -69,7 +69,8 @@ jest.mock("../components/FeatureGate", () => {
 });
 
 import IntelligenceScreen from "../app/intelligence";
-import type { IntelligenceResponse } from "../features/intelligence/api";
+import { type IntelligenceResponse, intelligenceApi } from "../features/intelligence/api";
+import { CloudError } from "../lib/cloud";
 
 function renderEl(el: ReactElement) {
   return render(
@@ -98,7 +99,7 @@ function makePayload(includeEarly = false): IntelligenceResponse {
     objections: [
       {
         id: "obj-1",
-        kind: "objection_cluster",
+        kind: "objection",
         topic_key: "pricing_tier",
         canonical_title: "Annual contract too rigid",
         sample_phrases: ["Can we start quarterly instead of yearly?"],
@@ -295,7 +296,13 @@ describe("Company Intelligence Dashboard (/intelligence)", () => {
           init?.method === "POST"
         ) {
           added = true;
-          return { cluster_id: "gap-1", playbook_id: "pb-new", status: "covered" };
+          return { cluster_id: "gap-1", playbook_id: "pb-new", status: "added" };
+        }
+        if (
+          path.startsWith("/api/v1/intelligence/clusters/obj-1/add-to-playbook") &&
+          init?.method === "POST"
+        ) {
+          return { cluster_id: "obj-1", playbook_id: "pb-obj", status: "added" };
         }
         if (
           path.startsWith("/api/v1/intelligence/clusters/gap-1/dismiss") &&
@@ -341,7 +348,25 @@ describe("Company Intelligence Dashboard (/intelligence)", () => {
           body: expect.objectContaining({
             question: "SAP B1 connector SLA",
             answer: "Standard SAP B1 sync runs every 15 minutes with 99.9% SLA.",
+            kind: "faq",
           }),
+        }),
+      );
+    });
+
+    await fireEvent.press(ui.getByTestId("intel-add-obj-1"));
+    await waitFor(() => expect(ui.getByTestId("intel-add-sheet")).toBeTruthy());
+    await fireEvent.changeText(
+      ui.getByTestId("intel-add-answer"),
+      "Offer the quarterly pilot before annual commitment.",
+    );
+    await fireEvent.press(ui.getByTestId("intel-add-submit"));
+    await waitFor(() => {
+      expect(mockCloudApi).toHaveBeenCalledWith(
+        "/api/v1/intelligence/clusters/obj-1/add-to-playbook",
+        expect.objectContaining({
+          method: "POST",
+          body: expect.objectContaining({ kind: "objection" }),
         }),
       );
     });
@@ -373,6 +398,101 @@ describe("Company Intelligence Dashboard (/intelligence)", () => {
     await waitFor(() => {
       expect(ar.getByText(/ذكاء الشركة/)).toBeTruthy();
       expect(ar.getByText(/أكثر الاعتراضات شيوعاً/)).toBeTruthy();
+    });
+  });
+
+  it("renders loading spinner, fetch error, empty state, and validates 40-word & server errors", async () => {
+    let resolveFetch!: (val: IntelligenceResponse) => void;
+    mockCloudApi.mockImplementationOnce(
+      () =>
+        new Promise<IntelligenceResponse>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    const loadingUi = await renderEl(<IntelligenceScreen />);
+    expect(loadingUi.getByTestId("intel-loading")).toBeTruthy();
+    resolveFetch({
+      ...makePayload(false),
+      objections: [],
+      missed_opportunities: [],
+      recurring_questions: [],
+      playbook_gaps: [],
+      early_signals: [],
+    });
+    await waitFor(() => expect(loadingUi.getByTestId("intel-empty")).toBeTruthy());
+
+    mockCloudApi.mockRejectedValueOnce(new Error("network down"));
+    const errUi = await renderEl(<IntelligenceScreen />);
+    await waitFor(() => expect(errUi.getByTestId("intel-error")).toBeTruthy());
+
+    mockCloudApi.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path.includes("/add-to-playbook") && init?.method === "POST") {
+        throw new CloudError(400, "invalid_body", "Answer already exists in playbook");
+      }
+      if (path.includes("/dismiss") && init?.method === "POST") {
+        throw new CloudError(500, "server_error", "Dismiss temporarily failed");
+      }
+      return makePayload(false);
+    });
+
+    const ui = await renderEl(<IntelligenceScreen />);
+    await waitFor(() => expect(ui.getByTestId("intel-add-gap-1")).toBeTruthy());
+
+    await fireEvent.press(ui.getByTestId("intel-add-gap-1"));
+    await fireEvent.press(ui.getByTestId("intel-add-submit"));
+    expect(ui.getByTestId("intel-sheet-error").props.children).toMatch(/Enter an approved answer/);
+
+    const fortyOneWords = Array.from({ length: 41 }, (_, i) => `word${i}`).join(" ");
+    await fireEvent.changeText(ui.getByTestId("intel-add-answer"), fortyOneWords);
+    await fireEvent.press(ui.getByTestId("intel-add-submit"));
+    expect(ui.getByTestId("intel-sheet-error").props.children).toMatch(/40 words/);
+
+    await fireEvent.changeText(ui.getByTestId("intel-add-answer"), "Short valid answer.");
+    await fireEvent.press(ui.getByTestId("intel-add-submit"));
+    await waitFor(() => {
+      expect(ui.getByTestId("intel-sheet-error").props.children).toBe(
+        "Answer already exists in playbook",
+      );
+    });
+
+    await fireEvent.press(ui.getByTestId("intel-dismiss-gap-1"));
+    await waitFor(() => {
+      expect(ui.getByTestId("intel-action-error").props.children).toBe(
+        "Dismiss temporarily failed",
+      );
+    });
+  });
+
+  it("derives modeForKind for objection early_signals and passes minCalls/minConfidence params", async () => {
+    const payload = makePayload(true);
+    const firstEarly = payload.early_signals[0];
+    if (!firstEarly) throw new Error("expected fixture early_signals[0]");
+    payload.early_signals = [
+      {
+        ...firstEarly,
+        id: "early-obj-1",
+        kind: "objection",
+        canonical_title: "Multi-region latency worry",
+      },
+    ];
+    mockCloudApi.mockResolvedValue(payload);
+
+    await intelligenceApi.fetch({
+      days: 30,
+      includeEarly: false,
+      minCalls: 4,
+      minConfidence: 0.75,
+    });
+    expect(mockCloudApi).toHaveBeenCalledWith(
+      "/api/v1/intelligence?days=30&include_early=false&min_calls=4&min_confidence=0.75",
+    );
+
+    const ui = await renderEl(<IntelligenceScreen />);
+    await waitFor(() => expect(ui.getByTestId("intel-early-toggle")).toBeTruthy());
+    await fireEvent(ui.getByTestId("intel-early-toggle"), "valueChange", true);
+    await waitFor(() => {
+      expect(ui.getByText("Multi-region latency worry")).toBeTruthy();
+      expect(ui.getByTestId("intel-add-early-obj-1")).toBeTruthy();
     });
   });
 });

@@ -7,6 +7,7 @@ import {
   radius,
   Screen,
   Sheet,
+  Spinner,
   Stack,
   space,
   Text,
@@ -17,12 +18,26 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { PageHeader } from "../../components/PageHeader";
-import { cloudActive, sampleDataAllowed } from "../../lib/cloud";
+import { CloudError, cloudActive, sampleDataAllowed } from "../../lib/cloud";
 import type { Locale } from "../../lib/i18n";
 import { useI18n } from "../../lib/locale";
-import { type IntelligenceCluster, type IntelligenceResponse, intelligenceApi } from "./api";
+import {
+  type IntelligenceCluster,
+  type IntelligenceClusterKind,
+  type IntelligenceResponse,
+  intelligenceApi,
+} from "./api";
 import { sampleIntelligence } from "./sample";
 import { formatCallsCount, formatPatternTag, INTEL_UI } from "./strings";
+
+const MAX_ANSWER_WORDS = 40;
+
+function modeForKind(kind: IntelligenceClusterKind): SectionMode {
+  if (kind === "objection") return "objection";
+  if (kind === "missed_opportunity") return "missed";
+  if (kind === "recurring_question") return "question";
+  return "gap";
+}
 
 export function IntelligenceDashboard() {
   const { color } = useTheme();
@@ -76,8 +91,13 @@ export function IntelligenceDashboard() {
 
   const handleAddSubmit = async () => {
     if (!editing || savingAdd) return;
-    if (!answerText.trim()) {
+    const answer = answerText.trim();
+    if (!answer) {
       setSheetErr(INTEL_UI.answerRequired[locale]);
+      return;
+    }
+    if (answer.split(/\s+/).length > MAX_ANSWER_WORDS) {
+      setSheetErr(INTEL_UI.answerTooLong[locale]);
       return;
     }
     setSavingAdd(true);
@@ -85,14 +105,18 @@ export function IntelligenceDashboard() {
     try {
       await intelligenceApi.addToPlaybook(editing.id, {
         question: questionText.trim() || editing.canonical_title,
-        answer: answerText.trim(),
+        answer,
         ...(detailsText.trim() ? { details: detailsText.trim() } : {}),
-        kind: editing.kind === "objection_cluster" ? "objection" : "answer",
+        kind: editing.kind === "objection" ? "objection" : "faq",
       });
       setEditing(null);
       load(includeEarly);
-    } catch {
-      setSheetErr(INTEL_UI.actionError[locale]);
+    } catch (err) {
+      const msg =
+        err instanceof CloudError && locale !== "ar" && err.message
+          ? err.message
+          : INTEL_UI.actionError[locale];
+      setSheetErr(msg);
     } finally {
       setSavingAdd(false);
     }
@@ -105,14 +129,19 @@ export function IntelligenceDashboard() {
     try {
       await intelligenceApi.dismiss(cluster.id);
       load(includeEarly);
-    } catch {
-      setActionErr(INTEL_UI.actionError[locale]);
+    } catch (err) {
+      const msg =
+        err instanceof CloudError && locale !== "ar" && err.message
+          ? err.message
+          : INTEL_UI.actionError[locale];
+      setActionErr(msg);
     } finally {
       setBusyId(null);
     }
   };
 
   const signedOutEmpty = !cloudActive() && !sampleDataAllowed();
+  const loading = data === null && !failed && !signedOutEmpty;
   const hasAnyConfirmed =
     data !== null &&
     data.objections.length +
@@ -143,7 +172,7 @@ export function IntelligenceDashboard() {
             onValueChange={setIncludeEarly}
           />
           {actionErr ? (
-            <Text variant="secondary" tone="danger">
+            <Text variant="secondary" tone="danger" testID="intel-action-error">
               {actionErr}
             </Text>
           ) : null}
@@ -162,6 +191,15 @@ export function IntelligenceDashboard() {
           title={INTEL_UI.errorTitle[locale]}
           body={INTEL_UI.errorBody[locale]}
         />
+      ) : loading ? (
+        <Panel testID="intel-loading">
+          <View style={styles.loadingWrap}>
+            <Spinner />
+            <Text variant="secondary" tone="muted">
+              {INTEL_UI.loading[locale]}
+            </Text>
+          </View>
+        </Panel>
       ) : data && !hasAnyConfirmed ? (
         <EmptyState
           testID="intel-empty"
@@ -219,6 +257,7 @@ export function IntelligenceDashboard() {
 
           {includeEarly && data.early_signals.length > 0 ? (
             <Panel
+              sunken
               testID="intel-section-early"
               style={[styles.earlyPanel, { borderColor: color.borderStrong }]}
             >
@@ -237,7 +276,7 @@ export function IntelligenceDashboard() {
                     key={item.id}
                     item={item}
                     locale={locale}
-                    mode={item.kind === "missed_opportunity" ? "missed" : "gap"}
+                    mode={modeForKind(item.kind)}
                     busy={busyId === item.id}
                     onAdd={openAddSheet}
                     onDismiss={handleDismiss}
@@ -298,7 +337,7 @@ export function IntelligenceDashboard() {
             onChangeText={setDetailsText}
           />
           {sheetErr ? (
-            <Text variant="secondary" tone="danger">
+            <Text variant="secondary" tone="danger" testID="intel-sheet-error">
               {sheetErr}
             </Text>
           ) : null}
@@ -333,7 +372,7 @@ function SectionBlock({
 }) {
   const rtl = locale === "ar";
   return (
-    <Panel testID={testID} style={wide ? styles.halfCard : styles.fullCard}>
+    <Panel sunken testID={testID} style={wide ? styles.halfCard : styles.fullCard}>
       <Stack gap="md">
         <Text
           variant="title"
@@ -387,6 +426,7 @@ function ClusterCard({
     mode === "missed"
       ? formatPatternTag(item.topic_key, item.canonical_title, locale)
       : item.canonical_title;
+  const patternLabel = mode === "missed" ? formatPatternTag(item.topic_key, "", locale) : "";
   const confidenceBadge = item.verified
     ? { label: INTEL_UI.verifiedBadge[locale], tone: "primary" as const }
     : { label: INTEL_UI.inferenceBadge[locale], tone: "notice" as const };
@@ -397,10 +437,7 @@ function ClusterCard({
   return (
     <View
       testID={`intel-card-${item.id}`}
-      style={[
-        styles.clusterCard,
-        { backgroundColor: color.surfaceSunken, borderColor: color.border },
-      ]}
+      style={[styles.clusterCard, { backgroundColor: color.surface, borderColor: color.border }]}
     >
       <View style={styles.clusterTop}>
         <Text variant="body" weight="semibold" style={[styles.clusterTitle, { textAlign }]}>
@@ -414,7 +451,9 @@ function ClusterCard({
         {mode === "question" || mode === "gap" ? (
           <Badge label={coverageBadge.label} tone={coverageBadge.tone} />
         ) : null}
-        {mode === "missed" ? <Badge label={item.topic_key} tone="neutral" /> : null}
+        {mode === "missed" && patternLabel && patternLabel !== displayTitle ? (
+          <Badge label={patternLabel} tone="neutral" />
+        ) : null}
       </View>
 
       {Array.from(new Set(item.sample_phrases))
@@ -425,7 +464,8 @@ function ClusterCard({
           </Text>
         ))}
 
-      {mode === "gap" || (mode === "question" && !item.covered_in_playbook) ? (
+      {mode === "gap" ||
+      ((mode === "question" || mode === "objection") && !item.covered_in_playbook) ? (
         <View style={styles.cardActions}>
           {!item.covered_in_playbook ? (
             <Button
@@ -455,6 +495,11 @@ const styles = StyleSheet.create({
   page: {
     gap: space.lg,
     paddingBottom: space.xxl,
+  },
+  loadingWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.sm,
   },
   grid: {
     flexDirection: "row",

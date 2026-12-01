@@ -32,7 +32,6 @@ import {
   SKILLS,
   type Skill,
 } from "../features/coaching/api";
-import { INTEL_UI } from "../features/intelligence/strings";
 import { countKey, type StringKey } from "../lib/i18n";
 import { useI18n } from "../lib/locale";
 import { useCloud } from "../lib/useCloud";
@@ -67,7 +66,7 @@ const SCOPE_KEY: Record<Coaching["scope"], StringKey> = {
 };
 
 export default function CoachingScreen() {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const cloud = useCloud();
   const intel = useFeature("company_intelligence");
   const signedIn = cloud.status === "signed_in" && !cloud.offline;
@@ -89,7 +88,7 @@ export default function CoachingScreen() {
           intel.state === "available" ? (
             <AppLink href="/intelligence" testID="coaching-intelligence-link">
               <Text tone="primary" weight="medium">
-                {INTEL_UI.linkLabel[locale]}
+                {t("intelligence.link")}
               </Text>
             </AppLink>
           ) : undefined

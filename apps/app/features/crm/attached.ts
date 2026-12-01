@@ -1,8 +1,8 @@
 /**
  * What the agent attached to the current call (R10): the Zoho record they picked (never chosen
- * by the app) and the structured brief they wrote or edited (T-056). The live engine reads
- * `attachedBriefText()` on every customer sentence (packages/engine crmBrief → `crm_brief`
- * prompt); at the end of the call the brief is saved with it on the server.
+ * by the app), the structured brief they wrote or edited (T-056), the optional quick note, and
+ * opt-in local prior-call matches. Synchronized via `buildContextSources` into `@sotto/engine`'s
+ * `ContextEnvelope` (`D-138` / `D-140`), and the brief is saved with the call on the server.
  */
 import { type ContextSource, type EngineConfig, isContextSourceEnabled } from "@sotto/engine";
 import { useSyncExternalStore } from "react";
@@ -127,7 +127,7 @@ export const clearCrm = () => {
   for (const f of PREP_FIELDS) if (isPrefilled(state, f)) prep[f] = "";
   set({ crm: { kind: "none" }, prep, auto: {} });
 };
-/** Nothing attached, an empty brief, no game plan. */
+/** Nothing attached, an empty brief, no quick note or game plan. */
 function clearState(): void {
   gamePlanText = "";
   quickSnapshot = { note: "", priorCalls: false };
@@ -139,6 +139,34 @@ export const resetCall = () => {
   lastBound = null;
   clearState();
 };
+
+/**
+ * Clear previous call's bound attachments before starting a follow-up call from EndedView,
+ * while preserving Home/Prepare pre-call attachments (`state.call === null`).
+ */
+export function clearBoundCall(): void {
+  if (state.call !== null) clearState();
+  lastBound = null;
+}
+
+export function crmContextKey(): string {
+  const crmPart = state.crm.kind === "attached" ? state.crm.brief.text : "";
+  const prepPart = PREP_FIELDS.map((f) => state.prep[f]).join("\u0000");
+  return `${quickSnapshot.priorCalls ? "1" : "0"}\u0000${crmPart}\u0000${prepPart}`;
+}
+
+export function agentNoteSource(now = Date.now()): ContextSource | null {
+  const note = quickSnapshot.note.trim();
+  if (!note) return null;
+  return {
+    source_id: "agent_note",
+    kind: "agent_note",
+    label: "Quick call context",
+    content: note,
+    priority: 90,
+    updated_at: now,
+  };
+}
 
 export function agentNote(): string {
   return quickSnapshot.note;
@@ -337,19 +365,22 @@ export function matchPriorCalls(
   const cap = query?.max ?? 3;
   return calls
     .filter((call) => {
-      const lines = (call.transcript ?? [])
-        .map((e) => ("text" in e && typeof e.text === "string" ? e.text : ""))
-        .join(" ");
-      const haystack = [
+      const topFields = [
         call.title,
         call.company ?? "",
         call.notes ?? "",
         call.review?.summary ?? "",
-        lines,
       ]
         .join(" ")
         .toLowerCase();
-      return tokens.some((tok) => haystack.includes(tok));
+      if (tokens.some((tok) => topFields.includes(tok))) return true;
+      for (const e of call.transcript ?? []) {
+        if ("text" in e && typeof e.text === "string") {
+          const lower = e.text.toLowerCase();
+          if (tokens.some((tok) => lower.includes(tok))) return true;
+        }
+      }
+      return false;
     })
     .sort((a, b) => b.started_at - a.started_at)
     .slice(0, cap);

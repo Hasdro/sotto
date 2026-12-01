@@ -32,21 +32,36 @@ export function miniStateOf(session: CallSession, source: string | null): MiniSt
   if (session.state.phase !== "live")
     return { live: false, card: null, partial: null, source: null };
   const hero = selectCards(session.state.cards)[0];
+  const formatted = hero
+    ? formatCardContent(hero.text, {
+        presentation: hero.presentation ?? null,
+        type: hero.type,
+      })
+    : null;
+  const resolvedPresentation =
+    hero && formatted
+      ? (hero.presentation ??
+        (formatted.isTip
+          ? "tip"
+          : formatted.isWarning
+            ? "warning"
+            : formatted.isHolding
+              ? "holding"
+              : undefined))
+      : undefined;
   return {
     live: true,
-    card: hero
-      ? {
-          type: hero.type,
-          source: hero.source,
-          ...(hero.presentation ? { presentation: hero.presentation } : {}),
-          label: hero.label,
-          text: formatCardContent(hero.text, {
-            presentation: hero.presentation ?? null,
+    card:
+      hero && formatted
+        ? {
             type: hero.type,
-          }).copyText,
-          done: hero.done,
-        }
-      : null,
+            source: hero.source,
+            ...(resolvedPresentation ? { presentation: resolvedPresentation } : {}),
+            label: hero.label,
+            text: formatted.copyText,
+            done: hero.done,
+          }
+        : null,
     partial: session.state.partial,
     source,
   };

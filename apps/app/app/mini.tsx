@@ -6,7 +6,7 @@
  */
 import { type CardSource, type CardType, formatCardContent } from "@sotto/shared";
 import { Button, Icon, Mascot, SuggestionCard, space, Text, useTheme } from "@sotto/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { SourceChip } from "../components/SourceChip";
 import { cardStrings } from "../features/call/components/strings";
@@ -19,7 +19,14 @@ export default function MiniWindow() {
   const { color } = useTheme();
   const [s, setS] = useState<MiniState>({ live: false, card: null, partial: null, source: null });
   const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => desktop()?.onMini?.(setS), []);
+  useEffect(
+    () => () => {
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    },
+    [],
+  );
   const card = s.card;
   const formatted = card
     ? formatCardContent(card.text, {
@@ -42,10 +49,19 @@ export default function MiniWindow() {
             testID="mini-copy"
             label={copied ? t("mini.copied") : t("mini.copy")}
             onPress={() => {
-              void globalThis.navigator?.clipboard?.writeText(formatted.copyText).then(() => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1200);
-              });
+              const clip = globalThis.navigator?.clipboard;
+              if (!clip?.writeText) return;
+              void clip
+                .writeText(formatted.copyText)
+                .then(() => {
+                  if (copiedTimer.current) clearTimeout(copiedTimer.current);
+                  setCopied(true);
+                  copiedTimer.current = setTimeout(() => {
+                    copiedTimer.current = null;
+                    setCopied(false);
+                  }, 1200);
+                })
+                .catch(() => {});
             }}
           />
         ) : null}

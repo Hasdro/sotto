@@ -2,8 +2,16 @@ import type { DeviceEntry } from "../../lib/deviceHistory";
 import type { RatedCard } from "../rating/ratings";
 
 const mockApi = jest.fn(async (..._args: unknown[]) => ({}));
+let mockCloudState: {
+  status: "signed_in" | "signed_out";
+  me: { features: Record<string, { state: string }> };
+} = {
+  status: "signed_in",
+  me: { features: { company_intelligence: { state: "available" } } },
+};
 jest.mock("../../lib/cloud", () => ({
-  cloudActive: () => true,
+  cloudActive: () => mockCloudState.status === "signed_in",
+  cloudState: () => mockCloudState,
   cloudApi: (...args: unknown[]) => mockApi(...args),
 }));
 
@@ -73,6 +81,10 @@ describe("buildSignals", () => {
 describe("intelligence_signals outbox & PII scrubbing", () => {
   beforeEach(() => {
     mockApi.mockClear();
+    mockCloudState = {
+      status: "signed_in",
+      me: { features: { company_intelligence: { state: "available" } } },
+    };
     const mem = new Map<string, string>();
     _setOutboxStorageForTest({
       getItem: (k) => mem.get(k) ?? null,
@@ -129,5 +141,39 @@ describe("intelligence_signals outbox & PII scrubbing", () => {
       }),
     );
     expect(listOutbox()).toHaveLength(0);
+  });
+
+  it("blocks enqueue when signed out or company_intelligence is disabled, but allows agent no_permission", () => {
+    const sample = {
+      objection_clusters: [{ theme: "price", scrubbed_phrase: "Too costly", confidence: 0.8 }],
+      recurring_questions: [],
+      missed_opportunities: [],
+      playbook_gaps: [],
+    };
+
+    mockCloudState = {
+      status: "signed_out",
+      me: { features: { company_intelligence: { state: "available" } } },
+    };
+    expect(enqueueIntelligenceSignals("call-out", sample)).toBeNull();
+
+    mockCloudState = {
+      status: "signed_in",
+      me: { features: { company_intelligence: { state: "off_by_org" } } },
+    };
+    expect(enqueueIntelligenceSignals("call-org-off", sample)).toBeNull();
+
+    mockCloudState = {
+      status: "signed_in",
+      me: { features: { company_intelligence: { state: "off_by_platform" } } },
+    };
+    expect(enqueueIntelligenceSignals("call-plat-off", sample)).toBeNull();
+
+    mockCloudState = {
+      status: "signed_in",
+      me: { features: { company_intelligence: { state: "no_permission" } } },
+    };
+    expect(enqueueIntelligenceSignals("call-agent", sample)).toBeTruthy();
+    expect(listOutbox()).toHaveLength(1);
   });
 });

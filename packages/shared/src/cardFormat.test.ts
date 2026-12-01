@@ -77,6 +77,20 @@ describe("formatCardContent", () => {
       copyText: "Confirm decision timeline.",
       isTip: false,
     });
+    expect(
+      formatCardContent("TIP: Ask about Q3 timeline.", {
+        presentation: null,
+        type: "question",
+      }),
+    ).toEqual({
+      main: "Ask about Q3 timeline.",
+      displayText: "[Tip: Ask about Q3 timeline.]",
+      copyText: "Ask about Q3 timeline.",
+      why: null,
+      isTip: true,
+      isWarning: false,
+      isHolding: false,
+    });
   });
 
   it("handles holding presentation and type cleanly", () => {

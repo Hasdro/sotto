@@ -3,11 +3,13 @@ import type { CallBundle, ModelRouter } from "@sotto/engine";
 
 const mockApi = jest.fn(async (..._args: unknown[]) => ({}));
 const mockRefresh = jest.fn(async () => {});
+let mockOnline = true;
+let mockStatus: "signed_in" | "signed_out" = "signed_in";
 let mockFeatures: Record<string, { state: string }> = {};
 jest.mock("../../lib/cloud", () => ({
-  cloudActive: () => true,
+  cloudActive: () => mockOnline,
   cloudApi: (...args: unknown[]) => mockApi(...args),
-  cloudState: () => ({ status: "signed_in", me: { features: mockFeatures } }),
+  cloudState: () => ({ status: mockStatus, me: { features: mockFeatures } }),
   refreshFeatures: () => mockRefresh(),
 }));
 
@@ -173,15 +175,20 @@ describe("learnAfterCall (Slice 7 auto post-call + no MIN_RATINGS = 3)", () => {
     });
     _clearOutboxForTest();
     ensureIntelligenceOutboxRegistered();
+    mockOnline = true;
+    mockStatus = "signed_in";
     mockFeatures = {
       learned_instructions: { state: "available" },
       card_ratings: { state: "available" },
+      company_intelligence: { state: "available" },
     };
   });
 
-  it("auto-analyzes finished non-practice calls >= 30s at 0 ratings and queues PII-scrubbed intelligence signals without running style_memory", async () => {
+  it("auto-analyzes finished non-practice calls >= 30s at 0 ratings, flushes immediately when online, and queues PII-scrubbed outbox when offline", async () => {
+    // 1. Offline: queues in outbox with scrubbed PII and does not upload yet.
+    mockOnline = false;
     const seen: { stage: string; content: string }[] = [];
-    const out = await run(
+    const outOffline = await run(
       routerByStage(
         {
           intelligence: JSON.stringify({
@@ -202,7 +209,7 @@ describe("learnAfterCall (Slice 7 auto post-call + no MIN_RATINGS = 3)", () => {
       { knownNames: ["John"] },
     );
 
-    expect(out).toBeNull();
+    expect(outOffline).toBeNull();
     expect(seen.some((s) => s.content.startsWith("Extract for Acme"))).toBe(true);
     expect(seen.some((s) => s.stage === "summary")).toBe(false);
 
@@ -215,6 +222,81 @@ describe("learnAfterCall (Slice 7 auto post-call + no MIN_RATINGS = 3)", () => {
     expect(payload.call_id).toBe("call-1");
     expect(payload.objection_clusters[0]?.scrubbed_phrase).not.toContain("John@acme.com");
     expect(payload.objection_clusters[0]?.scrubbed_phrase).not.toContain("John");
+    expect(mockApi).not.toHaveBeenCalledWith("/api/v1/intelligence/signals", expect.anything());
+
+    // 2. Online: immediately flushes outbox POST /api/v1/intelligence/signals on completion.
+    _clearOutboxForTest();
+    mockOnline = true;
+    await run(
+      routerByStage({
+        intelligence: JSON.stringify({
+          objection_clusters: [
+            { theme: "price", scrubbed_phrase: "John says costly", confidence: 0.9 },
+          ],
+          recurring_questions: [],
+          missed_opportunities: [],
+          playbook_gaps: [],
+        }),
+      }),
+      { callId: "call-online", knownNames: ["John"] },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mockApi).toHaveBeenCalledWith(
+      "/api/v1/intelligence/signals",
+      expect.objectContaining({
+        method: "POST",
+        body: expect.objectContaining({ call_id: "call-online" }),
+      }),
+    );
+  });
+
+  it("allows agents with company_intelligence=no_permission to upload signals, but skips when signed out or off_by_org/off_by_platform", async () => {
+    const intel = JSON.stringify({
+      objection_clusters: [{ theme: "price", scrubbed_phrase: "Price check", confidence: 0.8 }],
+      recurring_questions: [],
+      missed_opportunities: [],
+      playbook_gaps: [],
+    });
+
+    // Agent dashboard permission denied still uploads call signals when org enables intelligence.
+    mockFeatures = {
+      learned_instructions: { state: "available" },
+      card_ratings: { state: "available" },
+      company_intelligence: { state: "no_permission" },
+    };
+    const seenAgent: { stage: string; content: string }[] = [];
+    await run(routerByStage({ intelligence: intel }, seenAgent), { callId: "call-agent" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(seenAgent.some((s) => s.content.startsWith("Extract for Acme"))).toBe(true);
+    expect(mockApi).toHaveBeenCalledWith(
+      "/api/v1/intelligence/signals",
+      expect.objectContaining({ body: expect.objectContaining({ call_id: "call-agent" }) }),
+    );
+
+    mockApi.mockClear();
+    _clearOutboxForTest();
+
+    // Disabled by org / platform or signed out: never runs intelligence_extract.
+    for (const setup of [
+      () => {
+        mockStatus = "signed_in";
+        mockFeatures = { company_intelligence: { state: "off_by_org" } };
+      },
+      () => {
+        mockStatus = "signed_in";
+        mockFeatures = { company_intelligence: { state: "off_by_platform" } };
+      },
+      () => {
+        mockStatus = "signed_out";
+        mockFeatures = { company_intelligence: { state: "available" } };
+      },
+    ]) {
+      setup();
+      const seenBlocked: { stage: string; content: string }[] = [];
+      await run(routerByStage({ intelligence: intel }, seenBlocked), { callId: "call-blocked" });
+      expect(seenBlocked.some((s) => s.content.startsWith("Extract for Acme"))).toBe(false);
+      expect(listOutbox()).toHaveLength(0);
+    }
   });
 
   it("runs style_memory on a single rating (no MIN_RATINGS = 3 gate)", async () => {

@@ -1,4 +1,9 @@
-import { type CardSource, type CardType, formatCardContent } from "@sotto/shared";
+import {
+  type CardSource,
+  type CardType,
+  type FormattedCardContent,
+  formatCardContent,
+} from "@sotto/shared";
 import {
   Button,
   Icon,
@@ -95,7 +100,7 @@ export function CardStack({ cards, wide, listening, speaking = false, practice =
     [hero],
   );
   const heroWhyOpen = Boolean(hero && !listening && showWhy && whyOpenId === hero.id);
-  useAnnounceWhenDone(hero, listening);
+  useAnnounceWhenDone(hero, heroParts, listening);
   const writing = Boolean(hero && !hero.done);
   const shown = all ? earlier : earlier.slice(0, EARLIER_LIMIT);
   const more = earlier.length - EARLIER_LIMIT;
@@ -263,12 +268,13 @@ function Earlier({
  * first delta would read a fragment ("Ask what") and cut off the rest; deltas stream in well
  * under a second, so waiting for `done` costs little and gives one whole sentence.
  */
-function useAnnounceWhenDone(hero: CardView | undefined, listening: boolean) {
+function useAnnounceWhenDone(
+  hero: CardView | undefined,
+  formatted: FormattedCardContent | null,
+  listening: boolean,
+) {
   const { t } = useI18n();
   const announced = useRef(new Set<string>());
-  const formatted = hero
-    ? formatCardContent(hero.text, { presentation: hero.presentation ?? null, type: hero.type })
-    : null;
   const notice = hero
     ? listening && !formatted?.isWarning && !formatted?.isHolding
       ? null
