@@ -1,13 +1,14 @@
 # Zero-Nonsense Intelligence — Execution Checklist & Resume State
 
 ## Resume Checkpoint
-- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence` (`ec7a162` + final docs checkpoint)
-- **LAST_COMPLETED_SLICE:** `Waves 0–3 Complete & Integrated (Slice 1–8 merged on phase9/zero-nonsense-intelligence @ ec7a162; final monorepo gate exit 0)`
+- **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence` (PR #5)
+- **LAST_COMPLETED_SLICE:** `Waves 0–3 Complete & CI pgTAP Verified (ec7a162 + cross-spawn: 7.1.2 override)`
 - **OPEN_WORKTREES:** `None`
 - **VERIFIED_CHECKS:**
   - Integrated post-merge gate (`ec7a162`): `pnpm gen && git diff --exit-code` exit `0`; `pnpm typecheck` exit `0` (5 TS pkgs + `mypy` 288 files); `pnpm lint` exit `0` (`biome` 582 files / 0 errors, `ruff` 286 files, `check-boundaries: ok`); `pnpm test` exit `0` (`@sotto/shared` 36, `supabase/functions` 12, `@sotto/ui` 195+117, `@sotto/engine` 173 @ 95.58% stmts / 85.23% branches, `@sotto/app` 110 suites / 757, `apps/agent-worker` 1084 @ 90% coverage ok, `scripts/tests/run.sh` 36/36); `pnpm replay --all` exit `0` (28 cards, p50 `717 ms`, p95 `1115 ms <= 1500 ms`, `R4=0`, `C7 100.0%/4.69`, `SKIP 100.0% 12/12`, cache `54.9%`, `$0.002152/call`, R2 `p95 1205 ms`, D-096 PASS); `export:web` `656 KB` gz (`<= 700 KB`), `pnpm a11y` `106` checks `0` serious/critical
-  - Live bake-off (`pnpm replay:live --bakeoff`): empirical winner locked to `groq/openai/gpt-oss-20b` (`p50 353 ms / p95 829 ms`, `C7 100%/4.8`, `$0.00111/call`; tuned `suggest.md` v7 `69%–80%` prefix-cache hits & `call_state.md` v3 verified pre-exhaustion); post-edit full `pnpm replay:live` confirmation pass blocked by daily free-tier vendor limits (`groq/openai/gpt-oss-20b` 200K TPD, `gemini-2.5-flash` 20 RPD); `supabase test db` (`384` pgTAP assertions) blocked local-only (no Docker/Postgres)
-- **NEXT_RESUME_ACTION:** Owner reviews `phase9/zero-nonsense-intelligence` for merge to `main`, re-runs clean `pnpm replay:live` confirmation once daily free-tier limits reset (or with paid keys), and runs `pnpm test:db` in Docker/CI.
+  - Live bake-off (`pnpm replay:live --bakeoff`): empirical winner locked to `groq/openai/gpt-oss-20b` (`p50 353 ms / p95 829 ms`, `C7 100%/4.8`, `$0.00111/call`; tuned `suggest.md` v7 `69%–80%` prefix-cache hits & `call_state.md` v3 verified pre-exhaustion); owner waived full post-edit confirmation rerun
+  - GitHub CI run `46713779691` (PR #5, `bcc17c0`): `migrations + RLS isolation (pgTAP)` **PASS** (`9` + `384` = `393` assertions on PostgreSQL 18.7), `typecheck · lint · test (3.12)` **PASS**, `typecheck · lint · test (3.13)` + `a11y` **PASS**, `desktop` **PASS**, `secrets scan` **PASS**; pinned `cross-spawn: 7.1.2` in `pnpm-workspace.yaml` (`GHSA-ghv9-86vm-4v8m`) -> `pnpm audit --prod --audit-level high` exit `0`, `uvx pip-audit@2.10.1 --strict` exit `0`
+- **NEXT_RESUME_ACTION:** Wait for 100% green CI on PR #5 after `cross-spawn: 7.1.2`, then merge into `main` and push per owner authorization.
 
 ---
 
