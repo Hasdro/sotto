@@ -32,8 +32,10 @@ class ForcedFinals:
     provider = "deepgram"
     model = "scripted"
 
-    def __init__(self) -> None:
+    def __init__(self, finals: tuple[str, ...] = ("What is the payment plan?",)) -> None:
         self._forced: asyncio.Queue[None] = asyncio.Queue()
+        self._finals = finals
+        self._idx = 0
         self.heard_ms = 0  # audio received so far, like a vendor's stream clock
 
     async def transcribe(
@@ -53,7 +55,9 @@ class ForcedFinals:
                     return
                 end = max(self.heard_ms - 300, 0)  # speech ended at our VAD cut
                 start = max(end - 500, 0)  # each clip is 0.5 s of speech
-                yield TranscriptEvent(opts.speaker, "What is the payment plan?", True, start, end)
+                phrase = self._finals[min(self._idx, len(self._finals) - 1)]
+                self._idx += 1
+                yield TranscriptEvent(opts.speaker, phrase, True, start, end)
         finally:
             reader.cancel()
 
@@ -72,9 +76,10 @@ def spoken_clip(_phrase: str, _directory: Path, _index: int) -> bytes:
 async def test_spoken_live_against_a_hosted_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(audio_module, "make_stt", lambda route, env: ForcedFinals())
+    phrases = ("What is the payment plan?", "How much is a two-bedroom apartment?")
+    monkeypatch.setattr(audio_module, "make_stt", lambda route, env: ForcedFinals(phrases))
     monkeypatch.setattr(spoken, "synthesize", spoken_clip)
-    monkeypatch.setattr(spoken, "PHRASES", ("What is the payment plan?", "And the payment plan?"))
+    monkeypatch.setattr(spoken, "PHRASES", phrases)
     monkeypatch.setattr(spoken, "SILENCE_S", 0.8)
 
     def runtime() -> Runtime:
@@ -111,7 +116,10 @@ async def test_spoken_live_against_a_hosted_server(
         server.should_exit = True
         await serving
         store.close()
-    assert [t.heard for t in turns] == ["What is the payment plan?"] * 2
+    assert [t.heard for t in turns] == [
+        "What is the payment plan?",
+        "How much is a two-bedroom apartment?",
+    ]
     assert all(t.source == "playbook" for t in turns)
     assert spoken.ok(turns)
     calls = Store(tmp_path / "s.db", Vault(SECRET))

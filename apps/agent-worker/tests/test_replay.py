@@ -83,15 +83,21 @@ def test_cli_reports_how_well_the_playbook_matches(
     out = capsys.readouterr().out
     assert "playbook cards" in out
     assert "mean top-1 score" in out
-    assert "below 0.42" in out
+    assert "below 0.72" in out
 
 
 async def test_replay_records_the_top_match_score_of_each_customer_turn() -> None:
     report = await replay_synthetic(load_all(DEMO / "calls"), LatencyProfile(seed=7))
     assert len(report.top1_scores) == report.cards
     assert all(0.0 <= s <= 1.0 + 1e-9 for s in report.top1_scores)
-    playbook_cards = sum(1 for r in report.records if r.source == "playbook")
-    assert sum(1 for s in report.top1_scores if s >= 0.42) == playbook_cards
+    # Slice 5 bypass gate: only high-confidence (>= 0.72) non-objection FAQs bypass to playbook.
+    playbook_pairs = [
+        (r, s)
+        for r, s in zip(report.records, report.top1_scores, strict=True)
+        if r.source == "playbook"
+    ]
+    assert len(playbook_pairs) == 2
+    assert all(score >= 0.72 for _, score in playbook_pairs)
 
 
 def test_cost_estimate_prints_cost_per_minute_per_stage_with_sources(
