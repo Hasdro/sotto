@@ -13,8 +13,9 @@ import asyncio
 import contextlib
 import math
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from sotto_worker.adapters.factory import make_stt
 from sotto_worker.adapters.stt.base import STTError
@@ -27,6 +28,9 @@ FRAME_MS = 20
 END_SILENCE_MS = 300  # quiet after speech that ends a turn (ARCHITECTURE §4: ~200-300 ms)
 MIN_SPEECH_MS = 160  # shorter bursts (clicks, coughs) are not speech
 FLUSH_AFTER_MS = 1500  # if the vendor never sends a final after finalize, use what we have
+DEFAULT_COMPLETE_SILENCE_MS = 350
+DEFAULT_MID_THOUGHT_SILENCE_MS = 650
+DEFAULT_FLUSH_AFTER_MS = 1500
 # Finals already in hand at our end of turn: wait this long for the forced final of the tail,
 # then go (Deepgram does not answer Finalize when no new audio is left to process).
 TAIL_WAIT_MS = 400
@@ -37,6 +41,7 @@ SETTLE_MS = 150
 # Text that does not end a sentence yet ("…for the two bedroom") is likely to get its tail as a
 # separate final: wait the longer tail window for it.
 SENTENCE_END = re.compile(r"[.?!؟]\s*$")
+TRAILING_OPEN_PUNCT = re.compile(r"(?:\.\.\.|[,،—\u2013:;\-…])\s*$")
 # T-011 (step toward the end-of-turn model): words that almost never end a sentence. When the
 # text so far ends with one, the customer is mid-thought: keep the turn open this much longer
 # before asking for the final; if they speak again, it stays one turn.
@@ -45,7 +50,37 @@ CONTINUATION_WORDS = frozenset(
     | {"our", "your", "their", "is", "are", "was", "if", "that", "which", "about", "in", "on"}
     | {"at", "from", "than", "like", "um", "uh"}
 )
+AR_CONTINUATION_WORDS = frozenset(
+    {"يعني", "بس", "عشان", "عشن", "و", "أو", "او", "لأن", "لان", "لو", "حتى", "إذا", "اذا", "علاوة"}
+)
 HOLD_MS = 500
+
+
+@dataclass(frozen=True)
+class VadThresholds:
+    """Configurable bilingual end-of-turn VAD thresholds."""
+
+    complete_silence_ms: int = DEFAULT_COMPLETE_SILENCE_MS
+    mid_thought_silence_ms: int = DEFAULT_MID_THOUGHT_SILENCE_MS
+    flush_after_ms: int = DEFAULT_FLUSH_AFTER_MS
+
+
+def vad_thresholds_from_engine_config(
+    engine_config: Mapping[str, Any] | None,
+) -> VadThresholds:
+    """Resolve VAD thresholds from `company.engine_config` with Slice 5 defaults."""
+    timing = dict((engine_config or {}).get("timing") or {})
+    return VadThresholds(
+        complete_silence_ms=max(
+            FRAME_MS, int(timing.get("complete_silence_ms", DEFAULT_COMPLETE_SILENCE_MS))
+        ),
+        mid_thought_silence_ms=max(
+            FRAME_MS, int(timing.get("mid_thought_silence_ms", DEFAULT_MID_THOUGHT_SILENCE_MS))
+        ),
+        flush_after_ms=max(FRAME_MS, int(timing.get("flush_after_ms", DEFAULT_FLUSH_AFTER_MS))),
+    )
+
+
 # A final whose audio STARTED before the previous turn's end of speech is that turn's late tail
 # (vendors report a forced final's end including the silence, so the start is what counts); it
 # must never be glued onto the next turn.
@@ -78,6 +113,11 @@ class EndOfTurnVAD:
         self.state = VadState()
         self._end_silence_ms = end_silence_ms
         self._candidate_ms = 0
+
+    @classmethod
+    def from_engine_config(cls, engine_config: Mapping[str, Any] | None) -> EndOfTurnVAD:
+        thresholds = vad_thresholds_from_engine_config(engine_config)
+        return cls(end_silence_ms=thresholds.complete_silence_ms)
 
     def threshold(self) -> float:
         return max(MIN_THRESHOLD, self.state.noise_floor * NOISE_FACTOR)
@@ -126,6 +166,8 @@ class CustomerAudio:
         on_partial: OnPartial,
         on_notice: OnNotice,
         make: MakeSTT | None = None,
+        engine_config: Mapping[str, Any] | None = None,
+        timing: Mapping[str, int] | None = None,
     ) -> None:
         if not routes:
             raise ValueError("no speech-to-text vendor has a key")
@@ -136,7 +178,18 @@ class CustomerAudio:
         self._on_partial = on_partial
         self._on_notice = on_notice
         self._queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=MAX_QUEUE)
-        self._vad = EndOfTurnVAD()
+        if engine_config is not None or timing is not None:
+            resolved = vad_thresholds_from_engine_config(
+                engine_config if engine_config is not None else {"timing": timing}
+            )
+            self._complete_silence_ms = resolved.complete_silence_ms
+            self._hold_ms = max(0, resolved.mid_thought_silence_ms - resolved.complete_silence_ms)
+            self._flush_after_ms = resolved.flush_after_ms
+        else:
+            self._complete_silence_ms = END_SILENCE_MS
+            self._hold_ms = HOLD_MS
+            self._flush_after_ms = FLUSH_AFTER_MS
+        self._vad = EndOfTurnVAD(end_silence_ms=self._complete_silence_ms)
         self._buffer = b""
         self._pending: list[TranscriptEvent] = []
         self._stream_ms = 0  # audio pushed so far, on the vendor's clock (ms from stream start)
@@ -180,9 +233,9 @@ class CustomerAudio:
             else:
                 self._speech_start_ms = now - self._vad.state.speech_ms
         elif change == "end":
-            end = now - END_SILENCE_MS  # the last voiced frame
+            end = now - self._complete_silence_ms  # the last voiced frame
             start = self._speech_start_ms if self._speech_start_ms is not None else end
-            self._closing = (start, end, self._stream_ms - END_SILENCE_MS)
+            self._closing = (start, end, self._stream_ms - self._complete_silence_ms)
             stt = self._stt
             if stt is not None:
                 asyncio.get_running_loop().create_task(self._finalize(stt))
@@ -196,7 +249,7 @@ class CustomerAudio:
         if self._flush_timer is not None:
             self._flush_timer.cancel()
         if wait is None:
-            wait = TAIL_WAIT_MS if self._pending else FLUSH_AFTER_MS
+            wait = TAIL_WAIT_MS if self._pending else self._flush_after_ms
 
         async def later() -> None:
             await self._clock.sleep(wait)
@@ -285,8 +338,8 @@ class CustomerAudio:
         mine = mine or self._pending
         text = " ".join(e.text for e in mine if e.text).strip()
         if not self._hold and mid_thought(text):
-            self._hold = True  # "…and the": give them HOLD_MS to go on before sending
-            self._arm_flush(HOLD_MS)
+            self._hold = True  # "…and the": give them _hold_ms to go on before sending
+            self._arm_flush(self._hold_ms)
             return
         self._hold = False
         self._pending = rest
@@ -302,6 +355,14 @@ class CustomerAudio:
 
 
 def mid_thought(text: str) -> bool:
-    """True when the words so far end with a word that almost never ends a sentence."""
-    words = re.findall(r"[a-z']+", text.lower())
-    return bool(words) and not SENTENCE_END.search(text) and words[-1] in CONTINUATION_WORDS
+    """True when the utterance ends mid-clause (trailing open punctuation or EN/AR connector)."""
+    stripped = text.strip()
+    if not stripped or SENTENCE_END.search(stripped):
+        return False
+    if TRAILING_OPEN_PUNCT.search(stripped):
+        return True
+    words = re.findall(r"[a-z']+|[\u0600-\u06ff]+", stripped.lower())
+    if not words:
+        return False
+    last = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", words[-1])
+    return last in CONTINUATION_WORDS or last in AR_CONTINUATION_WORDS
