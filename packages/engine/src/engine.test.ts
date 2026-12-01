@@ -153,7 +153,8 @@ describe("turns", () => {
     expect(n.feed("_ANSWER")).toBe("");
     expect(n.verdict).toBe("no_answer");
     const raw = new VerdictParser();
-    expect(raw.feed("Happy to help with that")).toBe("Happy to help with that");
+    expect(raw.feed("Happy to help with that")).toBe("");
+    expect(raw.verdict).toBe("skip");
     const say = new VerdictParser();
     const sayOut =
       say.feed("SAY: I hear you, book the Thursday slot.\nWHY: Anchors next step.") + say.finish();
@@ -168,7 +169,7 @@ describe("turns", () => {
 
     const emptyWhy = new VerdictParser();
     expect(emptyWhy.feed("say: I hear you.\nWHY: Empty main.") + emptyWhy.finish()).toBe("");
-    expect(emptyWhy.verdict).toBe("no_answer");
+    expect(emptyWhy.verdict).toBe("skip");
 
     const longWords = Array.from({ length: 24 }, (_, i) => `word${i}`).join(" ");
     const over = new VerdictParser();
@@ -283,6 +284,14 @@ describe("a card for every customer sentence (owner, 21 Oct)", () => {
     await r.say("Do you allow pets?");
     expect(r.cards.filter((c) => c.done).map((c) => c.type)).toEqual(["holding"]);
     expect(r.escalations).toHaveLength(1);
+  });
+  it("emits 0 cards, 0 holding, and 0 escalations on SKIP or malformed model output", async () => {
+    for (const out of ["SKIP", "Sure, here are the details without a verdict."]) {
+      const r = run(out);
+      await r.say("Do you allow pets?");
+      expect(r.cards).toEqual([]);
+      expect(r.escalations).toEqual([]);
+    }
   });
 });
 
@@ -881,17 +890,20 @@ describe("CRM brief (R10, context rail)", () => {
     return req;
   }
 
-  it("appends the attached record to the per-turn message, never the cached prefix", async () => {
+  it("routes crmBrief explicitly through call.context_brief without hidden briefPrompt appends", async () => {
     const req = await ask("Contact: Jane Doe, CFO");
-    expect(req.messages[0]?.content).toContain("CRM:\nContact: Jane Doe, CFO");
-    expect(req.system).not.toContain("Jane Doe");
+    expect(req.system).toContain("<call_context>\nContact: Jane Doe, CFO\n</call_context>");
+    expect(req.messages[0]?.content).not.toContain("CRM:\n");
   });
 
-  it("adds nothing without a brief or without the prompt (older bundles)", async () => {
-    for (const r of [await ask(null), await ask(""), await ask("Contact: Jane", false)]) {
+  it("omits CRM brief when empty or disabled via context_sources", async () => {
+    for (const r of [await ask(null), await ask("")]) {
+      expect(r.system).toContain("<call_context>\n(none)\n</call_context>");
       expect(r.messages[0]?.content).not.toContain("CRM:");
-      expect(r.messages[0]?.content).not.toContain("Jane");
     }
+    const rNoPrompt = await ask("Contact: Jane", false);
+    expect(rNoPrompt.system).toContain("<call_context>\nContact: Jane\n</call_context>");
+    expect(rNoPrompt.messages[0]?.content).not.toContain("CRM:");
   });
 });
 
@@ -948,11 +960,10 @@ describe("Learned instructions (R11, D-034)", () => {
     return req;
   }
 
-  it("adds style rules to the cacheable system part (never the turn)", async () => {
+  it("adds style rules to the cacheable system part (never the turn) without silent appends", async () => {
     const req = await ask(["Keep it under 15 words.", "  ", "Name the next step."]);
-    expect(req.system).toContain(
-      "3. Agent style memory: - Keep it under 15 words.\n- Name the next step.",
-    );
+    expect(req.system).toContain("Style memory:\n- Keep it under 15 words.\n- Name the next step.");
+    expect(req.system).not.toContain("Team style (the playbook wins):");
     expect(req.messages[0]?.content).not.toContain("Keep it under 15 words.");
   });
 
@@ -971,7 +982,7 @@ describe("Learned instructions (R11, D-034)", () => {
     expect(req.system).not.toContain("Old company rule.");
   });
 
-  it("injects agentTone, howWeTalk, bannedPhrases, gamePlan, and callState", async () => {
+  it("injects agentTone, howWeTalk, bannedPhrases, gamePlan, callState, and static cacheablePrefix", async () => {
     const prompt = bundle.prompts.suggest;
     if (!prompt) throw new Error("missing suggest prompt");
     const seen: LLMRequest[] = [];
@@ -1012,8 +1023,9 @@ describe("Learned instructions (R11, D-034)", () => {
     const r = seen[0];
     expect(r?.system).toContain("direct — Numbers first");
     expect(r?.system).toContain("Trust me");
-    expect(r?.messages[0]?.content).toContain("Goal 1: close demo");
-    expect(r?.messages[0]?.content).toContain("Budget approved");
+    expect(r?.system).toContain("<game_plan>\nGoal 1: close demo\n</game_plan>");
+    expect(r?.cacheable_prefix).toBe(r?.system);
+    expect(r?.messages[0]?.content).toContain("<call_state>\nBudget approved\n</call_state>");
 
     const sDynamic = new CallSession({
       callId: "c-tone-fn",
@@ -1036,6 +1048,110 @@ describe("Learned instructions (R11, D-034)", () => {
       1000,
     );
     await sDynamic.drain();
-    expect(seen[1]?.messages[0]?.content).toContain("Dynamic callback goal");
+    expect(seen[1]?.system).toContain("Dynamic callback goal");
+  });
+
+  it("maintains <recent_cards> window (max 3, WHY stripped), emits presentation, and wires CallStateUpdater", async () => {
+    const prompt = bundle.prompts.suggest;
+    const callStatePrompt = bundle.prompts.call_state;
+    if (!prompt || !callStatePrompt) throw new Error("missing prompts");
+    const seenSuggest: LLMRequest[] = [];
+    const seenState: LLMRequest[] = [];
+    const cards: {
+      seq: number;
+      presentation?: string | null | undefined;
+      type: string;
+      delta: string;
+    }[] = [];
+    const stateUpdates: string[] = [];
+    let turn = 0;
+    const s = new CallSession({
+      callId: "c-recent",
+      company: {
+        ...bundle.company,
+        ai_answers_allowed: true,
+        dna: "Product: Sotto",
+        engine_config: {
+          ...(bundle.engine_config as NonNullable<CallBundle["engine_config"]>),
+          verdicts: {
+            skip: true,
+            say: true,
+            tip: true,
+            warning: true,
+            agent_policy_watch: true,
+            no_safe_answer: true,
+          },
+          context_sources: {
+            company_dna: true,
+            playbook: true,
+            call_state: true,
+            game_plan: true,
+          },
+        },
+      },
+      router: new ModelRouter(
+        {
+          suggest: { provider: "fake", model: "suggest" },
+          call_state: { provider: "fake", model: "state" },
+        },
+        (route) => ({
+          provider: "fake",
+          model: route.model,
+          warm: async () => {},
+          async *stream(req) {
+            if (route.model === "state") {
+              seenState.push(req);
+              yield "Stage: Discovery\nCustomer Need & Pain: [Confirmed] Needs CRM sync.";
+              return;
+            }
+            seenSuggest.push(req);
+            turn += 1;
+            yield `TIP: Ask step ${turn}.\nWHY: Hidden coaching ${turn}.`;
+          },
+        }),
+        realClock,
+      ),
+      prompt,
+      callStatePrompt,
+      playbook: new PlaybookIndex([]),
+      clock: realClock,
+      onCard: (c) => cards.push(c),
+      onEscalation: () => {},
+      onTiming: () => {},
+      onCallState: (st) => stateUpdates.push(st),
+    });
+
+    for (let i = 1; i <= 5; i += 1) {
+      s.onTranscript(
+        {
+          speaker: "customer",
+          text: `Question ${i}?`,
+          final: true,
+          start_ms: i * 1000,
+          end_ms: i * 1000 + 500,
+        },
+        i * 1000 + 500,
+      );
+      await s.drain();
+    }
+
+    expect(cards.filter((c) => c.seq === 0).map((c) => c.presentation)).toEqual([
+      "tip",
+      "tip",
+      "tip",
+      "tip",
+      "tip",
+    ]);
+    expect(seenState.length).toBeGreaterThanOrEqual(1);
+    expect(stateUpdates.at(-1)).toContain("[Confirmed] Needs CRM sync.");
+    const lastTurnUser = seenSuggest.at(-1)?.messages[0]?.content ?? "";
+    const recentBlock = lastTurnUser.split("<recent_cards>")[1]?.split("</recent_cards>")[0] ?? "";
+    expect(recentBlock).not.toContain("WHY:");
+    expect(recentBlock).not.toContain("Ask step 1.");
+    expect(recentBlock).toContain("- [tip] Ask step 2.");
+    expect(recentBlock).toContain("- [tip] Ask step 3.");
+    expect(recentBlock).toContain("- [tip] Ask step 4.");
+    expect(recentBlock).not.toContain("Ask step 5.");
+    expect(lastTurnUser).toContain("[Confirmed] Needs CRM sync.");
   });
 });

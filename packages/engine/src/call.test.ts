@@ -3,7 +3,7 @@ import { DemoServerMessage } from "@sotto/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "./__tests__/bundle.json" with { type: "json" };
 import type { SocketLike } from "./adapters/stt.ts";
-import { buildRuntime, type CallSummary, LocalCallBridge } from "./call.ts";
+import { buildRuntime, type CallSummary, LocalCall, LocalCallBridge } from "./call.ts";
 import { type CallBundle, newId } from "./types.ts";
 
 const bundle = fixture.bundle as unknown as CallBundle;
@@ -165,6 +165,67 @@ describe("local call bridge", () => {
     expect(msgs.some((m) => m.type === "turn_end" || m.type === "card")).toBe(false);
     b.handle({ type: "end" });
     await new Promise((r) => setTimeout(r, 20));
+  });
+
+  it("wires contextSources and onCallState updates through LocalCall", async () => {
+    const seenRequests: { system: string; user: string }[] = [];
+    const fetchFn = (async (_url: string, init: RequestInit) => {
+      const parsed = JSON.parse(String(init.body)) as {
+        messages: { role: string; content: string }[];
+      };
+      const sys = parsed.messages.find((m) => m.role === "system")?.content ?? "";
+      const usr = parsed.messages.find((m) => m.role === "user")?.content ?? "";
+      seenRequests.push({ system: sys, user: usr });
+      const payload = usr.includes("<previous_state>")
+        ? "Stage: Discovery\nCustomer Need & Pain: [Confirmed] Needs annual terms."
+        : "TIP: Ask about their target go-live date.";
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(
+            new TextEncoder().encode(
+              `data: ${JSON.stringify({ choices: [{ delta: { content: payload } }] })}\n\ndata: [DONE]\n\n`,
+            ),
+          );
+          c.close();
+        },
+      });
+      return new Response(stream, { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const runtime = buildRuntime(
+      {
+        ...bundle,
+        keys: { GROQ_API_KEY: "k" },
+      },
+      undefined,
+      fetchFn,
+    );
+    const states: string[] = [];
+    const cards: { presentation?: string | null | undefined; delta: string }[] = [];
+    const call = new LocalCall({
+      runtime,
+      send: (m) => {
+        if (m.type === "card" && m.card.seq === 0) cards.push(m.card);
+      },
+      onCallState: (st) => states.push(st),
+      contextSources: [
+        {
+          source_id: "note-1",
+          kind: "agent_note",
+          label: "Agent Note",
+          content: "CFO prefers annual billing.",
+          priority: 90,
+          updated_at: 10,
+        },
+      ],
+    });
+    call.begin();
+    call.say("customer", "Can we discuss billing flexibility?");
+    await call.end();
+    expect(cards.some((c) => c.presentation === "tip")).toBe(true);
+    expect(call.callState).toContain("[Confirmed] Needs annual terms.");
+    expect(states.at(-1)).toBe(call.callState);
+    expect(seenRequests.some((r) => r.system.includes("CFO prefers annual billing."))).toBe(true);
   });
 });
 

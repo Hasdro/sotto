@@ -312,6 +312,15 @@ export class ModelRouter {
       result.fallbackReason = result.fallbackReason ?? reason;
       start("backup", backupStage);
     };
+    let onOuterAbortWake: (() => void) | null = null;
+    const outerAbortedPromise = outer
+      ? new Promise<"outer_aborted">((resolve) => {
+          onOuterAbortWake = () => resolve("outer_aborted");
+          if (outer.aborted) resolve("outer_aborted");
+          else outer.addEventListener("abort", onOuterAbortWake, { once: true });
+        })
+      : null;
+
     const abortAll = () => {
       for (const c of controllers.values()) c.abort();
     };
@@ -354,7 +363,9 @@ export class ModelRouter {
         if (!queue.size) {
           const waits: Promise<unknown>[] = [queue.wait()];
           if (winner === null && deadline !== null) waits.push(deadline);
+          if (outerAbortedPromise !== null) waits.push(outerAbortedPromise);
           const first = await Promise.race(waits);
+          if (first === "outer_aborted" || outer?.aborted) return;
           if (first === "deadline" && !queue.size) {
             deadline = null;
             report(stage, primaryRoute, "timeout");
@@ -422,6 +433,7 @@ export class ModelRouter {
       deadlineCtrl.abort();
       abortAll();
       outer?.removeEventListener("abort", abortAll);
+      if (onOuterAbortWake) outer?.removeEventListener("abort", onOuterAbortWake);
     }
   }
 }

@@ -3,7 +3,7 @@
  * locally instead of by the server's /ws, so the call screen works the same either way.
  * Ported from sotto_worker/server/calls.py + runtime.py.
  */
-import type { DemoClientMessage, DemoServerMessage } from "@sotto/shared";
+import type { ContextSource, DemoClientMessage, DemoServerMessage } from "@sotto/shared";
 import { hasCredentials, makeLLM } from "./adapters/llm.ts";
 import {
   type SocketFactory,
@@ -11,6 +11,7 @@ import {
   type SttRoute,
   type TokenSource,
 } from "./adapters/stt.ts";
+import { ContextEnvelope } from "./context.ts";
 import { PlaybookIndex } from "./playbook.ts";
 import { ModelRouter } from "./router.ts";
 import { CallSession, type CardTimingRecord, type Escalation } from "./session.ts";
@@ -126,8 +127,14 @@ export function buildRuntime(
     clock,
     disabled,
   );
+  const company: CompanyProfile = {
+    ...bundle.company,
+    backup_disabled: [...disabled],
+    ...(bundle.engine_config ? { engine_config: bundle.engine_config } : {}),
+    ...(bundle.company_addendum ? { company_addendum: bundle.company_addendum } : {}),
+  };
   return {
-    company: { ...bundle.company, backup_disabled: [...disabled] },
+    company,
     router,
     playbook: new PlaybookIndex(bundle.playbook),
     mode,
@@ -163,12 +170,18 @@ export type LocalCallDeps = {
   tokens?: TokenSource;
   onEscalation?: (e: Escalation) => void;
   onEnded?: (summary: CallSummary) => void;
+  /** C5 / Slice 4: notified whenever background CallStateUpdater updates the running state. */
+  onCallState?: ((state: string) => unknown) | undefined;
   clock?: Clock;
   socketFactory?: SocketFactory;
   /** Scenario pacing; 0.5 plays twice as fast. */
   speed?: number;
   /** R10: the brief of the CRM record the agent attached in the context rail ("" = none). */
   crmBrief?: (() => string) | undefined;
+  /** Slice 3: pluggable context sources or pre-built envelope / brief. */
+  contextEnvelope?: ContextEnvelope | undefined;
+  contextSources?: readonly ContextSource[] | undefined;
+  contextBrief?: string | (() => string | null | undefined) | undefined;
   /** Agent 3: live prep game plan reader ("" = none). */
   gamePlan?: (() => string | null | undefined) | undefined;
 };
@@ -268,6 +281,7 @@ export class LocalCall {
   private readonly startedAt = Date.now();
   private readonly t0: number;
   private readonly session: CallSession;
+  private readonly contextEnvelope: ContextEnvelope | undefined;
   private readonly timings: CardTimingRecord[] = [];
   private escalations = 0;
   private audio: CustomerAudio | null = null;
@@ -285,6 +299,16 @@ export class LocalCall {
     this.t0 = this.clock.now();
     const prompt = deps.runtime.bundle.prompts.suggest;
     if (!prompt) throw new Error("the suggest prompt is missing from the bundle");
+    this.contextEnvelope =
+      deps.contextEnvelope ??
+      (deps.contextSources
+        ? new ContextEnvelope({
+            company: deps.runtime.company,
+            engineConfig: deps.runtime.bundle.engine_config,
+            clock: this.clock,
+            sources: deps.contextSources,
+          })
+        : undefined);
     this.session = new CallSession({
       callId: this.callId,
       company: deps.runtime.company,
@@ -298,9 +322,17 @@ export class LocalCall {
         deps.send({ type: "escalation", question: e.question.slice(0, MAX_LINE_CHARS) });
         deps.onEscalation?.(e);
       },
-      onTiming: (t) => this.timings.push(t),
+      onTiming: (t) => {
+        if (t.turnKind !== "agent_policy_watch") this.timings.push(t);
+      },
       crmBrief: deps.crmBrief,
-      briefPrompt: deps.runtime.bundle.prompts.crm_brief,
+      contextEnvelope: this.contextEnvelope,
+      contextBrief: deps.contextBrief,
+      callStatePrompt: deps.runtime.bundle.prompts.call_state,
+      onCallState: deps.onCallState,
+      engineConfig: deps.runtime.bundle.engine_config ?? deps.runtime.company.engine_config,
+      companyAddendum:
+        deps.runtime.bundle.company_addendum ?? deps.runtime.company.company_addendum,
       learned: deps.runtime.bundle.learned?.instructions,
       styleMemory: deps.runtime.bundle.style_memory ?? undefined,
       agentTone: deps.runtime.bundle.card_tone?.tone,
@@ -312,15 +344,26 @@ export class LocalCall {
           ]
         : undefined,
       gamePlan: () => deps.gamePlan?.()?.trim() || deps.runtime.bundle.game_plan?.trim() || null,
-      learnedPrompt: deps.runtime.bundle.prompts.learned_instructions,
       holdingAtMs: deps.runtime.holdingAtMs,
       lateAnswerUntilMs: deps.runtime.lateAnswerUntilMs,
       localBadge: deps.runtime.localBadge,
     });
   }
 
+  /** Latest finished background call state (C5). */
+  get callState(): string {
+    return this.session.callState;
+  }
+
   begin(): void {
     this.deps.send({ type: "call_started", call_id: this.callId });
+    if (this.contextEnvelope) {
+      this.contextEnvelope.scheduleMerge({
+        router: this.deps.runtime.router,
+        prompt: this.deps.runtime.bundle.prompts.context_merge,
+        now: this.clock.now(),
+      });
+    }
     void this.session.warm();
     this.keepWarm = setInterval(() => void this.session.warm(), KEEP_WARM_EVERY_MS);
   }
