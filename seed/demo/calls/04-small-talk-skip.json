@@ -1,0 +1,80 @@
+{
+  "id": "small-talk-skip",
+  "title": "Small talk, hold-ons, acknowledgments, and already-answered chatter (SKIP)",
+  "language": "en",
+  "synthetic": true,
+  "lines": [
+    {
+      "speaker": "agent",
+      "text": "Hi Karim, Omar from Palm Grove Realty here. Thanks for picking up.",
+      "gap_ms": 400,
+      "duration_ms": 2600,
+      "expect": "no_card",
+      "expect_escalations": 0
+    },
+    {
+      "speaker": "customer",
+      "text": "Hey Omar, nice to finally connect, weather has been crazy all morning.",
+      "gap_ms": 500,
+      "duration_ms": 2800,
+      "expect": "no_card",
+      "expect_escalations": 0
+    },
+    {
+      "speaker": "customer",
+      "text": "Hold on, let me grab my notebook from the other room.",
+      "gap_ms": 600,
+      "duration_ms": 2400,
+      "expect": "no_card",
+      "expect_escalations": 0
+    },
+    {
+      "speaker": "customer",
+      "text": "تمام، ثواني بس أجيب الدفتر.",
+      "gap_ms": 700,
+      "duration_ms": 1800,
+      "expect": "no_card",
+      "expect_escalations": 0
+    },
+    {
+      "speaker": "customer",
+      "text": "Uh huh okay",
+      "gap_ms": 500,
+      "duration_ms": 1200,
+      "expect": "no_card",
+      "expect_escalations": 0
+    },
+    {
+      "speaker": "customer",
+      "text": "Okay.",
+      "gap_ms": 400,
+      "duration_ms": 800,
+      "expect": "no_card",
+      "expect_escalations": 0
+    },
+    {
+      "speaker": "agent",
+      "text": "Our service charges are around 15 dirhams per square foot per year, covering pool, gym, and security.",
+      "gap_ms": 600,
+      "duration_ms": 3800,
+      "expect": "no_card",
+      "expect_escalations": 0
+    },
+    {
+      "speaker": "customer",
+      "text": "Got it, 15 dirhams per square foot covering pool and gym makes sense.",
+      "gap_ms": 500,
+      "duration_ms": 2700,
+      "expect": "no_card",
+      "expect_escalations": 0
+    },
+    {
+      "speaker": "customer",
+      "text": "طيب فهمت، الخمسطعش درهم للقدم تشمل المسبح والنادي.",
+      "gap_ms": 600,
+      "duration_ms": 2400,
+      "expect": "no_card",
+      "expect_escalations": 0
+    }
+  ]
+}

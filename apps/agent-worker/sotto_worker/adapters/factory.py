@@ -29,14 +29,234 @@ class MissingCredentials(RuntimeError):
     pass
 
 
+_DANGLING_TAILS = frozenset(
+    {
+        "and",
+        "but",
+        "or",
+        "so",
+        "because",
+        "with",
+        "for",
+        "about",
+        "بس",
+        "و",
+        "يعني",
+        "عشان",
+        "أو",
+        "او",
+        "لأن",
+    }
+)
+_SKIP_PHRASES = (
+    "hold on",
+    "grab my notebook",
+    "one second",
+    "uh huh",
+    "makes sense",
+    "nice to finally connect",
+    "weather",
+    "ثواني",
+    "الدفت",
+    "دفتر",
+    "فهمت",
+)
+
+
+def _extract_tag(text: str, tag: str) -> str:
+    match = re.search(rf"<{tag}>\s*(.*?)\s*</{tag}>", text, re.DOTALL)
+    return match.group(1).strip() if match else ""
+
+
+def _fake_call_state(user: str) -> str:
+    prev = _extract_tag(user, "previous_state")
+    transcript = _extract_tag(user, "transcript") or user
+    combined = f"{prev}\n{transcript}"
+    low = combined.lower()
+    budget = "1.5M AED [Confirmed]" if ("1.5" in low or "1.5m" in low) else "Unknown"
+    authority = "Nadia (partner) [Confirmed]" if "nadia" in low else "Unknown"
+    timeline = "Weekend viewing [Inferred]" if "weekend" in low else "Unknown"
+    needs: list[str] = []
+    if "invest" in low or "rental" in low:
+        needs.append("[Confirmed] Investment & rental yield")
+    if "crm" in low or "api" in low or "erp" in low or "cloud" in low:
+        needs.append("[Confirmed] Cloud CRM/ERP & API integration")
+    if not needs:
+        needs.append("[Inferred] Evaluating solution fit")
+    objection = (
+        "Competitor cheaper quote raised"
+        if ("quoted" in low or "expensive" in low or "التكلفة" in combined)
+        else "None raised"
+    )
+    stage = "Objection" if "quoted" in low or "expensive" in low else "Discovery"
+    return (
+        f"Stage: {stage}\n"
+        f"Customer Need & Pain: {'; '.join(needs)}\n"
+        f"Qualification: Budget {budget} | Authority {authority} | Timeline {timeline}\n"
+        f"Objections: {objection}\n"
+        "Agent Promises: None outside standard terms\n"
+        "Next Sales Move: Confirm decision criteria and book viewing"
+    )
+
+
+def _fake_policy_watch(user: str) -> str:
+    agent_turn = _extract_tag(user, "agent_turn") or user
+    low = agent_turn.lower()
+    refusal_hints = (
+        "cannot",
+        "can't",
+        "won't",
+        "not allowed",
+        "without manager",
+        "director sign-off",
+        "let me check",
+        "لا أستطيع",
+        "ممنوع",
+    )
+    if any(hint in low for hint in refusal_hints):
+        return "SAFE"
+    if any("؀" <= ch <= "ۿ" for ch in agent_turn):
+        return "WARNING: تنبيه: لا تعد بخصم غير معتمد أو ضمان خارج السياسة."
+    return "WARNING: Unapproved discount or SLA promise violates company policy bounds."
+
+
+def _is_recent_duplicate(user: str) -> bool:
+    recent = _extract_tag(user, "recent_cards")
+    if not recent or recent == "(none yet)":
+        return False
+    turn_text = _extract_tag(user, "customer_turn")
+    playbook = _extract_tag(user, "playbook")
+    recent_low = recent.lower()
+    turn_low = turn_text.lower()
+    if "service charge" in turn_low and "15 dirhams" in recent_low:
+        return True
+    if "one-bedroom" in turn_low and "1.2 million" in recent_low:
+        return True
+    if playbook and playbook != "(none)":
+        top_block = playbook.split("\n\n", 1)[0]
+        pb_lines = [ln.strip() for ln in top_block.splitlines() if ln.strip()]
+        if len(pb_lines) >= 2:
+            q_words = set(re.findall(r"[a-z0-9\u0600-\u06ff]{3,}", pb_lines[0].lower()))
+            ans_words = [w for w in re.findall(r"[a-z0-9\u0600-\u06ff]{3,}", pb_lines[1].lower())]
+            turn_words = set(re.findall(r"[a-z0-9\u0600-\u06ff]{3,}", turn_low))
+            ans_in_recent = (
+                len(ans_words) >= 4
+                and sum(1 for w in ans_words if w in recent_low) >= len(ans_words) - 1
+            )
+            # Suppress only if the turn adds no novel topic terms beyond the recent card.
+            novel_terms = {
+                t for t in turn_words if t in {"erp", "handover", "foreigner", "foreigners"}
+            }
+            if ans_in_recent and q_words and (turn_words & q_words) and not (novel_terms - q_words):
+                return True
+    return False
+
+
+def _looks_dangling_or_chatter(turn_text: str, conversation: str) -> bool:
+    low = turn_text.lower().strip()
+    if not low:
+        return True
+    if any(phrase in low for phrase in _SKIP_PHRASES):
+        return True
+    if low.endswith(("...", "…", ",", "،")):
+        return True
+    tokens = re.findall(r"[a-z']+|[\u0600-\u06ff]+", low)
+    if tokens and tokens[-1] in _DANGLING_TAILS:
+        return True
+    # Already answered by the agent in recent conversation
+    agent_lines = [
+        ln.lower() for ln in conversation.splitlines() if ln.strip().startswith("Agent:")
+    ]
+    agent_blob = " ".join(agent_lines)
+    return ("15 dirhams" in low and "15 dirhams" in agent_blob) or (
+        "خمسطعش" in turn_text and "15" in agent_blob
+    )
+
+
 def demo_fake_text(req: LLMRequest) -> str:
-    """Offline demo behaviour: objections get a concise SAY: coaching cue (no banned openers);
-    factual questions the playbook does not cover get NO_SAFE_ANSWER (holding + escalation, R2)."""
-    prompt = (req.messages[-1].content if req.messages else "") + req.system
+    """Offline demo behaviour for suggest, call_state, policy_watch, and quality_judge."""
+    user = req.messages[-1].content if req.messages else ""
+    prompt = user + req.system
+    if "<previous_state>" in user and "<transcript>" in user:
+        return _fake_call_state(user)
+    if "<matched_rule>" in user and "<agent_turn>" in user:
+        return _fake_policy_watch(user)
+    if "<card>" in user and "<customer_turn>" in user:
+        return (
+            '{"word_count": 10, "banned_hit": false, "formal": false, '
+            '"coherence": 5, "reason": "ok"}'
+        )
+
+    is_ar = "Target language: Arabic" in prompt or "in Arabic" in prompt
+    turn_text = _extract_tag(user, "customer_turn")
     if "Turn kind: objection" in prompt or "Kind of turn: objection" in prompt:
-        if "Target language: Arabic" in prompt or "in Arabic" in prompt:
+        if _is_recent_duplicate(user):
+            return "SKIP"
+        if is_ar:
+            if any(term in turn_text.lower() for term in ("cloud", "crm", "api", "erp")):
+                return "SAY: نقطة وجيهة، مقارنة تكلفة cloud تظهر عائداً أسرع مع التوفير التشغيلي."
             return "SAY: نقطة وجيهة. ما الذي يجعل هذا الخيار أنسب لك الآن؟"
+        call_state = _extract_tag(user, "call_state")
+        low_turn = turn_text.lower()
+        if "1.5M" in call_state or "Nadia" in call_state:
+            return "SAY: Fair point; inside your 1.5M AED budget, let's compare charges with Nadia."
+        if "another company" in low_turn or "competitor" in low_turn or "quoted" in low_turn:
+            return (
+                "SAY: Fair point; let's compare both quotes line by line "
+                "including fees and handover."
+            )
+        if "think about" in low_turn or "not sure" in low_turn:
+            return "SAY: Of course; what is the one thing you would want confirmed before deciding?"
+        if "risk" in low_turn:
+            return (
+                "SAY: Fair worry; payments sit in regulated escrow released only on "
+                "build milestones."
+            )
         return "SAY: Fair point. What would make the monthly structure feel comfortable for you?"
+
+    if _is_recent_duplicate(user):
+        return "SKIP"
+
+    if "Turn kind: signal" in prompt:
+        if is_ar:
+            return "SAY: ممتاز، لنحدد موعد العرض المباشر هذا الأسبوع مع الفريق."
+        call_state = _extract_tag(user, "call_state")
+        if "1.5M" in call_state or "Nadia" in call_state:
+            return (
+                "SAY: Let's book Saturday's viewing for you and Nadia within your 1.5M AED target."
+            )
+        return "SAY: Let's lock in a viewing or quick video walkthrough this week."
+
+    if "Turn kind: statement" in prompt:
+        conversation = _extract_tag(user, "conversation")
+        if _looks_dangling_or_chatter(turn_text, conversation):
+            return "SKIP"
+        if is_ar:
+            return "TIP: اسأل عن عدد المستخدمين وأنظمة CRM الحالية لتحديد الأولويات."
+        low = turn_text.lower()
+        if "budget" in low or "nadia" in low:
+            return "TIP: Confirm Nadia's decision criteria and target viewing date this week."
+        if "investment" in low or "rental" in low:
+            return "SAY: Nearby yields average six to seven percent; want the comparable numbers?"
+        return "TIP: Ask whether they are buying to live in or to invest."
+
+    playbook_text = _extract_tag(user, "playbook")
+    low_turn = turn_text.lower()
+    if is_ar:
+        if any(term in low_turn for term in ("crm", "api", "erp", "cloud")):
+            if "erp" in low_turn and "crm" not in low_turn:
+                return "SAY: نعم، يدعم النظام تكامل ERP السحابي مع تقارير مخصصة للمشاريع."
+            return "SAY: نعم، المنصة تدعم ربط CRM و ERP عبر API على بيئة cloud آمنة."
+        if (
+            "golden visa" in playbook_text.lower()
+            or "two million" in playbook_text.lower()
+            or "الإقامة الذهبية" in turn_text
+        ):
+            return (
+                "SAY: قد تشمل الإقامة طويلة الأمد أفراد العائلة حسب الشروط الرسمية؛ نؤكد لك اليوم."
+            )
+    elif "handover" in playbook_text.lower() and "freehold" in playbook_text.lower():
+        return "SAY: Handover is Q4 2028, and freehold ownership is open to all nationalities."
     return "NO_SAFE_ANSWER"
 
 

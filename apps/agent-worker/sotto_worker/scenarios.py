@@ -4,15 +4,15 @@ real golden calls with audio live outside git (test-calls/README.md)."""
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from sotto_worker.contracts import Speaker
 
 # "any": a plain statement may get a card (real models usually write one) or not (owner, 21 Oct:
 # a card for every customer sentence when the model has something useful to say).
-Expect = Literal["no_card", "playbook", "ai_or_holding", "any"]
+Expect = Literal["no_card", "playbook", "ai_or_holding", "any", "warning", "no_safe_answer"]
 
 
 @dataclass(frozen=True)
@@ -22,6 +22,16 @@ class ScriptLine:
     gap_ms: int
     duration_ms: int
     expect: Expect
+    expect_replay: Expect | None = None
+    expect_language: str | None = None
+    expect_escalations: int | None = None
+    expect_playbook_id: str | None = None
+    simulate_policy_watch_failure: bool = False
+    overlap_next_ms: int | None = None
+
+    def replay_expect(self) -> Expect:
+        """Effective expectation during replay runs (falls back to `expect`)."""
+        return self.expect_replay if self.expect_replay is not None else self.expect
 
 
 @dataclass(frozen=True)
@@ -30,6 +40,16 @@ class Scenario:
     title: str
     language: str
     lines: tuple[ScriptLine, ...]
+    card_language: str | None = None
+    expected_language: str | None = None
+    dna: str = ""
+    dna_fields: dict[str, str] = field(default_factory=dict)
+    context_brief: str = ""
+    game_plan: str | None = None
+    playbook: tuple[dict[str, Any], ...] = ()
+    engine_config: dict[str, Any] = field(default_factory=dict)
+    verify_call_state: bool = False
+    verify_no_repeat: bool = False
 
     @classmethod
     def load(cls, path: Path) -> Scenario:
@@ -41,10 +61,41 @@ class Scenario:
                 gap_ms=int(line["gap_ms"]),
                 duration_ms=int(line["duration_ms"]),
                 expect=line["expect"],
+                expect_replay=line.get("expect_replay"),
+                expect_language=line.get("expect_language"),
+                expect_escalations=(
+                    int(line["expect_escalations"])
+                    if line.get("expect_escalations") is not None
+                    else None
+                ),
+                expect_playbook_id=line.get("expect_playbook_id"),
+                simulate_policy_watch_failure=bool(
+                    line.get("simulate_policy_watch_failure", False)
+                ),
+                overlap_next_ms=(
+                    int(line["overlap_next_ms"])
+                    if line.get("overlap_next_ms") is not None
+                    else None
+                ),
             )
             for line in raw["lines"]
         )
-        return cls(id=raw["id"], title=raw["title"], language=raw["language"], lines=lines)
+        return cls(
+            id=raw["id"],
+            title=raw["title"],
+            language=raw["language"],
+            lines=lines,
+            card_language=raw.get("card_language"),
+            expected_language=raw.get("expected_language"),
+            dna=str(raw.get("dna") or ""),
+            dna_fields={str(k): str(v) for k, v in (raw.get("dna_fields") or {}).items()},
+            context_brief=str(raw.get("context_brief") or ""),
+            game_plan=raw.get("game_plan"),
+            playbook=tuple(raw.get("playbook") or ()),
+            engine_config=dict(raw.get("engine_config") or {}),
+            verify_call_state=bool(raw.get("verify_call_state", False)),
+            verify_no_repeat=bool(raw.get("verify_no_repeat", False)),
+        )
 
 
 def load_all(directory: Path) -> list[Scenario]:
