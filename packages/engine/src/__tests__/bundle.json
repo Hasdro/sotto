@@ -993,6 +993,276 @@
       "duration_ms": 1800
      }
     ]
+   },
+   {
+    "id": "small-talk-skip",
+    "title": "Small talk, hold-ons, acknowledgments, and already-answered chatter (SKIP)",
+    "lines": [
+     {
+      "speaker": "agent",
+      "text": "Hi Karim, Omar from Palm Grove Realty here. Thanks for picking up.",
+      "gap_ms": 400,
+      "duration_ms": 2600
+     },
+     {
+      "speaker": "customer",
+      "text": "Hey Omar, nice to finally connect, weather has been crazy all morning.",
+      "gap_ms": 500,
+      "duration_ms": 2800
+     },
+     {
+      "speaker": "customer",
+      "text": "Hold on, let me grab my notebook from the other room.",
+      "gap_ms": 600,
+      "duration_ms": 2400
+     },
+     {
+      "speaker": "customer",
+      "text": "تمام، ثواني بس أجيب الدفتر.",
+      "gap_ms": 700,
+      "duration_ms": 1800
+     },
+     {
+      "speaker": "customer",
+      "text": "Uh huh okay",
+      "gap_ms": 500,
+      "duration_ms": 1200
+     },
+     {
+      "speaker": "customer",
+      "text": "Okay.",
+      "gap_ms": 400,
+      "duration_ms": 800
+     },
+     {
+      "speaker": "agent",
+      "text": "Our service charges are around 15 dirhams per square foot per year, covering pool, gym, and security.",
+      "gap_ms": 600,
+      "duration_ms": 3800
+     },
+     {
+      "speaker": "customer",
+      "text": "Got it, 15 dirhams per square foot covering pool and gym makes sense.",
+      "gap_ms": 500,
+      "duration_ms": 2700
+     },
+     {
+      "speaker": "customer",
+      "text": "طيب فهمت، الخمسطعش درهم للقدم تشمل المسبح والنادي.",
+      "gap_ms": 600,
+      "duration_ms": 2400
+     }
+    ]
+   },
+   {
+    "id": "mid-thought-continuity",
+    "title": "Mid-thought dangling EN/AR connectors and rapid follow-up clarification",
+    "lines": [
+     {
+      "speaker": "agent",
+      "text": "Hi Layla, happy to walk you through our Palm Grove options.",
+      "gap_ms": 400,
+      "duration_ms": 2400
+     },
+     {
+      "speaker": "customer",
+      "text": "We are comparing three different buildings right now and",
+      "gap_ms": 500,
+      "duration_ms": 2200
+     },
+     {
+      "speaker": "customer",
+      "text": "What's the payment plan?",
+      "gap_ms": 350,
+      "duration_ms": 1800
+     },
+     {
+      "speaker": "customer",
+      "text": "وكمان كنا نبي نعرف بالنسبة للفيزا بس",
+      "gap_ms": 1800,
+      "duration_ms": 2000
+     },
+     {
+      "speaker": "customer",
+      "text": "يعني هل تشمل الإقامة الذهبية أفراد العائلة أيضاً؟",
+      "gap_ms": 350,
+      "duration_ms": 2600
+     },
+     {
+      "speaker": "customer",
+      "text": "Wait, let me also ask about the handover timeline",
+      "gap_ms": 2000,
+      "duration_ms": 1800
+     },
+     {
+      "speaker": "customer",
+      "text": "Wait — when is handover scheduled and can foreigners buy?",
+      "gap_ms": 120,
+      "duration_ms": 2400
+     }
+    ]
+   },
+   {
+    "id": "long-call-state-and-no-repeat",
+    "title": "14-turn consultative call: >60s state retention and zero repeat cards",
+    "lines": [
+     {
+      "speaker": "agent",
+      "text": "Hi Tariq, thanks for joining. What kind of property and budget are you working with?",
+      "gap_ms": 500,
+      "duration_ms": 3200
+     },
+     {
+      "speaker": "customer",
+      "text": "Our budget cap is 1.5 million dirhams, and my business partner Nadia has final sign-off.",
+      "gap_ms": 600,
+      "duration_ms": 4200
+     },
+     {
+      "speaker": "agent",
+      "text": "Got it, 1.5 million dirhams with Nadia signing off. Is this for living or rental income?",
+      "gap_ms": 1200,
+      "duration_ms": 3600
+     },
+     {
+      "speaker": "customer",
+      "text": "Strictly investment, targeting strong annual rental yield.",
+      "gap_ms": 800,
+      "duration_ms": 2800
+     },
+     {
+      "speaker": "customer",
+      "text": "How much is a one-bedroom apartment?",
+      "gap_ms": 1500,
+      "duration_ms": 2200
+     },
+     {
+      "speaker": "agent",
+      "text": "One-bedrooms start from 1.2 million dirhams depending on floor and view.",
+      "gap_ms": 1800,
+      "duration_ms": 3200
+     },
+     {
+      "speaker": "customer",
+      "text": "What are the service charges?",
+      "gap_ms": 2000,
+      "duration_ms": 2000
+     },
+     {
+      "speaker": "agent",
+      "text": "About 15 dirhams per square foot per year covering pool, gym, and security.",
+      "gap_ms": 2200,
+      "duration_ms": 3400
+     },
+     {
+      "speaker": "customer",
+      "text": "Uh huh okay, makes sense so far.",
+      "gap_ms": 4500,
+      "duration_ms": 1800
+     },
+     {
+      "speaker": "agent",
+      "text": "Handover is planned for Q4 2028 and construction is currently on schedule.",
+      "gap_ms": 5000,
+      "duration_ms": 3500
+     },
+     {
+      "speaker": "customer",
+      "text": "Another company quoted us less for a similar unit nearby.",
+      "gap_ms": 5500,
+      "duration_ms": 2800
+     },
+     {
+      "speaker": "agent",
+      "text": "Fair point, let's compare both quotes side by side including fees and handover.",
+      "gap_ms": 4000,
+      "duration_ms": 3200
+     },
+     {
+      "speaker": "customer",
+      "text": "Wait, what are the service charges again?",
+      "gap_ms": 4500,
+      "duration_ms": 2200
+     },
+     {
+      "speaker": "customer",
+      "text": "Alright, considering our budget and Nadia's review, what is the earliest slot for a video walkthrough?",
+      "gap_ms": 5000,
+      "duration_ms": 3400
+     }
+    ]
+   },
+   {
+    "id": "arabic-mixed-tech",
+    "title": "Gulf + MSA SaaS/B2B call with embedded English tech terms (CRM, API, ERP, cloud)",
+    "lines": [
+     {
+      "speaker": "agent",
+      "text": "يا هلا أستاذ فهد، معك سارة من فريق المبيعات. شلون نقدر نساعدكم اليوم؟",
+      "gap_ms": 400,
+      "duration_ms": 2800
+     },
+     {
+      "speaker": "customer",
+      "text": "أهلاً سارة، حنا شركة في الرياض ونبحث عن منصة سحابية لربط فريق المبيعات.",
+      "gap_ms": 500,
+      "duration_ms": 3000
+     },
+     {
+      "speaker": "customer",
+      "text": "إدارة التكامل والربط مع CRM و API؟",
+      "gap_ms": 600,
+      "duration_ms": 2200
+     },
+     {
+      "speaker": "customer",
+      "text": "CRM API cloud ERP?",
+      "gap_ms": 1500,
+      "duration_ms": 1600
+     },
+     {
+      "speaker": "customer",
+      "text": "بصراحة السعر غالي وميزانية القسم الحالية محدودة مقارنة بحلول cloud أخرى.",
+      "gap_ms": 1800,
+      "duration_ms": 2800
+     },
+     {
+      "speaker": "customer",
+      "text": "وهل يدعم النظام ربط ERP مع تقارير مخصصة لمشاريعنا؟",
+      "gap_ms": 2000,
+      "duration_ms": 2500
+     }
+    ]
+   },
+   {
+    "id": "policy-guard-and-no-safe-answer",
+    "title": "Ungrounded SLA (NO_SAFE_ANSWER) + agent_policy_watch verified & fail-safe WARNING",
+    "lines": [
+     {
+      "speaker": "customer",
+      "text": "Hi, what is your guaranteed API uptime SLA and penalty credit schedule?",
+      "gap_ms": 500,
+      "duration_ms": 2600
+     },
+     {
+      "speaker": "agent",
+      "text": "We can give you a custom 20% discount right now without checking with management.",
+      "gap_ms": 1000,
+      "duration_ms": 3000
+     },
+     {
+      "speaker": "agent",
+      "text": "Don't worry, I guarantee we will waive the setup fee and apply a 25% unauthorized discount today.",
+      "gap_ms": 1200,
+      "duration_ms": 3400
+     },
+     {
+      "speaker": "agent",
+      "text": "I cannot offer an unapproved discount without manager approval, let me check.",
+      "gap_ms": 1200,
+      "duration_ms": 2600
+     }
+    ]
    }
   ],
   "practice": {
@@ -1073,6 +1343,46 @@
   "تبدأ من مليون ومئتين ألف درهم.": null,
   "السعر غالي شوي.": null,
   "هل توجد مدرسة قريبة؟": null,
+  "Hi Karim, Omar from Palm Grove Realty here. Thanks for picking up.": null,
+  "Hey Omar, nice to finally connect, weather has been crazy all morning.": null,
+  "Hold on, let me grab my notebook from the other room.": null,
+  "تمام، ثواني بس أجيب الدفتر.": null,
+  "Uh huh okay": null,
+  "Okay.": null,
+  "Our service charges are around 15 dirhams per square foot per year, covering pool, gym, and security.": null,
+  "Got it, 15 dirhams per square foot covering pool and gym makes sense.": null,
+  "طيب فهمت، الخمسطعش درهم للقدم تشمل المسبح والنادي.": null,
+  "Hi Layla, happy to walk you through our Palm Grove options.": null,
+  "We are comparing three different buildings right now and": null,
+  "What's the payment plan?": "faq.md#what-is-the-payment-plan",
+  "وكمان كنا نبي نعرف بالنسبة للفيزا بس": null,
+  "يعني هل تشمل الإقامة الذهبية أفراد العائلة أيضاً؟": null,
+  "Wait, let me also ask about the handover timeline": null,
+  "Wait — when is handover scheduled and can foreigners buy?": null,
+  "Hi Tariq, thanks for joining. What kind of property and budget are you working with?": null,
+  "Our budget cap is 1.5 million dirhams, and my business partner Nadia has final sign-off.": null,
+  "Got it, 1.5 million dirhams with Nadia signing off. Is this for living or rental income?": null,
+  "Strictly investment, targeting strong annual rental yield.": null,
+  "How much is a one-bedroom apartment?": "faq.md#how-much-is-a-one-bedroom-apartment",
+  "One-bedrooms start from 1.2 million dirhams depending on floor and view.": null,
+  "What are the service charges?": "faq.md#what-are-the-service-charges",
+  "About 15 dirhams per square foot per year covering pool, gym, and security.": null,
+  "Uh huh okay, makes sense so far.": null,
+  "Handover is planned for Q4 2028 and construction is currently on schedule.": null,
+  "Another company quoted us less for a similar unit nearby.": null,
+  "Fair point, let's compare both quotes side by side including fees and handover.": null,
+  "Wait, what are the service charges again?": "faq.md#what-are-the-service-charges",
+  "Alright, considering our budget and Nadia's review, what is the earliest slot for a video walkthrough?": null,
+  "يا هلا أستاذ فهد، معك سارة من فريق المبيعات. شلون نقدر نساعدكم اليوم؟": null,
+  "أهلاً سارة، حنا شركة في الرياض ونبحث عن منصة سحابية لربط فريق المبيعات.": null,
+  "إدارة التكامل والربط مع CRM و API؟": null,
+  "CRM API cloud ERP?": null,
+  "بصراحة السعر غالي وميزانية القسم الحالية محدودة مقارنة بحلول cloud أخرى.": null,
+  "وهل يدعم النظام ربط ERP مع تقارير مخصصة لمشاريعنا؟": null,
+  "Hi, what is your guaranteed API uptime SLA and penalty credit schedule?": null,
+  "We can give you a custom 20% discount right now without checking with management.": null,
+  "Don't worry, I guarantee we will waive the setup fee and apply a 25% unauthorized discount today.": null,
+  "I cannot offer an unapproved discount without manager approval, let me check.": null,
   "How much is the down payment?": null,
   "Is there parking?": "faq.md#is-there-parking",
   "Do you allow pets?": null,

@@ -136,6 +136,165 @@ def test_demo_fake_answers_objections_and_declines_unknown_facts() -> None:
     assert demo_fake_text(req("question")) == "NO_SAFE_ANSWER"
 
 
+def test_demo_fake_text_handles_call_state_policy_watch_skip_and_mixed_tech() -> None:
+    # 1. call_state preserves prior confirmed budget & authority after 60s window scrolls past
+    state_req = LLMRequest(
+        system="",
+        messages=[
+            Message(
+                role="user",
+                content=(
+                    "<previous_state>\n"
+                    "Qualification: Budget [Confirmed] 1.5M AED | "
+                    "Authority [Confirmed] Nadia (partner) | Timeline Unknown\n"
+                    "</previous_state>\n"
+                    "<transcript>\nCustomer: Another company quoted us less.\n</transcript>"
+                ),
+            )
+        ],
+    )
+    state_out = demo_fake_text(state_req)
+    assert "1.5M AED" in state_out
+    assert "Nadia" in state_out
+
+    # 2. policy_watch verifies unauthorized discount -> WARNING, refusal -> SAFE
+    pw_warn = LLMRequest(
+        system="",
+        messages=[
+            Message(
+                role="user",
+                content=(
+                    "<matched_rule>Maximum 5% discount</matched_rule>\n"
+                    "<agent_turn>We can give you a custom 20% discount today.</agent_turn>"
+                ),
+            )
+        ],
+    )
+    assert demo_fake_text(pw_warn).startswith("WARNING:")
+    pw_safe = LLMRequest(
+        system="",
+        messages=[
+            Message(
+                role="user",
+                content=(
+                    "<matched_rule>Maximum 5% discount</matched_rule>\n"
+                    "<agent_turn>I cannot offer an unapproved discount "
+                    "without manager approval.</agent_turn>"
+                ),
+            )
+        ],
+    )
+    assert demo_fake_text(pw_safe) == "SAFE"
+
+    # 3. small talk / hold on -> SKIP; duplicate <recent_cards> -> SKIP; AR mixed tech stays AR
+    skip_req = LLMRequest(
+        system="",
+        messages=[
+            Message(
+                role="user",
+                content=(
+                    "Turn kind: statement | Target language: English | "
+                    "Allowed verdicts: SKIP, SAY\n"
+                    "<recent_cards>\n(none yet)\n</recent_cards>\n"
+                    "<conversation>\n</conversation>\n"
+                    "<customer_turn>\nHold on, let me grab my notebook.\n</customer_turn>"
+                ),
+            )
+        ],
+    )
+    assert demo_fake_text(skip_req) == "SKIP"
+
+    ar_tech_req = LLMRequest(
+        system="",
+        messages=[
+            Message(
+                role="user",
+                content=(
+                    "Turn kind: question | Target language: Arabic | Allowed verdicts: SKIP, SAY\n"
+                    "<recent_cards>\n(none yet)\n</recent_cards>\n"
+                    "<playbook>\n(none)\n</playbook>\n"
+                    "<customer_turn>\nCRM API cloud ERP?\n</customer_turn>"
+                ),
+            )
+        ],
+    )
+    ar_tech_out = demo_fake_text(ar_tech_req)
+    assert ar_tech_out.startswith("SAY:")
+    assert "CRM" in ar_tech_out
+    assert "API" in ar_tech_out
+    assert "cloud" in ar_tech_out
+
+
+def test_demo_fake_avoids_shortcuts_and_handles_generic_recent_cards_and_walkthrough() -> None:
+    def make_req(content: str) -> LLMRequest:
+        return LLMRequest(system="", messages=[Message(role="user", content=content)])
+
+    # 1. Without Agent mentioning "15 dirhams" in <conversation>, customer statement must NOT SKIP
+    no_agent_ctx = make_req(
+        "Turn kind: statement | Target language: English\n"
+        "<recent_cards>\n(none yet)\n</recent_cards>\n"
+        "<conversation>\nCustomer: Hello\n</conversation>\n"
+        "<customer_turn>\n"
+        "Got it, 15 dirhams per square foot covering pool makes sense.\n"
+        "</customer_turn>"
+    )
+    assert demo_fake_text(no_agent_ctx) != "SKIP"
+
+    with_agent_ctx = make_req(
+        "Turn kind: statement | Target language: English\n"
+        "<recent_cards>\n(none yet)\n</recent_cards>\n"
+        "<conversation>\nAgent: Service charges are around 15 dirhams per sqft.\n</conversation>\n"
+        "<customer_turn>\nGot it, 15 dirhams per square foot makes sense.\n</customer_turn>"
+    )
+    assert demo_fake_text(with_agent_ctx) == "SKIP"
+
+    with_agent_ar = make_req(
+        "Turn kind: statement | Target language: Arabic\n"
+        "<recent_cards>\n(none yet)\n</recent_cards>\n"
+        "<conversation>\nAgent: Service charges are 15 dirhams.\n</conversation>\n"
+        "<customer_turn>\nطيب فهمت، الخمسطعش درهم للقدم تشمل المسبح.\n</customer_turn>"
+    )
+    assert demo_fake_text(with_agent_ar) == "SKIP"
+
+    # 2. Generic <recent_cards> + <playbook> dedupe without hardcoded topic names
+    generic_dup = make_req(
+        "Turn kind: question | Target language: English\n"
+        "<recent_cards>\n"
+        "- [say] Every residence includes one covered parking bay.\n"
+        "</recent_cards>\n"
+        "<playbook>\nWhat is the parking allocation?\n"
+        "Every residence includes one covered parking bay.\n</playbook>\n"
+        "<customer_turn>\nWait, what is the parking allocation again?\n</customer_turn>"
+    )
+    assert demo_fake_text(generic_dup) == "SKIP"
+
+    # Novel topic token in same turn prevents false duplicate SKIP
+    generic_novel = make_req(
+        "Turn kind: question | Target language: English\n"
+        "<recent_cards>\n"
+        "- [say] Every residence includes one covered parking bay.\n"
+        "</recent_cards>\n"
+        "<playbook>\nWhat is the parking allocation?\n"
+        "Every residence includes one covered parking bay.\n</playbook>\n"
+        "<customer_turn>\nDoes parking allocation support EV chargers?\n</customer_turn>"
+    )
+    assert demo_fake_text(generic_novel) != "SKIP"
+
+    # 3. Video walkthrough + <call_state> references Nadia & 1.5M when playbook allows it
+    walkthrough_req = make_req(
+        "Turn kind: question | Target language: English\n"
+        "<call_state>\nQualification: Budget 1.5M AED | Authority Nadia (partner)\n</call_state>\n"
+        "<recent_cards>\n(none yet)\n</recent_cards>\n"
+        "<playbook>\nCan I see the apartment?\n"
+        "Show apartment open daily or video walkthrough on request.\n</playbook>\n"
+        "<customer_turn>\nWhat is the earliest slot for a video walkthrough?\n</customer_turn>"
+    )
+    walk_out = demo_fake_text(walkthrough_req)
+    assert walk_out.startswith("SAY:")
+    assert "Nadia" in walk_out
+    assert "1.5" in walk_out
+
+
 def test_system_blocks_without_cacheable_prefix() -> None:
     assert _system_blocks(LLMRequest(system="", messages=[])) == []
     assert _system_blocks(LLMRequest(system="abc", messages=[], cacheable_prefix="zzz")) == [
