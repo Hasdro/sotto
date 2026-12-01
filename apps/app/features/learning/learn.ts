@@ -4,14 +4,22 @@
  * server. The new list reaches the live prompt through the next bundle, never the call that just
  * ended or one already running.
  */
-import { type CallBundle, type ModelRouter, renderPrompt } from "@sotto/engine";
+import {
+  type CallBundle,
+  canRunPostCallAnalysis,
+  type ModelRouter,
+  type QualityJudgeTarget,
+  renderPrompt,
+  runPostCallAnalysis,
+  shouldRunStyleMemory,
+} from "@sotto/engine";
 import { cloudApi, cloudState, refreshFeatures } from "../../lib/cloud";
 import { type DeviceEntry, deviceCall } from "../../lib/deviceHistory";
 import { coachingApi } from "../coaching/api";
-import { buildSignals } from "../coaching/signals";
+import { buildSignals, enqueueIntelligenceSignals } from "../coaching/signals";
 import { stateOf } from "../flags/catalog";
 import { type RatedCard, ratingsFor } from "../rating/ratings";
-import { buildPacket, MAX_ITEMS, MIN_RATINGS } from "./packet";
+import { buildPacket, MAX_ITEMS } from "./packet";
 
 const MAX_WORDS = 25;
 
@@ -54,6 +62,34 @@ export async function sendCoachingSignals(
   }
 }
 
+function estimateDurationS(transcript: readonly DeviceEntry[]): number {
+  let first: number | null = null;
+  let last = 0;
+  for (const e of transcript) {
+    if (e.kind !== "line") continue;
+    if (first === null || e.at_ms < first) first = e.at_ms;
+    if (e.at_ms > last) last = e.at_ms;
+  }
+  return first === null ? 0 : Math.max(0, Math.round((last - first) / 1000));
+}
+
+function buildQualityTargets(transcript: readonly DeviceEntry[]): QualityJudgeTarget[] {
+  const targets: QualityJudgeTarget[] = [];
+  let lastCustomer = "";
+  for (const e of transcript) {
+    if (e.kind === "line" && e.speaker === "customer") {
+      lastCustomer = e.text;
+    } else if (e.kind === "card" && e.type !== "holding" && e.text.trim()) {
+      targets.push({
+        ...(e.id ? { cardId: e.id } : {}),
+        turnText: lastCustomer,
+        cardText: e.text,
+      });
+    }
+  }
+  return targets;
+}
+
 /** Runs once per call; never throws. Resolves to the instructions sent, or null. */
 export async function learnAfterCall(opts: {
   callId: string;
@@ -63,11 +99,66 @@ export async function learnAfterCall(opts: {
   summary: string;
   brief: string;
   now: number;
+  durationS?: number;
+  isPractice?: boolean;
+  knownNames?: readonly string[];
+  escalations?: readonly string[];
 }): Promise<string[] | null> {
   const prompt = opts.bundle.prompts.learned_extract;
   const ratings = ratingsFor(opts.callId);
   void sendCoachingSignals(opts.callId, opts.transcript, ratings);
-  if (!prompt || ratings.length < MIN_RATINGS || !learningAllowed()) return null;
+
+  const lines = opts.transcript.flatMap((e) =>
+    e.kind === "line" ? [{ speaker: e.speaker, text: e.text }] : [],
+  );
+  const durationS = opts.durationS ?? estimateDurationS(opts.transcript);
+  const signals = buildSignals(opts.callId, opts.transcript, ratings);
+  const notHelpfulQuestions = signals?.not_helpful.map((n) => n.question) ?? [];
+  const qualityTargets = buildQualityTargets(opts.transcript);
+
+  let styleMemoryEligible: boolean | null = null;
+  if (!opts.isPractice && canRunPostCallAnalysis({ durationS, isPractice: opts.isPractice, lines })) {
+    try {
+      const analysis = await runPostCallAnalysis({
+        router: opts.router,
+        company: opts.bundle.company,
+        lines,
+        durationS,
+        isPractice: opts.isPractice,
+        reviewAllowed: false,
+        qualityPrompt: opts.bundle.prompts.quality_judge,
+        qualityTargets,
+        bannedPhrases: [
+          ...(opts.bundle.card_tone?.banned_en ?? []),
+          ...(opts.bundle.card_tone?.banned_ar ?? []),
+        ],
+        intelligencePrompt: opts.bundle.prompts.intelligence_extract,
+        escalations: opts.escalations,
+        notHelpfulQuestions,
+        playbook: opts.bundle.playbook,
+        knownNames: opts.knownNames,
+        ratingsCount: ratings.length,
+        now: opts.now,
+      });
+      if (analysis.intelligence) {
+        enqueueIntelligenceSignals(opts.callId, analysis.intelligence, {
+          knownNames: opts.knownNames,
+        });
+      }
+      styleMemoryEligible = analysis.styleMemoryEligible;
+    } catch (err) {
+      console.warn("[intelligence] post-call analysis failed", err);
+    }
+  }
+
+  const runStyle =
+    styleMemoryEligible ??
+    shouldRunStyleMemory({
+      ratingsCount: ratings.length,
+      hasExplicitNegativeSignal: false,
+      isPractice: opts.isPractice,
+    });
+  if (!prompt || !runStyle || !learningAllowed()) return null;
   try {
     const current = opts.bundle.learned?.instructions ?? [];
     const body = renderPrompt(prompt.body, {

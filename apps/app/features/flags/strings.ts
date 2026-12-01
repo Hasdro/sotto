@@ -67,6 +67,7 @@ const en: Text = {
     prep_coach: "Prep coach & game plan",
     voice_coach: "Voice coach",
     morning_brief: "Morning brief",
+    company_intelligence: "Company Intelligence",
   },
   about: {
     call_review: "Scores and coaching after each call.",
@@ -103,6 +104,8 @@ const en: Text = {
     prep_coach: "Pre-call brainstorming coach and editable call game plan.",
     voice_coach: "Interruptible voice coaching in prep and post-call review under a monthly cap.",
     morning_brief: "Daily 08:00 brief with today's meetings, a tip, and pending call reviews.",
+    company_intelligence:
+      "Aggregated objection themes, missed opportunities, recurring questions, and playbook gaps.",
   },
   state: {
     available: "On",
@@ -169,6 +172,7 @@ const ar: Text = {
     prep_coach: "مدرب التحضير وخطة المكالمة",
     voice_coach: "المدرب الصوتي",
     morning_brief: "موجز الصباح",
+    company_intelligence: "ذكاء الشركة",
   },
   about: {
     call_review: "تقييم وتوجيه بعد كل مكالمة.",
@@ -204,6 +208,8 @@ const ar: Text = {
     prep_coach: "مدرب تحضير للمكالمات مع خطة عمل قابلة للتعديل.",
     voice_coach: "تدريب صوتي تفاعلي قبل المكالمة وبعدها ضمن حد شهري.",
     morning_brief: "موجز يومي الساعة 08:00 باجتماعات اليوم ونصيحة ومراجعات معلقة.",
+    company_intelligence:
+      "تجميع الاعتراضات الشائعة والفرص الضائعة والأسئلة المتكررة وفجوات الدليل.",
   },
   state: {
     available: "مفعّلة",

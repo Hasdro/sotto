@@ -52,6 +52,7 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
   handlers.onStatus("connecting");
   const blocked = bundle.plan && !bundle.plan.can_call ? bundle.plan : null;
   let transcript: DeviceEntry[] = [];
+  const escalations: string[] = [];
   let startedAt = Date.now();
   let source: CallSource = "computer";
   const cardText = new Map<string, string>();
@@ -166,7 +167,12 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     const lines = transcript.flatMap((e) =>
       e.kind === "line" ? [{ speaker: e.speaker, text: e.text }] : [],
     );
-    // R11: after the review (its summary goes into the learning packet), or at once without one.
+    // R11 + Slice 7: auto post-call quality/intelligence analysis + style memory without MIN_RATINGS = 3.
+    const knownNames = [
+      attachedContact()?.name,
+      named?.title,
+      named?.company,
+    ].filter((v): v is string => Boolean(v?.trim()));
     const learn = (summary: string) =>
       void learnAfterCall({
         callId: s.call_id,
@@ -176,6 +182,10 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
         summary,
         brief: attachedBriefText(),
         now: Date.now(),
+        durationS: s.duration_s,
+        isPractice: practiceRun(),
+        knownNames,
+        escalations: [...escalations],
       });
     if (reviewAllowed()) review(s.call_id, lines, learn);
     else learn("");
@@ -225,6 +235,7 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
       }),
     onEscalation: (e) => {
       if (practiceRun()) return; // a practice question never reaches the manager
+      escalations.push(e.question);
       void cloudApi("/api/v1/escalations", {
         method: "POST",
         body: { question: e.question, transcript_excerpt: e.transcriptExcerpt, call_id: e.callId },

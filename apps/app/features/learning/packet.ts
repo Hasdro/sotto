@@ -6,7 +6,6 @@
 import type { DeviceEntry } from "../../lib/deviceHistory";
 import type { RatedCard } from "../rating/ratings";
 
-export const MIN_RATINGS = 3;
 export const MAX_ITEMS = 8;
 const TURN_CHARS = 300;
 const CARD_CHARS = 400;

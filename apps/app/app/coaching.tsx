@@ -22,6 +22,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { AppLink } from "../components/AppLink";
+import { useFeature } from "../components/FeatureGate";
 import { PageHeader } from "../components/PageHeader";
 import {
   type Coaching,
@@ -31,6 +32,7 @@ import {
   SKILLS,
   type Skill,
 } from "../features/coaching/api";
+import { INTEL_UI } from "../features/intelligence/strings";
 import { countKey, type StringKey } from "../lib/i18n";
 import { useI18n } from "../lib/locale";
 import { useCloud } from "../lib/useCloud";
@@ -65,8 +67,9 @@ const SCOPE_KEY: Record<Coaching["scope"], StringKey> = {
 };
 
 export default function CoachingScreen() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const cloud = useCloud();
+  const intel = useFeature("company_intelligence");
   const signedIn = cloud.status === "signed_in" && !cloud.offline;
   const role = cloud.status === "signed_in" ? cloud.me.user.role : "agent";
   const [data, setData] = useState<Coaching | null>(null);
@@ -82,6 +85,15 @@ export default function CoachingScreen() {
         icon="spark"
         title={t("coaching.title")}
         subtitle={data ? t(SCOPE_KEY[data.scope], { days: data.days }) : t("coaching.subtitle")}
+        actions={
+          intel.state === "available" ? (
+            <AppLink href="/intelligence" testID="coaching-intelligence-link">
+              <Text tone="primary" weight="medium">
+                {INTEL_UI.linkLabel[locale]}
+              </Text>
+            </AppLink>
+          ) : undefined
+        }
       />
       {!signedIn ? (
         <EmptyState

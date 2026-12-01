@@ -21,8 +21,10 @@ import {
 } from "@sotto/ui";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { FeatureGate } from "../components/FeatureGate";
+import { AppLink } from "../components/AppLink";
+import { FeatureGate, useFeature } from "../components/FeatureGate";
 import { PageHeader } from "../components/PageHeader";
+import { INTEL_UI } from "../features/intelligence/strings";
 import { buildReport, dayAxis, type Report, type UsageRow } from "../features/reports/data";
 import { topObjections } from "../features/reports/objections";
 import { SOURCE_META } from "../lib/callSource";
@@ -41,8 +43,9 @@ export default () => (
   </FeatureGate>
 );
 function ReportsScreen() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const cloud = useCloud();
+  const intel = useFeature("company_intelligence");
   const role = cloud.status === "signed_in" ? cloud.me.user.role : "agent";
   const [span, setSpan] = useState<Span>("30");
   const [rows, setRows] = useState<UsageRow[] | null | "error">(null);
@@ -85,6 +88,13 @@ function ReportsScreen() {
           />
         }
       />
+      {intel.state === "available" ? (
+        <AppLink href="/intelligence" testID="reports-intelligence-link">
+          <Text tone="primary" weight="medium">
+            {INTEL_UI.linkLabel[locale]}
+          </Text>
+        </AppLink>
+      ) : null}
       {rows === "error" ? (
         <EmptyState
           mascot="offline"

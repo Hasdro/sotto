@@ -4,7 +4,10 @@
  * for each AI card the agent marked "not helpful", the customer's question just before it (one
  * line, like an escalation). Nothing else from the call leaves the device.
  */
+import { type IntelligenceSignals, scrubIntelligenceText } from "@sotto/engine";
+import { cloudApi } from "../../lib/cloud";
 import type { DeviceEntry } from "../../lib/deviceHistory";
+import { enqueue, registerOutboxSender } from "../../lib/outbox";
 import type { RatedCard } from "../rating/ratings";
 import { type Theme, themeOf } from "../reports/objections";
 
@@ -48,4 +51,77 @@ export function buildSignals(
     objections: [...themes],
     not_helpful: questions.slice(0, MAX_QUESTIONS).map((question) => ({ question })),
   };
+}
+
+export type IntelligenceSignalsPayload = IntelligenceSignals & {
+  call_id: string;
+};
+
+/** Register the durable outbox sender for automatic post-call intelligence signals. */
+export function ensureIntelligenceOutboxRegistered(): void {
+  registerOutboxSender("intelligence_signals", async (payload) => {
+    await cloudApi("/api/v1/intelligence/signals", {
+      method: "POST",
+      body: payload,
+    });
+  });
+}
+
+ensureIntelligenceOutboxRegistered();
+
+/** Scrub PII on device before intelligence signals ever leave the client (D-022 / D-133). */
+export function buildIntelligencePayload(
+  callId: string,
+  signals: IntelligenceSignals,
+  knownNames?: readonly string[],
+): IntelligenceSignalsPayload {
+  const scrub = (text: string, maxChars: number) =>
+    scrubIntelligenceText(text, { knownNames, maxChars });
+  return {
+    call_id: callId,
+    objection_clusters: signals.objection_clusters
+      .map((item) => ({
+        theme: scrub(item.theme, 64),
+        scrubbed_phrase: scrub(item.scrubbed_phrase, 160),
+        confidence: item.confidence,
+      }))
+      .filter((item) => item.theme && item.scrubbed_phrase),
+    recurring_questions: signals.recurring_questions
+      .map((item) => ({
+        scrubbed_question: scrub(item.scrubbed_question, 160),
+        in_playbook: Boolean(item.in_playbook),
+        confidence: item.confidence,
+      }))
+      .filter((item) => item.scrubbed_question),
+    missed_opportunities: signals.missed_opportunities
+      .map((item) => ({
+        category: item.category,
+        scrubbed_note: scrub(item.scrubbed_note, 160),
+        confidence: item.confidence,
+      }))
+      .filter((item) => item.scrubbed_note),
+    playbook_gaps: signals.playbook_gaps
+      .map((item) => ({
+        scrubbed_question: scrub(item.scrubbed_question, 160),
+        source: item.source,
+        confidence: item.confidence,
+      }))
+      .filter((item) => item.scrubbed_question),
+  };
+}
+
+export function enqueueIntelligenceSignals(
+  callId: string,
+  signals: IntelligenceSignals,
+  opts?: { knownNames?: readonly string[] },
+): string | null {
+  ensureIntelligenceOutboxRegistered();
+  const payload = buildIntelligencePayload(callId, signals, opts?.knownNames);
+  const count =
+    payload.objection_clusters.length +
+    payload.recurring_questions.length +
+    payload.missed_opportunities.length +
+    payload.playbook_gaps.length;
+  if (count === 0) return null;
+  return enqueue("intelligence_signals", payload, { dedupeKey: `intel:${callId}` });
 }

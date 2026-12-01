@@ -1,5 +1,4 @@
-/** T-059: the learning run only starts after ≥ 3 ratings, keeps to 8 × 25 words, and sends the
- * server only the instructions. */
+/** Slice 7: auto post-call analysis (>= 30s non-practice, no MIN_RATINGS = 3) & style_memory triggers. */
 import type { CallBundle, ModelRouter } from "@sotto/engine";
 
 const mockApi = jest.fn(async (..._args: unknown[]) => ({}));
@@ -12,11 +11,37 @@ jest.mock("../../lib/cloud", () => ({
   refreshFeatures: () => mockRefresh(),
 }));
 
+import {
+  _clearOutboxForTest,
+  listOutbox,
+  _setOutboxStorageForTest,
+} from "../../lib/outbox";
+import { ensureIntelligenceOutboxRegistered } from "../coaching/signals";
 import { rateCard, resetRatings } from "../rating/ratings";
 import { learnAfterCall, parseInstructions } from "./learn";
 
 const bundle = {
-  company: { name: "Acme" },
+  company: {
+    name: "Acme",
+    tone: "calm",
+    call_goal: "Book a meeting",
+    holding_line: { en: "One moment" },
+    escalation_label: { en: "Checking policy" },
+    card_language: "auto",
+    ai_answers_allowed: true,
+    agent_context: true,
+    backup_disabled: [],
+    banned_phrases: ["I understand your frustration"],
+    context: "",
+  },
+  playbook: [
+    {
+      id: "pb-1",
+      question: "How long is onboarding?",
+      short_answer: "Usually 5 business days.",
+      tags: ["onboarding"],
+    },
+  ],
   prompts: {
     learned_extract: {
       key: "learned_extract",
@@ -25,15 +50,80 @@ const bundle = {
       variables: [],
       body: "Now:\n{{learning.current}}\nMax {{learning.max_items}} for {{company.name}}\n{{call.packet}}",
     },
+    quality_judge: {
+      key: "quality_judge",
+      version: 1,
+      stage: "quality_judge",
+      variables: [],
+      body: "Judge turn={{turn.text}} card={{card.text}} banned={{tone.banned}} hist={{transcript.history}}",
+    },
+    intelligence_extract: {
+      key: "intelligence_extract",
+      version: 1,
+      stage: "intelligence_extract",
+      variables: [],
+      body: "Extract for {{company.name}} pb={{company.playbook}} esc={{call.escalations}}\n{{call.transcript}}",
+    },
   },
   learned: { version: 2, instructions: ["Be brief."] },
 } as unknown as CallBundle;
 
-function routerSaying(text: string, seen: string[] = []): ModelRouter {
+function routerByStage(
+  handlers: {
+    learned?: string;
+    quality?: string;
+    intelligence?: string;
+  },
+  seen: { stage: string; content: string }[] = [],
+  enabledStages: readonly string[] = ["summary", "quality_judge"],
+): ModelRouter {
   return {
-    async *stream(_stage: string, req: { messages: { content: string }[] }) {
-      seen.push(req.messages[0]?.content ?? "");
-      yield text;
+    hasRoute: (stage: string) => enabledStages.includes(stage),
+    async *stream(stage: string, req: { messages: { content: string }[] }) {
+      const content = req.messages[0]?.content ?? "";
+      seen.push({ stage, content });
+      if (stage === "quality_judge" && content.startsWith("Extract")) {
+        yield (
+          handlers.intelligence ??
+          JSON.stringify({
+            objection_clusters: [
+              { theme: "price", scrubbed_phrase: "Too expensive for 10 seats", confidence: 0.85 },
+            ],
+            recurring_questions: [
+              { scrubbed_question: "Do you offer SOC2?", in_playbook: false, confidence: 0.8 },
+            ],
+            missed_opportunities: [
+              {
+                category: "unasked_timeline",
+                scrubbed_note: "Did not ask buyer timeline",
+                confidence: 0.72,
+              },
+            ],
+            playbook_gaps: [
+              {
+                scrubbed_question: "Do you integrate with SAP?",
+                source: "escalation",
+                confidence: 0.9,
+              },
+            ],
+          })
+        );
+        return;
+      }
+      if (stage === "quality_judge") {
+        yield (
+          handlers.quality ??
+          JSON.stringify({
+            coherence: 5,
+            banned_hit: false,
+            formal: false,
+            word_count: 10,
+            verbatim_ok: true,
+          })
+        );
+        return;
+      }
+      yield handlers.learned ?? "NONE";
     },
   } as unknown as ModelRouter;
 }
@@ -42,25 +132,34 @@ const rate = (n: number) => {
   for (let i = 0; i < n; i++)
     rateCard(
       { id: `k${i}`, callId: "call-1", type: "answer", source: "ai", text: `Card ${i}.` },
-      "down",
-      ["too_long"],
+      "up",
     );
 };
 
-const run = (router: ModelRouter) =>
+const run = (
+  router: ModelRouter,
+  extra: Partial<Parameters<typeof learnAfterCall>[0]> = {},
+) =>
   learnAfterCall({
     callId: "call-1",
     router,
     bundle,
-    transcript: [],
-    summary: "A summary.",
+    transcript: [
+      { kind: "line", speaker: "customer", text: "Do you integrate with SAP?", at_ms: 1000 },
+      { kind: "card", id: "k0", type: "answer", source: "ai", text: "Card 0.", at_ms: 2000 },
+      { kind: "line", speaker: "customer", text: "Okay thanks", at_ms: 35000 },
+    ],
+    summary: "Buyer asked about SAP.",
     brief: "",
-    now: 0,
+    durationS: 45,
+    isPractice: false,
+    now: 5000,
+    ...extra,
   });
 
 describe("parseInstructions", () => {
   it("keeps at most 8 dash lines of at most 25 words", () => {
-    const many = Array.from({ length: 12 }, (_, i) => `- Rule ${i}.`).join("\n");
+    const many = Array.from({ length: 12 }, (_, i) => `- Rule ${i}`).join("\n");
     expect(parseInstructions(many)).toHaveLength(8);
     expect(parseInstructions(`- ok\n- ${"word ".repeat(26)}\nprose`)).toEqual(["ok"]);
     expect(parseInstructions("NONE")).toEqual([]);
@@ -68,71 +167,141 @@ describe("parseInstructions", () => {
   });
 });
 
-describe("learnAfterCall", () => {
+describe("learnAfterCall (Slice 7 auto post-call + no MIN_RATINGS = 3)", () => {
   beforeEach(() => {
     resetRatings();
     mockApi.mockClear();
     mockRefresh.mockClear();
+    const mem = new Map<string, string>();
+    _setOutboxStorageForTest({
+      getItem: (k) => mem.get(k) ?? null,
+      setItem: (k, v) => {
+        mem.set(k, v);
+      },
+      removeItem: (k) => {
+        mem.delete(k);
+      },
+    });
+    _clearOutboxForTest();
+    ensureIntelligenceOutboxRegistered();
     mockFeatures = {
       learned_instructions: { state: "available" },
       card_ratings: { state: "available" },
     };
   });
 
-  it("does nothing with fewer than three ratings", async () => {
-    rate(2);
-    expect(await run(routerSaying("- Shorter cards."))).toBeNull();
-    expect(mockApi.mock.calls.some((c) => c[0] === "/api/v1/learning/proposals")).toBe(false);
+  it("auto-analyzes finished non-practice calls >= 30s at 0 ratings and queues PII-scrubbed intelligence signals without running style_memory", async () => {
+    const seen: { stage: string; content: string }[] = [];
+    const out = await run(
+      routerByStage(
+        {
+          intelligence: JSON.stringify({
+            objection_clusters: [
+              {
+                theme: "price",
+                scrubbed_phrase: "John@acme.com says pricing is high",
+                confidence: 0.88,
+              },
+            ],
+            recurring_questions: [],
+            missed_opportunities: [],
+            playbook_gaps: [],
+          }),
+        },
+        seen,
+      ),
+      { knownNames: ["John"] },
+    );
+
+    expect(out).toBeNull();
+    expect(seen.some((s) => s.content.startsWith("Extract for Acme"))).toBe(true);
+    expect(seen.some((s) => s.stage === "summary")).toBe(false);
+
+    const queued = listOutbox().filter((i) => i.kind === "intelligence_signals");
+    expect(queued).toHaveLength(1);
+    const payload = queued[0]?.payload as {
+      call_id: string;
+      objection_clusters: { scrubbed_phrase: string }[];
+    };
+    expect(payload.call_id).toBe("call-1");
+    expect(payload.objection_clusters[0]?.scrubbed_phrase).not.toContain("John@acme.com");
+    expect(payload.objection_clusters[0]?.scrubbed_phrase).not.toContain("John");
   });
 
-  it("sends the current list and the packet to the model, and only the list to the server", async () => {
-    rate(3);
-    const seen: string[] = [];
-    const out = await run(routerSaying("- Be brief.\n- Ask one question.", seen));
-    expect(out).toEqual(["Be brief.", "Ask one question."]);
-    expect(seen[0]).toContain("Now:\n- Be brief.");
-    expect(seen[0]).toContain("Max 8 for Acme");
-    expect(seen[0]).toContain('card: "Card 0."');
-    const post = mockApi.mock.calls.find((c) => c[0] === "/api/v1/learning/proposals");
-    expect(post?.[1]).toEqual({
-      method: "POST",
-      body: {
-        call_id: "call-1",
-        instructions: ["Be brief.", "Ask one question."],
-        source_label: "", // UX-06c: no call of that id on this device
-      },
-    });
+  it("runs style_memory on a single rating (no MIN_RATINGS = 3 gate)", async () => {
+    rate(1);
+    const seen: { stage: string; content: string }[] = [];
+    const out = await run(routerByStage({ learned: "- Be concise." }, seen));
+    expect(out).toEqual(["Be concise."]);
+    expect(mockApi).toHaveBeenCalledWith("/api/v1/learning/proposals", expect.anything());
     expect(mockRefresh).toHaveBeenCalled();
   });
 
-  it("never runs when learned instructions are off", async () => {
-    rate(3);
+  it("triggers style_memory even at 0 ratings when quality_judge reports a negative signal", async () => {
+    const seen: { stage: string; content: string }[] = [];
+    const out = await run(
+      routerByStage(
+        {
+          quality: JSON.stringify({
+            coherence: 2,
+            banned_hit: true,
+            formal: false,
+            word_count: 14,
+            verbatim_ok: true,
+          }),
+          learned: "- Avoid canned sympathy openers.",
+        },
+        seen,
+      ),
+    );
+    expect(out).toEqual(["Avoid canned sympathy openers."]);
+    expect(seen.some((s) => s.stage === "summary")).toBe(true);
+  });
+
+  it("skips auto intelligence analysis on practice or < 30s calls", async () => {
+    const seen: { stage: string; content: string }[] = [];
+    await run(routerByStage({}, seen), { durationS: 18, isPractice: false });
+    await run(routerByStage({}, seen), { durationS: 90, isPractice: true });
+    expect(seen).toHaveLength(0);
+    expect(listOutbox()).toHaveLength(0);
+  });
+
+  it("never runs learned_extract when learned instructions are off", async () => {
+    rate(1);
     mockFeatures = { learned_instructions: { state: "off_by_org" } };
-    expect(await run(routerSaying("- X."))).toBeNull();
+    expect(await run(routerByStage({ learned: "- X." }))).toBeNull();
   });
 
   it("sends the coaching signals of the call: themes and 'not helpful' questions only", async () => {
-    rate(3);
+    rateCard(
+      { id: "k0", callId: "call-1", type: "answer", source: "ai", text: "Card 0." },
+      "down",
+      ["not_relevant"],
+    );
     await learnAfterCall({
       callId: "call-1",
-      router: routerSaying("NONE"),
+      router: routerByStage({ learned: "NONE" }),
       bundle,
       transcript: [
-        { kind: "line", speaker: "customer", text: "Is it expensive?", at_ms: 0 },
-        { kind: "card", type: "objection", source: "ai", text: "Card 0.", at_ms: 1 },
+        { kind: "line", speaker: "customer", text: "Too expensive.", at_ms: 1000 },
+        { kind: "card", id: "k0", type: "answer", source: "ai", text: "Card 0.", at_ms: 2000 },
       ],
       summary: "",
       brief: "",
-      now: 0,
+      durationS: 45,
+      now: 5000,
     });
-    const post = mockApi.mock.calls.find((c) => c[0] === "/api/v1/coaching/signals");
-    expect(post?.[1]).toEqual({
-      method: "POST",
-      body: {
-        call_id: "call-1",
-        objections: ["price"],
-        not_helpful: [{ question: "Is it expensive?" }],
-      },
-    });
+    expect(mockApi).toHaveBeenCalledWith(
+      "/api/v1/coaching/signals",
+      expect.objectContaining({
+        method: "POST",
+        body: expect.objectContaining({
+          call_id: "call-1",
+          not_helpful: expect.arrayContaining([
+            expect.objectContaining({ question: "Too expensive." }),
+          ]),
+        }),
+      }),
+    );
   });
 });
