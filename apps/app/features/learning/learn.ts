@@ -117,7 +117,10 @@ export async function learnAfterCall(opts: {
   const qualityTargets = buildQualityTargets(opts.transcript);
 
   let styleMemoryEligible: boolean | null = null;
-  if (!opts.isPractice && canRunPostCallAnalysis({ durationS, isPractice: opts.isPractice, lines })) {
+  if (
+    !opts.isPractice &&
+    canRunPostCallAnalysis({ durationS, isPractice: opts.isPractice, lines })
+  ) {
     try {
       const analysis = await runPostCallAnalysis({
         router: opts.router,

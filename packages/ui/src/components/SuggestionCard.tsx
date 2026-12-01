@@ -104,9 +104,12 @@ export function SuggestionCard({
   const direction = useDirection();
   const effectivePresentation: SuggestionPresentation =
     presentation ??
-    (type === "warning" ? "warning" : type === "holding" || source === "holding" ? "holding" : "say");
-  const holding =
-    type === "holding" || source === "holding" || effectivePresentation === "holding";
+    (type === "warning"
+      ? "warning"
+      : type === "holding" || source === "holding"
+        ? "holding"
+        : "say");
+  const holding = type === "holding" || source === "holding" || effectivePresentation === "holding";
   const warning = !holding && (type === "warning" || effectivePresentation === "warning");
   const isTip = !holding && !warning && effectivePresentation === "tip";
   const visualKind: CardKind = warning ? "warning" : holding ? "holding" : type;
@@ -124,7 +127,8 @@ export function SuggestionCard({
       ? (label ?? null)
       : noticeFor(source, label, strings.notInPlaybookShort ?? strings.notInPlaybook);
   const sourceLine = live || notice || holding ? null : strings.source;
-  const glyph = direction === "rtl" ? (GLYPH_RTL[visualKind] ?? GLYPH[visualKind]) : GLYPH[visualKind];
+  const glyph =
+    direction === "rtl" ? (GLYPH_RTL[visualKind] ?? GLYPH[visualKind]) : GLYPH[visualKind];
   const id = (part: string) => (testID ? `${testID}-${part}` : undefined);
   const a11yLabel = [strings.type, notice, text, done ? null : strings.streaming]
     .filter(Boolean)

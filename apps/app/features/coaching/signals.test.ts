@@ -9,9 +9,9 @@ jest.mock("../../lib/cloud", () => ({
 
 import {
   _clearOutboxForTest,
+  _setOutboxStorageForTest,
   flushOutbox,
   listOutbox,
-  _setOutboxStorageForTest,
 } from "../../lib/outbox";
 import {
   buildIntelligencePayload,

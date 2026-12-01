@@ -4,11 +4,7 @@
  * `attachedBriefText()` on every customer sentence (packages/engine crmBrief → `crm_brief`
  * prompt); at the end of the call the brief is saved with it on the server.
  */
-import {
-  type ContextSource,
-  type EngineConfig,
-  isContextSourceEnabled,
-} from "@sotto/engine";
+import { type ContextSource, type EngineConfig, isContextSourceEnabled } from "@sotto/engine";
 import { useSyncExternalStore } from "react";
 import { allDeviceCalls, type DeviceCall } from "../../lib/deviceHistory";
 import { type Brief, saveCallBrief } from "./api";
@@ -335,11 +331,7 @@ export function matchPriorCalls(
     query?.title ?? named?.title ?? personTitle,
   ];
   const tokens = [
-    ...new Set(
-      rawTokens
-        .map((v) => (v ?? "").trim().toLowerCase())
-        .filter((v) => v.length >= 2),
-    ),
+    ...new Set(rawTokens.map((v) => (v ?? "").trim().toLowerCase()).filter((v) => v.length >= 2)),
   ];
   if (tokens.length === 0) return [];
   const cap = query?.max ?? 3;

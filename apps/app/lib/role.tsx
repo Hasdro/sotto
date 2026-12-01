@@ -53,7 +53,14 @@ export const ROLE_AREAS: Record<ViewRole, readonly Area[]> = {
   ],
 };
 
-const AREAS: readonly Area[] = ["/call", "/history", "/playbook", "/inbox", "/intelligence", "/admin"];
+const AREAS: readonly Area[] = [
+  "/call",
+  "/history",
+  "/playbook",
+  "/inbox",
+  "/intelligence",
+  "/admin",
+];
 
 /** The gated area a path belongs to, or null for pages every role may open (e.g. /gallery). */
 export function areaOf(pathname: string): Area | null {

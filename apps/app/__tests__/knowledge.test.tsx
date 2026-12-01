@@ -1,5 +1,5 @@
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import { UIProvider } from "@sotto/ui";
+import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 
 const mockPush = jest.fn();
@@ -72,7 +72,12 @@ jest.mock("expo-router", () => ({
 
 jest.mock("react-native", () => {
   const rn = jest.requireActual("react-native");
-  rn.useWindowDimensions = () => ({ width: mockViewportWidth, height: 800, scale: 1, fontScale: 1 });
+  rn.useWindowDimensions = () => ({
+    width: mockViewportWidth,
+    height: 800,
+    scale: 1,
+    fontScale: 1,
+  });
   return rn;
 });
 
@@ -90,8 +95,7 @@ jest.mock("../lib/locale", () => {
     useI18n: () => ({
       locale: mockLocale,
       direction: mockLocale === "ar" ? "rtl" : "ltr",
-      t: (key: string, vars?: Record<string, string | number>) =>
-        i18n.t(key, mockLocale, vars),
+      t: (key: string, vars?: Record<string, string | number>) => i18n.t(key, mockLocale, vars),
       setLocale: jest.fn(),
     }),
   };
@@ -239,9 +243,7 @@ describe("Knowledge (Admin Company Sales DNA)", () => {
     await waitFor(() => {
       expect(ui.getByTestId("dna-legacy-banner")).toBeTruthy();
     });
-    expect(
-      ui.getByDisplayValue("Old freeform note: mention SOC2 and 14-day pilot."),
-    ).toBeTruthy();
+    expect(ui.getByDisplayValue("Old freeform note: mention SOC2 and 14-day pilot.")).toBeTruthy();
 
     await fireEvent.press(ui.getByTestId("dna-legacy-clear"));
     expect(ui.queryByTestId("dna-legacy-banner")).toBeNull();

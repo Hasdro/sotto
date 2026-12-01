@@ -102,11 +102,7 @@ const PATTERN_TAGS: Record<string, Localized> = {
   unaddressed_objection: { en: "Unaddressed Objection", ar: "اعتراض لم يُعالج" },
 };
 
-export function formatPatternTag(
-  topicKey: string,
-  canonicalTitle: string,
-  locale: Locale,
-): string {
+export function formatPatternTag(topicKey: string, canonicalTitle: string, locale: Locale): string {
   const known = PATTERN_TAGS[topicKey.toLowerCase()];
   if (known) return known[locale];
   if (canonicalTitle.trim()) return canonicalTitle;

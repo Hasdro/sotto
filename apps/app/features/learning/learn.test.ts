@@ -11,11 +11,7 @@ jest.mock("../../lib/cloud", () => ({
   refreshFeatures: () => mockRefresh(),
 }));
 
-import {
-  _clearOutboxForTest,
-  listOutbox,
-  _setOutboxStorageForTest,
-} from "../../lib/outbox";
+import { _clearOutboxForTest, _setOutboxStorageForTest, listOutbox } from "../../lib/outbox";
 import { ensureIntelligenceOutboxRegistered } from "../coaching/signals";
 import { rateCard, resetRatings } from "../rating/ratings";
 import { learnAfterCall, parseInstructions } from "./learn";
@@ -83,8 +79,7 @@ function routerByStage(
       const content = req.messages[0]?.content ?? "";
       seen.push({ stage, content });
       if (stage === "quality_judge" && content.startsWith("Extract")) {
-        yield (
-          handlers.intelligence ??
+        yield handlers.intelligence ??
           JSON.stringify({
             objection_clusters: [
               { theme: "price", scrubbed_phrase: "Too expensive for 10 seats", confidence: 0.85 },
@@ -106,21 +101,18 @@ function routerByStage(
                 confidence: 0.9,
               },
             ],
-          })
-        );
+          });
         return;
       }
       if (stage === "quality_judge") {
-        yield (
-          handlers.quality ??
+        yield handlers.quality ??
           JSON.stringify({
             coherence: 5,
             banned_hit: false,
             formal: false,
             word_count: 10,
             verbatim_ok: true,
-          })
-        );
+          });
         return;
       }
       yield handlers.learned ?? "NONE";
@@ -136,10 +128,7 @@ const rate = (n: number) => {
     );
 };
 
-const run = (
-  router: ModelRouter,
-  extra: Partial<Parameters<typeof learnAfterCall>[0]> = {},
-) =>
+const run = (router: ModelRouter, extra: Partial<Parameters<typeof learnAfterCall>[0]> = {}) =>
   learnAfterCall({
     callId: "call-1",
     router,

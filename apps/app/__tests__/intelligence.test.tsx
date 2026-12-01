@@ -1,5 +1,5 @@
-import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import { UIProvider } from "@sotto/ui";
+import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 
 const mockPush = jest.fn();
@@ -17,7 +17,12 @@ jest.mock("expo-router", () => ({
 
 jest.mock("react-native", () => {
   const rn = jest.requireActual("react-native");
-  rn.useWindowDimensions = () => ({ width: mockViewportWidth, height: 800, scale: 1, fontScale: 1 });
+  rn.useWindowDimensions = () => ({
+    width: mockViewportWidth,
+    height: 800,
+    scale: 1,
+    fontScale: 1,
+  });
   return rn;
 });
 
@@ -27,8 +32,7 @@ jest.mock("../lib/locale", () => {
     useI18n: () => ({
       locale: mockLocale,
       direction: mockLocale === "ar" ? "rtl" : "ltr",
-      t: (key: string, vars?: Record<string, string | number>) =>
-        i18n.t(key, mockLocale, vars),
+      t: (key: string, vars?: Record<string, string | number>) => i18n.t(key, mockLocale, vars),
       setLocale: jest.fn(),
     }),
   };
@@ -275,9 +279,7 @@ describe("Company Intelligence Dashboard (/intelligence)", () => {
 
     await fireEvent(ui.getByTestId("intel-early-toggle"), "valueChange", true);
     await waitFor(() => {
-      expect(mockCloudApi).toHaveBeenCalledWith(
-        expect.stringContaining("include_early=true"),
-      );
+      expect(mockCloudApi).toHaveBeenCalledWith(expect.stringContaining("include_early=true"));
       expect(ui.getByTestId("intel-section-early")).toBeTruthy();
       expect(ui.getByText("ZATCA Phase 2 e-invoicing")).toBeTruthy();
     });
@@ -288,18 +290,25 @@ describe("Company Intelligence Dashboard (/intelligence)", () => {
     let added = false;
     mockCloudApi.mockImplementation(
       async (path: string, init?: { method?: string; body?: unknown }) => {
-        if (path.startsWith("/api/v1/intelligence/clusters/gap-1/add-to-playbook") && init?.method === "POST") {
+        if (
+          path.startsWith("/api/v1/intelligence/clusters/gap-1/add-to-playbook") &&
+          init?.method === "POST"
+        ) {
           added = true;
           return { cluster_id: "gap-1", playbook_id: "pb-new", status: "covered" };
         }
-        if (path.startsWith("/api/v1/intelligence/clusters/gap-1/dismiss") && init?.method === "POST") {
+        if (
+          path.startsWith("/api/v1/intelligence/clusters/gap-1/dismiss") &&
+          init?.method === "POST"
+        ) {
           dismissed = true;
           return { cluster_id: "gap-1", status: "dismissed" };
         }
         const data = makePayload(false);
-        if (added) {
+        const firstGap = data.playbook_gaps[0];
+        if (added && firstGap) {
           data.playbook_gaps[0] = {
-            ...data.playbook_gaps[0]!,
+            ...firstGap,
             covered_in_playbook: true,
             linked_playbook_id: "pb-new",
             status: "covered",

@@ -7,8 +7,8 @@ import {
   radius,
   Screen,
   Sheet,
-  space,
   Stack,
+  space,
   Text,
   TextField,
   ToggleRow,
@@ -20,11 +20,7 @@ import { PageHeader } from "../../components/PageHeader";
 import { cloudActive, sampleDataAllowed } from "../../lib/cloud";
 import type { Locale } from "../../lib/i18n";
 import { useI18n } from "../../lib/locale";
-import {
-  type IntelligenceCluster,
-  type IntelligenceResponse,
-  intelligenceApi,
-} from "./api";
+import { type IntelligenceCluster, type IntelligenceResponse, intelligenceApi } from "./api";
 import { sampleIntelligence } from "./sample";
 import { formatCallsCount, formatPatternTag, INTEL_UI } from "./strings";
 
@@ -418,21 +414,16 @@ function ClusterCard({
         {mode === "question" || mode === "gap" ? (
           <Badge label={coverageBadge.label} tone={coverageBadge.tone} />
         ) : null}
-        {mode === "missed" ? (
-          <Badge label={item.topic_key} tone="neutral" />
-        ) : null}
+        {mode === "missed" ? <Badge label={item.topic_key} tone="neutral" /> : null}
       </View>
 
-      {item.sample_phrases.slice(0, 2).map((quote, idx) => (
-        <Text
-          key={`${item.id}-q-${idx}`}
-          variant="secondary"
-          tone="muted"
-          style={{ textAlign }}
-        >
-          “{quote}”
-        </Text>
-      ))}
+      {Array.from(new Set(item.sample_phrases))
+        .slice(0, 2)
+        .map((quote) => (
+          <Text key={`${item.id}-${quote}`} variant="secondary" tone="muted" style={{ textAlign }}>
+            “{quote}”
+          </Text>
+        ))}
 
       {mode === "gap" || (mode === "question" && !item.covered_in_playbook) ? (
         <View style={styles.cardActions}>

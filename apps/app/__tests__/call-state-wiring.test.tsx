@@ -15,8 +15,7 @@ jest.mock("../lib/locale", () => {
     useI18n: () => ({
       locale: mockLocale,
       direction: mockLocale === "ar" ? "rtl" : "ltr",
-      t: (key: string, vars?: Record<string, string | number>) =>
-        i18n.t(key, mockLocale, vars),
+      t: (key: string, vars?: Record<string, string | number>) => i18n.t(key, mockLocale, vars),
       setLocale: jest.fn(),
     }),
   };

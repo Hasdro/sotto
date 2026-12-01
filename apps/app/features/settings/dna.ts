@@ -218,7 +218,9 @@ export async function saveCompanyDna(fields: CompanyDnaFields): Promise<CompanyD
   return { ...res, ...saved, dna_fields: saved };
 }
 
-export function extractCompanyDnaDraft(raw: string): Partial<Record<DnaEditableKey, string>> | null {
+export function extractCompanyDnaDraft(
+  raw: string,
+): Partial<Record<DnaEditableKey, string>> | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const cleaned = trimmed

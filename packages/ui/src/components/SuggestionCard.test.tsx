@@ -317,9 +317,7 @@ describe("SuggestionCard live minimal mode (Slice 6)", () => {
         testID="c"
       />,
     );
-    expect(
-      screen.getByText("Offer the annual plan with onboarding included."),
-    ).toBeOnTheScreen();
+    expect(screen.getByText("Offer the annual plan with onboarding included.")).toBeOnTheScreen();
     expect(screen.queryByTestId("c-notice")).toBeNull();
     expect(screen.queryByTestId("c-source")).toBeNull();
     expect(screen.queryByText(strings.notInPlaybook)).toBeNull();

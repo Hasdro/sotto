@@ -168,11 +168,9 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
       e.kind === "line" ? [{ speaker: e.speaker, text: e.text }] : [],
     );
     // R11 + Slice 7: auto post-call quality/intelligence analysis + style memory without MIN_RATINGS = 3.
-    const knownNames = [
-      attachedContact()?.name,
-      named?.title,
-      named?.company,
-    ].filter((v): v is string => Boolean(v?.trim()));
+    const knownNames = [attachedContact()?.name, named?.title, named?.company].filter(
+      (v): v is string => Boolean(v?.trim()),
+    );
     const learn = (summary: string) =>
       void learnAfterCall({
         callId: s.call_id,

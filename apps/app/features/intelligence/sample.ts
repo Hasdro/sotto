@@ -1,10 +1,7 @@
 import type { Locale } from "../../lib/i18n";
 import type { IntelligenceResponse } from "./api";
 
-export function sampleIntelligence(
-  locale: Locale,
-  includeEarly: boolean,
-): IntelligenceResponse {
+export function sampleIntelligence(locale: Locale, includeEarly: boolean): IntelligenceResponse {
   const ar = locale === "ar";
   return {
     days: 30,
@@ -106,7 +103,9 @@ export function sampleIntelligence(
         topic_key: "erp_sync",
         canonical_title: ar ? "مدة تفعيل الربط مع نظام ERP" : "ERP connector onboarding SLA",
         sample_phrases: [
-          ar ? "كم يستغرق الربط الثنائي مع نظام المحاسبة؟" : "How long does two-way ERP setup take?",
+          ar
+            ? "كم يستغرق الربط الثنائي مع نظام المحاسبة؟"
+            : "How long does two-way ERP setup take?",
         ],
         calls_count: 4,
         distinct_agents_count: 2,

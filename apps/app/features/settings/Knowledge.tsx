@@ -1,14 +1,5 @@
 import type { CallBundle } from "@sotto/engine";
-import {
-  Badge,
-  Button,
-  radius,
-  Sheet,
-  space,
-  Text,
-  TextField,
-  useTheme,
-} from "@sotto/ui";
+import { Badge, Button, radius, Sheet, space, Text, TextField, useTheme } from "@sotto/ui";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { CloudError, refreshCloud } from "../../lib/cloud";
@@ -19,19 +10,16 @@ import {
   type CompanyDnaFields,
   DNA_FIELD_META,
   DNA_UI,
+  type DnaEditableKey,
   dnaFieldsHaveOverflow,
   draftCompanyDna,
-  type DnaEditableKey,
   EMPTY_DNA_FIELDS,
   fetchCompanyDna,
   normalizeDnaFields,
   saveCompanyDna,
 } from "./dna";
 
-type Status =
-  | { kind: "idle" }
-  | { kind: "saved" }
-  | { kind: "error"; message: string };
+type Status = { kind: "idle" } | { kind: "saved" } | { kind: "error"; message: string };
 
 export function Knowledge() {
   const { color } = useTheme();
@@ -44,6 +32,7 @@ export function Knowledge() {
   const bundle = cloud.status === "signed_in" ? cloud.bundle : null;
   const seededDna = (bundle?.company as { dna_fields?: Partial<CompanyDnaFields> } | undefined)
     ?.dna_fields;
+  const hasSeededDna = Boolean(seededDna);
 
   const [fields, setFields] = useState<CompanyDnaFields>(() =>
     seededDna ? normalizeDnaFields(seededDna) : EMPTY_DNA_FIELDS,
@@ -70,14 +59,14 @@ export function Knowledge() {
       })
       .catch(() => {
         if (!live) return;
-        if (!seededDna) {
+        if (!hasSeededDna) {
           setStatus({ kind: "error", message: DNA_UI.loadError[locale] });
         }
       });
     return () => {
       live = false;
     };
-  }, [signedIn]);
+  }, [signedIn, hasSeededDna, locale]);
 
   const setField = (key: keyof CompanyDnaFields, val: string) => {
     setFields((prev) => ({ ...prev, [key]: val }));

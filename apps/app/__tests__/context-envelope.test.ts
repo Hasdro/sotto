@@ -1,4 +1,5 @@
 import { type CompanyProfile, ContextEnvelope, type ContextSource } from "@sotto/engine";
+import type { Brief } from "../features/crm/api";
 import {
   agentNote,
   attachBrief,
@@ -10,7 +11,6 @@ import {
   setAgentNote,
   setPriorCallsEnabled,
 } from "../features/crm/attached";
-import type { Brief } from "../features/crm/api";
 import type { DeviceCall } from "../lib/deviceHistory";
 
 function makeCall(overrides: Partial<DeviceCall> = {}): DeviceCall {
@@ -57,7 +57,9 @@ function makeBrief(overrides: Partial<Brief> = {}): Brief {
   };
 }
 
-function makeCompany(dnaOverrides: Partial<NonNullable<CompanyProfile["dna_fields"]>> = {}): CompanyProfile {
+function makeCompany(
+  dnaOverrides: Partial<NonNullable<CompanyProfile["dna_fields"]>> = {},
+): CompanyProfile {
   return {
     name: "Acme",
     tone: "calm",
@@ -133,7 +135,9 @@ describe("Pluggable ContextEnvelope preparation", () => {
 
     expect(priorCallsEnabled()).toBe(false);
     expect(
-      buildContextSources({ priorCalls: calls }).some((s: ContextSource) => s.kind === "prior_calls"),
+      buildContextSources({ priorCalls: calls }).some(
+        (s: ContextSource) => s.kind === "prior_calls",
+      ),
     ).toBe(false);
 
     setPriorCallsEnabled(true);
