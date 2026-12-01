@@ -458,12 +458,15 @@ describe("local call (demo protocol, offline model)", () => {
       },
     });
     bridge.handle({ type: "say", speaker: "customer", text: "What's the payment plan?" });
+    await pass(200);
     bridge.handle({ type: "say", speaker: "customer", text: "Do you allow pets?" });
+    await pass(2200);
     bridge.handle({
       type: "say",
       speaker: "customer",
       text: "Honestly the location is out of our budget.",
     });
+    await pass(2200);
     bridge.handle({ type: "say", speaker: "agent", text: "What's the payment plan?" });
     await pass(2200);
     bridge.handle({ type: "end" });
@@ -1153,5 +1156,290 @@ describe("Learned instructions (R11, D-034)", () => {
     expect(recentBlock).toContain("- [tip] Ask step 4.");
     expect(recentBlock).not.toContain("Ask step 5.");
     expect(lastTurnUser).toContain("[Confirmed] Needs CRM sync.");
+  });
+
+  it("aborts an unrendered pending turn (writer === null && !holdingSent) when a new customer turn arrives, but keeps streaming or held turns", async () => {
+    fakeTime();
+    const prompt = bundle.prompts.suggest;
+    if (!prompt) throw new Error("missing suggest prompt");
+
+    // Case 1: Turn 1 still waiting (writer === null && !holdingSent) -> aborted on Turn 2
+    const cards1: { card_id: string; source: string; delta: string; done: boolean }[] = [];
+    const esc1: unknown[] = [];
+    const slowThenFast: LLMAdapter = {
+      provider: "fake",
+      model: "m",
+      warm: async () => {},
+      async *stream(req, signal) {
+        const turnPart = req.messages[0]?.content.split("<customer_turn>")[1] ?? "";
+        const delay = turnPart.includes("pets") ? 400 : 100;
+        await realClock.sleep(delay, signal);
+        if (signal.aborted) return;
+        yield turnPart.includes("pets") ? "NO_SAFE_ANSWER" : "SAY: Nearby schools available.";
+      },
+    };
+    const s1 = new CallSession({
+      callId: "c-abort-1",
+      company: { ...bundle.company, ai_answers_allowed: true },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => slowThenFast,
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex([]),
+      clock: realClock,
+      onCard: (c) => cards1.push(c),
+      onEscalation: (e) => esc1.push(e),
+      onTiming: () => {},
+    });
+    s1.onTranscript(
+      { speaker: "customer", text: "Do you allow pets?", final: true, start_ms: 0, end_ms: 500 },
+      500,
+    );
+    await pass(200);
+    s1.onTranscript(
+      {
+        speaker: "customer",
+        text: "Is there a school nearby?",
+        final: true,
+        start_ms: 600,
+        end_ms: 700,
+      },
+      700,
+    );
+    await pass(6000);
+    await s1.drain();
+    expect(cards1.filter((c) => c.done).map((c) => c.source)).toEqual(["ai"]);
+    expect(cards1.map((c) => c.delta).join("")).toBe("Nearby schools available.");
+    expect(esc1).toEqual([]);
+
+    // Case 2: Turn 1 already rendered holding card (holdingSent === true) -> NOT aborted, still escalates
+    const cards2: { type: string; source: string; delta: string; done: boolean }[] = [];
+    const esc2: { question: string }[] = [];
+    const holdThenFast: LLMAdapter = {
+      provider: "fake",
+      model: "m",
+      warm: async () => {},
+      async *stream(req, signal) {
+        const turnPart = req.messages[0]?.content.split("<customer_turn>")[1] ?? "";
+        if (turnPart.includes("pets")) {
+          await realClock.sleep(4000, signal);
+          if (signal.aborted) return;
+          yield "NO_SAFE_ANSWER";
+          return;
+        }
+        await realClock.sleep(50, signal);
+        if (signal.aborted) return;
+        yield "SAY: School is five minutes away.";
+      },
+    };
+    const s2 = new CallSession({
+      callId: "c-abort-2",
+      company: { ...bundle.company, ai_answers_allowed: true },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => holdThenFast,
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex([]),
+      clock: realClock,
+      onCard: (c) => cards2.push(c),
+      onEscalation: (e) => esc2.push(e),
+      onTiming: () => {},
+    });
+    s2.onTranscript(
+      { speaker: "customer", text: "Do you allow pets?", final: true, start_ms: 0, end_ms: 500 },
+      500,
+    );
+    await pass(1500);
+    expect(cards2.map((c) => c.type)).toContain("holding");
+    s2.onTranscript(
+      {
+        speaker: "customer",
+        text: "Is there a school nearby?",
+        final: true,
+        start_ms: 1600,
+        end_ms: 2000,
+      },
+      2000,
+    );
+    await pass(6000);
+    await s2.drain();
+    expect(esc2.map((e) => e.question)).toEqual(["Do you allow pets?"]);
+    expect(cards2.some((c) => c.delta.includes("School is five minutes away."))).toBe(true);
+
+    // Case 3: Turn 1 already streaming (writer !== null) -> NOT aborted, finishes naturally
+    const cards3: { card_id: string; delta: string; done: boolean }[] = [];
+    const streamingAdapter: LLMAdapter = {
+      provider: "fake",
+      model: "m",
+      warm: async () => {},
+      async *stream(req, signal) {
+        const turnPart = req.messages[0]?.content.split("<customer_turn>")[1] ?? "";
+        if (turnPart.includes("pets")) {
+          yield "SAY: First ";
+          await realClock.sleep(200, signal);
+          if (signal.aborted) return;
+          yield "streaming card.";
+          return;
+        }
+        await realClock.sleep(50, signal);
+        yield "SAY: Second card.";
+      },
+    };
+    const s3 = new CallSession({
+      callId: "c-abort-3",
+      company: { ...bundle.company, ai_answers_allowed: true },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => streamingAdapter,
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex([]),
+      clock: realClock,
+      onCard: (c) => cards3.push(c),
+      onEscalation: () => {},
+      onTiming: () => {},
+    });
+    s3.onTranscript(
+      { speaker: "customer", text: "Do you allow pets?", final: true, start_ms: 0, end_ms: 500 },
+      500,
+    );
+    await pass(50);
+    s3.onTranscript(
+      {
+        speaker: "customer",
+        text: "Is there a school nearby?",
+        final: true,
+        start_ms: 550,
+        end_ms: 600,
+      },
+      600,
+    );
+    await pass(1000);
+    await s3.drain();
+    expect(cards3.filter((c) => c.done)).toHaveLength(2);
+    expect(cards3.map((c) => c.delta).join("")).toContain("First streaming card.");
+    expect(cards3.map((c) => c.delta).join("")).toContain("Second card.");
+  });
+
+  it("enforces Contextual Bypass Gate (blocks objections, repeats, and say=false) and context_sources toggles", async () => {
+    const prompt = bundle.prompts.suggest;
+    if (!prompt) throw new Error("missing suggest prompt");
+    const seen: LLMRequest[] = [];
+    const cards: { source: string; presentation?: string | null | undefined; done: boolean }[] = [];
+    const s = new CallSession({
+      callId: "c-bypass",
+      company: {
+        ...bundle.company,
+        ai_answers_allowed: true,
+        dna: "Unique Secret DNA Fact",
+      },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => ({
+          provider: "fake",
+          model: "m",
+          warm: async () => {},
+          async *stream(req) {
+            seen.push(req);
+            yield "TIP: Pivot to timeline.";
+          },
+        }),
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex(bundle.playbook),
+      clock: realClock,
+      onCard: (c) => cards.push(c),
+      onEscalation: () => {},
+      onTiming: () => {},
+    });
+
+    s.onTranscript(
+      {
+        speaker: "customer",
+        text: "What's the payment plan?",
+        final: true,
+        start_ms: 0,
+        end_ms: 500,
+      },
+      500,
+    );
+    await s.drain();
+    expect(cards.filter((c) => c.done).map((c) => c.source)).toEqual(["playbook"]);
+    expect(seen).toHaveLength(0);
+
+    s.onTranscript(
+      {
+        speaker: "customer",
+        text: "What's the payment plan?",
+        final: true,
+        start_ms: 1000,
+        end_ms: 1500,
+      },
+      1500,
+    );
+    await s.drain();
+    expect(cards.filter((c) => c.done).map((c) => c.source)).toEqual(["playbook", "ai"]);
+    expect(seen).toHaveLength(1);
+
+    const sHidden = new CallSession({
+      callId: "c-hidden",
+      company: {
+        ...bundle.company,
+        ai_answers_allowed: true,
+        dna: "Unique Secret DNA Fact",
+        engine_config: {
+          ...(bundle.engine_config as NonNullable<CallBundle["engine_config"]>),
+          context_sources: {
+            company_dna: false,
+            playbook: false,
+            call_state: false,
+            game_plan: false,
+          },
+        },
+      },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => ({
+          provider: "fake",
+          model: "m",
+          warm: async () => {},
+          async *stream(req) {
+            seen.push(req);
+            yield "TIP: Ask timeline.";
+          },
+        }),
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex(bundle.playbook),
+      clock: realClock,
+      onCard: () => {},
+      onEscalation: () => {},
+      onTiming: () => {},
+      gamePlan: "Secret plan text.",
+      callState: () => "Secret call state.",
+    });
+    sHidden.onTranscript(
+      {
+        speaker: "customer",
+        text: "What's the payment plan?",
+        final: true,
+        start_ms: 0,
+        end_ms: 500,
+      },
+      500,
+    );
+    await sHidden.drain();
+    const lastReq = seen.at(-1);
+    expect(lastReq?.system).not.toContain("Unique Secret DNA Fact");
+    expect(lastReq?.system).not.toContain("Secret plan text");
+    expect(lastReq?.messages[0]?.content).not.toContain("Ten percent on booking");
+    expect(lastReq?.messages[0]?.content).not.toContain("Secret call state");
   });
 });

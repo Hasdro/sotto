@@ -7,15 +7,18 @@
 import type { CardMessage, CardPresentation } from "@sotto/shared";
 import { CallStateUpdater } from "./call_state.ts";
 import { type ContextEnvelope, formatCompanyDna, isContextSourceEnabled } from "./context.ts";
+import { EchoGate } from "./echo_gate.ts";
 import {
-  CONFIDENT,
+  canBypassToPlaybook,
   matchText,
   NEAR_ENTRIES,
   type PlaybookHit,
   type PlaybookIndex,
 } from "./playbook.ts";
+import { AgentPolicyWatcher } from "./policy_watch.ts";
 import { renderPrompt, resolveCompanyAddendum, splitTurn, stripTurnMarker } from "./prompts.ts";
 import type { ModelRouter, RouteResult } from "./router.ts";
+import { languageFor, StickyLanguageDetector } from "./spoken.ts";
 import {
   classify,
   type Presentation,
@@ -34,6 +37,8 @@ import {
   type PromptRecord,
   type TranscriptEvent,
 } from "./types.ts";
+
+export { languageFor };
 
 export const HOLDING_AT_MS = 1400;
 
@@ -136,7 +141,10 @@ export type SessionDeps = {
   callState?: (() => string) | undefined;
   /** C5 / Slice 4: background `call_state` prompt record from the bundle. */
   callStatePrompt?: PromptRecord | undefined;
+  /** D-139 / Slice 5: `policy_watch` Stage-2 prompt record from the bundle. */
+  policyWatchPrompt?: PromptRecord | undefined;
   /** C5 / Slice 4: toggle background CallStateUpdater (defaults to true). */
+  callStateEnabled?: boolean | undefined;
   callStateEnabled?: boolean | undefined;
   /** C5 / Slice 4: notified whenever background CallStateUpdater finishes an update. */
   onCallState?: ((state: string) => unknown) | undefined;
@@ -156,11 +164,13 @@ export type SessionDeps = {
   localBadge?: string | undefined;
 };
 
-export function languageFor(company: CompanyProfile, text: string): string {
-  if (company.card_language === "en" || company.card_language === "ar")
-    return company.card_language;
-  return /[؀-ۿ]/.test(text) ? "ar" : "en";
-}
+type PendingTurnHandle = {
+  turnId: string;
+  ctrl: AbortController;
+  writer: CardWriter | null;
+  holdingSent: boolean;
+  aborted: boolean;
+};
 
 class CardWriter {
   readonly cardId = newId();
@@ -275,13 +285,17 @@ class CardWriter {
 export class CallSession {
   readonly callId: string;
   readonly clock: Clock;
+  readonly echoGate = new EchoGate();
+  private readonly languageDetector = new StickyLanguageDetector();
   private readonly events: TranscriptEvent[] = [];
   private readonly escalated = new Set<string>();
   private readonly running = new Set<Promise<void>>();
   private readonly aborts = new Set<AbortController>();
   private readonly recentCards: RecentCard[] = [];
   private readonly callStateUpdater: CallStateUpdater;
+  private readonly policyWatch: AgentPolicyWatcher;
   private readonly baseCallStateEnabled: boolean;
+  private activePending: PendingTurnHandle | null = null;
   holdingAt = HOLDING_AT_MS;
   lateAnswerUntilMs = LATE_ANSWER_UNTIL_MS;
   answerHardLimitMs = ANSWER_HARD_LIMIT_MS;
@@ -311,6 +325,14 @@ export class CallSession {
       clock: deps.clock,
       onUpdate: deps.onCallState,
     });
+    this.policyWatch = new AgentPolicyWatcher({
+      callId: deps.callId,
+      company: deps.company,
+      router: deps.router,
+      prompt: deps.policyWatchPrompt,
+      engineConfig: this.engineConfig(),
+      clock: deps.clock,
+    });
   }
 
   private engineConfig(): EngineConfig | undefined {
@@ -328,6 +350,14 @@ export class CallSession {
   get callState(): string {
     const manual = this.deps.callState?.().trim();
     return manual || this.callStateUpdater.current;
+  }
+
+  onAgentVoice(segment: { startMs: number; endMs: number; text?: string | undefined }): void {
+    this.echoGate.agentVoice(segment.startMs, segment.endMs, segment.text ?? "");
+  }
+
+  languageFor(customerText: string): string {
+    return this.languageDetector.detect(customerText, this.deps.company.card_language);
   }
 
   recordRecentCard(presentation: CardPresentation, text: string, topicId?: string): void {
@@ -359,11 +389,57 @@ export class CallSession {
    * turn id when the event starts a turn that will produce a card. */
   onTranscript(event: TranscriptEvent, t0: number): string | null {
     if (!event.final) return null;
+    if (
+      event.speaker === "customer" &&
+      this.echoGate.isEcho({ startMs: event.start_ms, endMs: event.end_ms, text: event.text })
+    ) {
+      return null;
+    }
     if (event.speaker === "agent" && !this.deps.company.agent_context) return null;
     const previous = this.events.at(-1);
     this.events.push(event);
-    const kind = classify(event); // R4: agent speech never classifies
+    if (this.events.length > 500) {
+      this.events.splice(0, this.events.length - 500);
+    }
+    if (event.speaker === "agent") {
+      if (this.policyWatch.isEnabled()) {
+        const lang =
+          this.deps.company.card_language === "en" || this.deps.company.card_language === "ar"
+            ? this.deps.company.card_language
+            : /[\u0600-\u06ff]/.test(event.text)
+              ? "ar"
+              : "en";
+        const sttFinalMs = Math.max(this.clock.now() - t0, 0);
+        const watchCtrl = new AbortController();
+        this.aborts.add(watchCtrl);
+        const watchTask = this.policyWatch
+          .checkTurn({
+            agentText: event.text,
+            transcriptLast60s: this.context(event.end_ms),
+            t0,
+            sttFinalMs,
+            language: lang,
+            onCard: this.deps.onCard,
+            onTiming: this.deps.onTiming,
+            newId,
+            signal: watchCtrl.signal,
+          })
+          .catch((err) => console.warn("[engine] policy watch failed", err))
+          .finally(() => {
+            this.aborts.delete(watchCtrl);
+            this.running.delete(watchTask);
+          });
+        this.running.add(watchTask);
+      }
+      return null; // R4: agent speech never classifies or triggers normal cards
+    }
+    const kind = classify(event);
     if (kind === null) return null;
+    const prev = this.activePending;
+    if (prev && !prev.aborted && prev.writer === null && !prev.holdingSent) {
+      prev.aborted = true;
+      prev.ctrl.abort();
+    }
     const leadIn =
       previous !== undefined &&
       previous.speaker === "customer" &&
@@ -379,11 +455,21 @@ export class CallSession {
       kind,
       t0,
       sttFinalMs: Math.max(this.clock.now() - t0, 0),
-      language: languageFor(this.deps.company, event.text),
+      language: this.languageFor(event.text),
       lookupMs: 0,
       nearest: [],
     };
-    const task = this.runTurn(turn).catch((err) => console.warn("[engine] turn failed", err));
+    const handle: PendingTurnHandle = {
+      turnId: turn.turnId,
+      ctrl: new AbortController(),
+      writer: null,
+      holdingSent: false,
+      aborted: false,
+    };
+    this.activePending = handle;
+    const task = this.runTurn(turn, handle).catch((err) =>
+      console.warn("[engine] turn failed", err),
+    );
     this.running.add(task);
     void task.finally(() => this.running.delete(task));
     if (
@@ -406,35 +492,60 @@ export class CallSession {
     for (const c of this.aborts) c.abort();
   }
 
-  private async runTurn(turn: Turn): Promise<void> {
-    await Promise.resolve(); // let the caller send turn_end first (same order as the worker)
-    const cardType = CARD_FOR[turn.kind];
-    const asked = needsAnswer(turn.kind);
-    if (this.isSourceEnabled("playbook")) {
-      const started = this.clock.now();
-      // One scan per turn: a confident top entry is the card; otherwise the nearest few go to the
-      // model, which may answer from one of them (T-032).
-      const top = this.deps.playbook.ranked(turn.event.text, NEAR_ENTRIES);
-      turn.lookupMs = this.clock.now() - started;
-      turn.nearest = top.filter((h) => h.score > 0);
-      const hit = top[0] !== undefined && top[0].score >= CONFIDENT ? top[0] : null;
-      if (hit !== null && this.allowedVerdicts().includes("say")) {
-        const type = turn.kind === "statement" ? "answer" : cardType;
-        new CardWriter(this, type, "playbook", null, turn, null, "say", hit.entry.id).delta(
-          hit.entry.short_answer,
-          true,
+  private async runTurn(turn: Turn, handle: PendingTurnHandle): Promise<void> {
+    try {
+      await Promise.resolve(); // let the caller send turn_end first (same order as the worker)
+      if (handle.aborted) return;
+      const cardType = CARD_FOR[turn.kind];
+      const asked = needsAnswer(turn.kind);
+      if (this.isSourceEnabled("playbook")) {
+        const started = this.clock.now();
+        // Contextual Bypass Gate sends only fresh, non-objection FAQs >= 0.72 straight to the
+        // agent when `say` is allowed; everything else passes top NEAR_ENTRIES to suggest.
+        const top = this.deps.playbook.ranked(turn.event.text, NEAR_ENTRIES);
+        turn.lookupMs = this.clock.now() - started;
+        turn.nearest = top.filter((h) => h.score > 0);
+        const recentTopics = new Set(
+          this.recentCards.map((c) => c.topicId).filter((id): id is string => Boolean(id)),
         );
+        const recentTexts = new Set(this.recentCards.map((c) => c.text.trim().toLowerCase()));
+        const topHit = top[0] ?? null;
+        const alreadyCovered =
+          topHit !== null && recentTexts.has(topHit.entry.short_answer.trim().toLowerCase());
+        if (
+          this.allowedVerdicts().includes("say") &&
+          topHit !== null &&
+          !alreadyCovered &&
+          canBypassToPlaybook(topHit, { turnKind: turn.kind, recentTopics })
+        ) {
+          const type = turn.kind === "statement" ? "answer" : cardType;
+          const writer = new CardWriter(
+            this,
+            type,
+            "playbook",
+            null,
+            turn,
+            null,
+            "say",
+            topHit.entry.id,
+          );
+          handle.writer = writer;
+          writer.delta(topHit.entry.short_answer, true);
+          return;
+        }
+      }
+      if (!this.deps.company.ai_answers_allowed) {
+        if (asked) {
+          handle.holdingSent = true;
+          this.holding(turn);
+          this.escalate(turn);
+        }
         return;
       }
+      await this.aiTurn(turn, cardType, handle);
+    } finally {
+      if (this.activePending === handle) this.activePending = null;
     }
-    if (!this.deps.company.ai_answers_allowed) {
-      if (asked) {
-        this.holding(turn);
-        this.escalate(turn);
-      }
-      return;
-    }
-    await this.aiTurn(turn, cardType);
   }
 
   private aiWriter(
@@ -450,9 +561,9 @@ export class CallSession {
     return new CardWriter(this, cardType, source, label, turn, result, presentation);
   }
 
-  private async aiTurn(turn: Turn, cardType: CardType): Promise<void> {
+  private async aiTurn(turn: Turn, cardType: CardType, handle: PendingTurnHandle): Promise<void> {
     const result: RouteResult = {};
-    const ctrl = new AbortController();
+    const ctrl = handle.ctrl;
     this.aborts.add(ctrl);
     let writer: CardWriter | null = null;
     let request: LLMRequest;
@@ -460,7 +571,8 @@ export class CallSession {
       request = this.request(turn);
     } catch (err) {
       console.warn("[engine] prompt failed", err);
-      if (needsAnswer(turn.kind)) {
+      if (!handle.aborted && needsAnswer(turn.kind)) {
+        handle.holdingSent = true;
         this.holding(turn);
         this.escalate(turn);
       }
@@ -475,8 +587,10 @@ export class CallSession {
       });
       const emit = (chunkText: string) => {
         const effectiveType: CardType = parser.kind === "warning" ? "warning" : cardType;
-        writer =
-          writer ?? this.aiWriter(turn, effectiveType, result, presentationForKind(parser.kind));
+        if (writer === null) {
+          writer = this.aiWriter(turn, effectiveType, result, presentationForKind(parser.kind));
+          handle.writer = writer;
+        }
         writer.delta(chunkText);
       };
       for await (const chunk of this.deps.router.stream("suggest", request, {
@@ -489,6 +603,7 @@ export class CallSession {
         if (parser.verdict === "skip") return "skip";
         if (text) emit(text);
       }
+      if (handle.aborted || ctrl.signal.aborted) return "skip";
       const tail = parser.finish();
       if (tail) emit(tail);
       this.verdictCuts += parser.cuts;
@@ -508,12 +623,15 @@ export class CallSession {
       },
       () => {
         finished = true;
-        outcome = "no_answer";
+        outcome = handle.aborted ? "skip" : "no_answer";
       },
     );
     const until = async (at: number) => {
       const stop = new AbortController();
+      const onOuterAbort = () => stop.abort();
+      ctrl.signal.addEventListener("abort", onOuterAbort, { once: true });
       await Promise.race([task, this.clock.sleep(at - this.clock.now(), stop.signal)]);
+      ctrl.signal.removeEventListener("abort", onOuterAbort);
       stop.abort();
       return finished;
     };
@@ -523,20 +641,27 @@ export class CallSession {
       let done = await until(
         turn.t0 + (needsAnswer(turn.kind) ? this.holdingAt : this.lateAnswerUntilMs),
       );
-      if (!done && writer === null && needsAnswer(turn.kind)) {
-        this.holding(turn);
+      if (!done && !handle.aborted && writer === null && needsAnswer(turn.kind)) {
+        handle.holdingSent = true;
         holdingSent = true;
+        this.holding(turn);
         done = await until(turn.t0 + this.lateAnswerUntilMs);
       }
-      if (!done && writer !== null) await until(turn.t0 + this.answerHardLimitMs);
+      if (!done && !handle.aborted && writer !== null) {
+        await until(turn.t0 + this.answerHardLimitMs);
+      }
     } finally {
       ctrl.abort();
       this.aborts.delete(ctrl);
     }
     const w = writer as CardWriter | null;
     if (w !== null && !w.closed) w.delta("", true); // close what the agent reads; never retract
+    if (handle.aborted) return;
     if (outcome === "no_answer" && needsAnswer(turn.kind)) {
-      if (w === null && !holdingSent) this.holding(turn);
+      if (w === null && !holdingSent) {
+        handle.holdingSent = true;
+        this.holding(turn);
+      }
       this.escalate(turn);
     }
   }

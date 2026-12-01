@@ -1,28 +1,76 @@
 /**
- * Playbook lookup: TF-IDF cosine over question + tags (twice), the same as
- * sotto_worker/playbook/index.py so both engines pick the same entry (playbook.test.ts checks
- * the demo questions against the worker's answers).
+ * Bilingual PlaybookIndex & Contextual Bypass Gate (Slice 5), ported from
+ * sotto_worker/playbook/index.py:
+ * weighted TF-IDF cosine over `question * 3 + tags * 2 + short_answer + details`, Arabic search
+ * normalization (preserving original display text), and contextual bypass gating.
  */
+import type { TurnKind } from "./turns.ts";
 import type { PlaybookEntry } from "./types.ts";
 
-const WORD = /[a-z0-9]+|[؀-ۿ]+/g;
-const STOPWORDS = new Set(
+const WORD = /[a-z0-9]+|[\u0600-\u06ff]+/g;
+const AR_TASHKEEL = /[\u064b-\u065f\u0670\u0640]/g;
+const AR_CHAR_MAP: Record<string, string> = {
+  أ: "ا",
+  إ: "ا",
+  آ: "ا",
+  ى: "ي",
+  ة: "ه",
+};
+const AR_CHAR_RE = /[أإآىة]/g;
+
+export const STOPWORDS = new Set(
   (
-    "a an and are as at be but by can could do does for from had has have how i i'm if in is it " +
-    "it's its just like me my of on or our so that the their them then there they this to us was " +
-    "we what what's when where which who why will with would you your honestly really actually " +
+    "a an and are as at be but by can could do does for from had has have how i im if in is it " +
+    "its just like me my of on or our so that the their them then there they this to us was " +
+    "we what whats when where which who why will with would you your honestly really actually " +
     "please okay ok well"
   ).split(" "),
 );
-/** Minimum cosine similarity for a high-confidence playbook answer (R2 step 1). */
-export const CONFIDENT = 0.42;
+
+export const AR_STOPWORDS = new Set(
+  (
+    "من في علي عن مع الي او و ال هل كم كيف متي اين ماذا لماذا ما لا نعم اي ايوه طيب تمام " +
+    "هذا هذه ذلك تلك الذي التي الذين هو هي هم نحن انا انت انتم ان كان يكون بس يعني عشان عشن " +
+    "لو حتي اذا قد لم لن كل بعض عند بين عبر"
+  ).split(" "),
+);
+
+/** Minimum cosine similarity for Contextual Bypass Gate (Slice 5). */
+export const CONFIDENT = 0.72;
+
+/** Strip Arabic diacritics (tashkeel and tatweel) without altering base letters. */
+export function stripArTashkeel(text: string): string {
+  return text.replace(AR_TASHKEEL, "");
+}
+
+/** Normalize Arabic diacritics and letter variants (alef, alef maksura, teh marbuta). */
+export function normalizeArText(text: string): string {
+  return stripArTashkeel(text).replace(AR_CHAR_RE, (ch) => AR_CHAR_MAP[ch] ?? ch);
+}
+
+/** Normalize a single token for search matching only (never alters displayed text). */
+export function normalizeSearchToken(token: string): string {
+  if (!token) return "";
+  if (/^[a-z0-9']+$/i.test(token)) {
+    let word = token.toLowerCase().replaceAll("'", "");
+    if (!word || STOPWORDS.has(word)) return "";
+    if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) {
+      word = word.slice(0, -1);
+    }
+    return STOPWORDS.has(word) ? "" : word;
+  }
+  let word = normalizeArText(token);
+  if (!word || AR_STOPWORDS.has(word)) return "";
+  if (word.startsWith("و") && word.length - 1 >= 3) word = word.slice(1);
+  if (word.startsWith("ال") && word.length - 2 >= 3) word = word.slice(2);
+  return AR_STOPWORDS.has(word) ? "" : word;
+}
 
 export function tokens(text: string): string[] {
   const out: string[] = [];
-  for (let word of text.toLowerCase().replaceAll("'", "").match(WORD) ?? []) {
-    if (STOPWORDS.has(word)) continue;
-    if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) word = word.slice(0, -1);
-    out.push(word);
+  for (const raw of text.toLowerCase().replaceAll("'", "").match(WORD) ?? []) {
+    const norm = normalizeSearchToken(raw);
+    if (norm) out.push(norm);
   }
   return out;
 }
@@ -40,8 +88,17 @@ export class PlaybookIndex {
   constructor(entries: PlaybookEntry[]) {
     this.entries = entries;
     const docs = entries.map((e) => {
+      const qTokens = tokens(e.question);
       const tagTokens = tokens(e.tags.join(" "));
-      return [...tokens(e.question), ...tagTokens, ...tagTokens];
+      return [
+        ...qTokens,
+        ...qTokens,
+        ...qTokens,
+        ...tagTokens,
+        ...tagTokens,
+        ...tokens(e.short_answer),
+        ...tokens(e.details),
+      ];
     });
     const df = new Map<string, number>();
     for (const doc of docs) for (const t of new Set(doc)) df.set(t, (df.get(t) ?? 0) + 1);
@@ -71,7 +128,6 @@ export class PlaybookIndex {
       for (const [t, w] of query) score += w * (vec.get(t) ?? 0);
       return { entry, score };
     });
-    // Stable sort: on a tie the earlier entry wins, as the single-best scan did.
     return hits.sort((a, b) => b.score - a.score).slice(0, n);
   }
 
@@ -84,6 +140,22 @@ export class PlaybookIndex {
     const hit = this.nearest(text);
     return hit !== null && hit.score >= CONFIDENT ? hit : null;
   }
+}
+
+/** Contextual Bypass Gate: zero-LLM bypass ONLY for fresh, non-objection FAQ >= CONFIDENT. */
+export function canBypassToPlaybook(
+  hit: PlaybookHit | null,
+  opts: {
+    turnKind: TurnKind | string;
+    recentTopics?: ReadonlySet<string> | readonly string[] | undefined;
+  },
+): boolean {
+  if (hit === null || hit.score < CONFIDENT) return false;
+  if (hit.entry.kind !== "faq" || opts.turnKind === "objection") return false;
+  const recent = opts.recentTopics;
+  if (!recent) return true;
+  if (Array.isArray(recent)) return !recent.includes(hit.entry.id);
+  return !(recent as ReadonlySet<string>).has(hit.entry.id);
 }
 
 /** How much playbook text the model gets in `playbook.match` (T-032). */

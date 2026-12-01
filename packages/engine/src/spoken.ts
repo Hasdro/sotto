@@ -1,16 +1,24 @@
 /**
- * A spoken customer track on the client (D-022), ported from sotto_worker/server/audio.py:
- * an energy VAD ends the turn after END_SILENCE_MS of quiet, we ask the vendor for the final at
- * once, and t0 (the R1 clock) is when the customer stopped speaking. On an STT failure the
- * backup vendor takes over for the rest of the call (R2).
+ * A spoken customer track on the client (D-022), configurable bilingual VAD, and sticky
+ * auto language confidence, ported from sotto_worker/server/audio.py & pipeline/session.py.
  */
 import type { SttRoute, SttStream, TokenSource } from "./adapters/stt.ts";
 import { openStt, type SocketFactory } from "./adapters/stt.ts";
-import type { Clock, TranscriptEvent } from "./types.ts";
+import { stripArTashkeel } from "./playbook.ts";
+import type {
+  Clock,
+  CompanyProfile,
+  EngineConfig,
+  EngineTimingConfig,
+  TranscriptEvent,
+} from "./types.ts";
 
 export const FRAME_MS = 20;
 const FRAME_SAMPLES = 320;
 export const END_SILENCE_MS = 300;
+export const DEFAULT_COMPLETE_SILENCE_MS = 350;
+export const DEFAULT_MID_THOUGHT_SILENCE_MS = 650;
+export const DEFAULT_FLUSH_AFTER_MS = 1500;
 const MIN_SPEECH_MS = 160;
 const FLUSH_AFTER_MS = 1500;
 const TAIL_WAIT_MS = 400;
@@ -20,13 +28,94 @@ const NOISE_FACTOR = 3;
 const STOP_WAIT_MS = 2000;
 /** Audio kept while a vendor connects (token + socket), sent once it is open (T-019). */
 const MAX_UNSENT_FRAMES = 500; // 10 s
-const SENTENCE_END = /[.?!؟]\s*$/;
+
+/** Matches single sentence-ending period (not ellipsis .. / ...) or ? / ! / ؟. */
+export const SENTENCE_END = /(?:^|[^.])\.\s*$|[?!؟]\s*$/;
+export const TRAILING_OPEN_PUNCT = /(?:\.\.\.|[,،—–:;\-…])\s*$/;
+
 const CONTINUATION_WORDS = new Set(
   (
     "and but or so because the a an to of for with my our your their is are was if that which " +
     "about in on at from than like um uh"
   ).split(" "),
 );
+const AR_CONTINUATION_WORDS = new Set([
+  "يعني",
+  "بس",
+  "عشان",
+  "عشن",
+  "و",
+  "أو",
+  "او",
+  "لأن",
+  "لان",
+  "لو",
+  "حتى",
+  "إذا",
+  "اذا",
+  "علاوة",
+]);
+
+const URL_RE = /https?:\/\/\S+/gi;
+const TECH_LOANWORDS = new Set([
+  "crm",
+  "api",
+  "erp",
+  "cloud",
+  "saas",
+  "sla",
+  "ai",
+  "ui",
+  "ux",
+  "sdk",
+  "sso",
+  "vpn",
+  "http",
+  "https",
+  "url",
+  "pdf",
+  "json",
+  "sql",
+  "sip",
+  "voip",
+  "sms",
+  "otp",
+  "roi",
+  "kpi",
+  "b2b",
+  "b2c",
+  "zoho",
+  "zoom",
+  "whatsapp",
+  "excel",
+]);
+
+export type VadThresholds = {
+  completeSilenceMs: number;
+  midThoughtSilenceMs: number;
+  flushAfterMs: number;
+};
+
+/** Resolve VAD thresholds from `engine_config.timing` with Slice 5 defaults (350/650/1500). */
+export function vadThresholdsFromEngineConfig(
+  engineConfig?: Pick<EngineConfig, "timing"> | { timing?: Partial<EngineTimingConfig> } | null,
+): VadThresholds {
+  const timing = engineConfig?.timing;
+  return {
+    completeSilenceMs: Math.max(
+      FRAME_MS,
+      Math.round(Number(timing?.complete_silence_ms ?? DEFAULT_COMPLETE_SILENCE_MS)),
+    ),
+    midThoughtSilenceMs: Math.max(
+      FRAME_MS,
+      Math.round(Number(timing?.mid_thought_silence_ms ?? DEFAULT_MID_THOUGHT_SILENCE_MS)),
+    ),
+    flushAfterMs: Math.max(
+      FRAME_MS,
+      Math.round(Number(timing?.flush_after_ms ?? DEFAULT_FLUSH_AFTER_MS)),
+    ),
+  };
+}
 
 export function rms(frame: Int16Array): number {
   if (!frame.length) return 0;
@@ -35,12 +124,19 @@ export function rms(frame: Int16Array): number {
   return Math.sqrt(sum / frame.length);
 }
 
+/** True when the utterance ends mid-clause (open punctuation, ellipsis, or EN/AR connector). */
 export function midThought(text: string): boolean {
-  const words = text.toLowerCase().match(/[a-z']+/g) ?? [];
-  const last = words.at(-1);
-  // A vendor's formatter may close a cut sentence with "." ("…included with the."); "?" and "!"
-  // still end it.
-  return last !== undefined && !/[?!؟]\s*$/.test(text) && CONTINUATION_WORDS.has(last);
+  const stripped = text.trim();
+  if (!stripped) return false;
+  if (TRAILING_OPEN_PUNCT.test(stripped)) return true;
+  if (/[?!؟]\s*$/.test(stripped)) return false;
+  const words = stripped.toLowerCase().match(/[a-z']+|[\u0600-\u06ff]+/g) ?? [];
+  const rawLast = words.at(-1);
+  if (!rawLast) return false;
+  const last = stripArTashkeel(rawLast);
+  if (CONTINUATION_WORDS.has(last) || AR_CONTINUATION_WORDS.has(last)) return true;
+  if (SENTENCE_END.test(stripped)) return false;
+  return false;
 }
 
 /** Joins finals; a piece cut after a dangling word loses its "." and the next piece goes on. */
@@ -58,6 +154,58 @@ function joinFinals(texts: string[]): string {
   return out;
 }
 
+/** Sticky per-session language confidence for `"auto"` mode (immune to single tech loanwords). */
+export class StickyLanguageDetector {
+  private sticky: "en" | "ar" | null = null;
+  private arScore = 0;
+  private enScore = 0;
+
+  detect(customerText: string, cardLanguage = "auto"): "en" | "ar" {
+    if (cardLanguage === "en" || cardLanguage === "ar") return cardLanguage;
+    const cleaned = customerText.replace(URL_RE, " ");
+    const arTokens = cleaned.match(/[\u0600-\u06ff]+/g) ?? [];
+    const enTokens = cleaned.match(/[A-Za-z]+/g) ?? [];
+    const treatCapsAsAcronym = arTokens.length > 0 || this.sticky === "ar";
+    const strongEn = enTokens.filter((w) => {
+      if (TECH_LOANWORDS.has(w.toLowerCase())) return false;
+      if (treatCapsAsAcronym && w.length >= 2 && w.length <= 6 && /^[A-Z]+$/.test(w)) {
+        return false;
+      }
+      return true;
+    });
+    const arCount = arTokens.length;
+    const enCount = strongEn.length;
+    this.arScore = this.arScore * 0.6 + arCount;
+    this.enScore = this.enScore * 0.6 + enCount;
+    if (this.sticky === null) {
+      if (arCount > 0 && arCount >= enCount) {
+        this.sticky = "ar";
+        return "ar";
+      }
+      if (enCount > 0) {
+        this.sticky = "en";
+        return "en";
+      }
+      return /[\u0600-\u06ff]/.test(customerText) ? "ar" : "en";
+    }
+    if (this.sticky === "ar" && arCount === 0 && enCount >= 2 && this.enScore > this.arScore) {
+      this.sticky = "en";
+    } else if (
+      this.sticky === "en" &&
+      enCount === 0 &&
+      arCount >= 2 &&
+      this.arScore > this.enScore
+    ) {
+      this.sticky = "ar";
+    }
+    return this.sticky;
+  }
+}
+
+export function languageFor(company: Pick<CompanyProfile, "card_language">, text: string): string {
+  return new StickyLanguageDetector().detect(text, company.card_language);
+}
+
 export class EndOfTurnVAD {
   speaking = false;
   speechMs = 0;
@@ -67,8 +215,13 @@ export class EndOfTurnVAD {
 
   private readonly endSilenceMs: number;
 
-  constructor(endSilenceMs = END_SILENCE_MS) {
+  constructor(endSilenceMs = DEFAULT_COMPLETE_SILENCE_MS) {
     this.endSilenceMs = endSilenceMs;
+  }
+
+  static fromEngineConfig(engineConfig?: Pick<EngineConfig, "timing"> | null): EndOfTurnVAD {
+    const { completeSilenceMs } = vadThresholdsFromEngineConfig(engineConfig);
+    return new EndOfTurnVAD(completeSilenceMs);
   }
 
   threshold(): number {
@@ -111,11 +264,16 @@ export type CustomerAudioDeps = {
   onTurn: (event: TranscriptEvent, t0: number) => void;
   onPartial: (text: string) => void;
   onNotice: (message: string) => void;
-  socketFactory?: SocketFactory;
+  socketFactory?: SocketFactory | undefined;
+  engineConfig?: Pick<EngineConfig, "timing"> | null | undefined;
+  timing?: Partial<EngineTimingConfig> | null | undefined;
 };
 
 export class CustomerAudio {
-  private readonly vad = new EndOfTurnVAD();
+  private readonly vad: EndOfTurnVAD;
+  private readonly completeSilenceMs: number;
+  private readonly holdMs: number;
+  private readonly flushAfterMs: number;
   private pending: TranscriptEvent[] = [];
   private streamMs = 0;
   private streamBase = 0;
@@ -137,6 +295,19 @@ export class CustomerAudio {
   constructor(deps: CustomerAudioDeps) {
     this.deps = deps;
     if (!deps.routes.length) throw new Error("no speech-to-text vendor is set up");
+    if (deps.engineConfig !== undefined || deps.timing !== undefined) {
+      const resolved = vadThresholdsFromEngineConfig(
+        deps.engineConfig ?? (deps.timing ? { timing: deps.timing } : null),
+      );
+      this.completeSilenceMs = resolved.completeSilenceMs;
+      this.holdMs = Math.max(0, resolved.midThoughtSilenceMs - resolved.completeSilenceMs);
+      this.flushAfterMs = resolved.flushAfterMs;
+    } else {
+      this.completeSilenceMs = END_SILENCE_MS;
+      this.holdMs = HOLD_MS;
+      this.flushAfterMs = FLUSH_AFTER_MS;
+    }
+    this.vad = new EndOfTurnVAD(this.completeSilenceMs);
   }
 
   async start(): Promise<void> {
@@ -157,9 +328,6 @@ export class CustomerAudio {
           },
           this.deps.socketFactory,
         );
-        // The vendor's clock starts with the first audio it receives: the frames kept while it
-        // connected. Without them its timestamps run behind ours and a sentence that follows
-        // closely would be taken for a late tail of the previous one.
         this.streamBase = this.unsent.length ? this.unsentStartMs : this.streamMs;
         for (const frame of this.unsent) stt.send(frame);
         this.unsent = [];
@@ -215,16 +383,16 @@ export class CustomerAudio {
     if (change === "start") {
       const unsent = this.pending.map((e) => e.text).join(" ");
       if (this.closing !== null && (this.hold || midThought(unsent))) {
-        this.hold = false; // they went on after "…about the": still the same turn
+        this.hold = false;
         this.closing = null;
         this.clearFlush();
       } else {
         this.speechStart = now - this.vad.speechMs;
       }
     } else if (change === "end") {
-      const end = now - END_SILENCE_MS;
+      const end = now - this.completeSilenceMs;
       const start = this.speechStart ?? end;
-      this.closing = [start, end, this.streamMs - END_SILENCE_MS];
+      this.closing = [start, end, this.streamMs - this.completeSilenceMs];
       try {
         this.stt?.finalize();
       } catch {
@@ -241,7 +409,7 @@ export class CustomerAudio {
 
   private armFlush(wait?: number): void {
     this.clearFlush();
-    const ms = wait ?? (this.pending.length ? TAIL_WAIT_MS : FLUSH_AFTER_MS);
+    const ms = wait ?? (this.pending.length ? TAIL_WAIT_MS : this.flushAfterMs);
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
       this.flush();
@@ -255,11 +423,9 @@ export class CustomerAudio {
     }
     this.deps.onPartial("");
     const last = this.lastTurnStreamEnd;
-    if (last !== null && this.streamBase + e.start_ms < last) return; // late tail of a sent turn
+    if (last !== null && this.streamBase + e.start_ms < last) return;
     this.pending.push(e);
     if (this.closing === null) return;
-    // A final that ends the sentence goes now: the 300 ms of silence already ended the turn, so a
-    // further settle wait only delayed every card (T-028). flush() still holds a mid-thought cut.
     if (SENTENCE_END.test(e.text)) this.flush();
     else this.armFlush(TAIL_WAIT_MS);
   }
@@ -274,8 +440,8 @@ export class CustomerAudio {
     if (!mine.length) mine = this.pending;
     const text = joinFinals(mine.map((e) => e.text));
     if (!this.hold && midThought(text)) {
-      this.hold = true; // "…and the": give them HOLD_MS to go on
-      this.armFlush(HOLD_MS);
+      this.hold = true;
+      this.armFlush(this.holdMs);
       return;
     }
     this.hold = false;

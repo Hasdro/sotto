@@ -329,6 +329,7 @@ export class LocalCall {
       contextEnvelope: this.contextEnvelope,
       contextBrief: deps.contextBrief,
       callStatePrompt: deps.runtime.bundle.prompts.call_state,
+      policyWatchPrompt: deps.runtime.bundle.prompts.policy_watch,
       onCallState: deps.onCallState,
       engineConfig: deps.runtime.bundle.engine_config ?? deps.runtime.company.engine_config,
       companyAddendum:
@@ -355,6 +356,10 @@ export class LocalCall {
     return this.session.callState;
   }
 
+  onAgentVoice(startMs: number, endMs: number, text = ""): void {
+    this.session.onAgentVoice({ startMs, endMs, text });
+  }
+
   begin(): void {
     this.deps.send({ type: "call_started", call_id: this.callId });
     if (this.contextEnvelope) {
@@ -372,9 +377,19 @@ export class LocalCall {
     return Math.max(Math.round((ms ?? this.clock.now()) - this.t0), 0);
   }
 
-  turn(speaker: Speaker, text: string, start: number, end: number, t0: number): void {
+  turn(
+    speaker: Speaker,
+    text: string,
+    start: number,
+    end: number,
+    t0: number,
+    opts?: { fromScenario?: boolean; echoRecorded?: boolean },
+  ): void {
     if (this.ended) return;
     const line = text.slice(0, MAX_LINE_CHARS);
+    if (speaker === "agent" && !opts?.fromScenario && !opts?.echoRecorded) {
+      this.session.onAgentVoice({ startMs: start, endMs: end, text: line });
+    }
     const at = this.at(end);
     this.deps.send({ type: "transcript", speaker, text: line, at_ms: at });
     const turnId = this.session.onTranscript(
@@ -384,9 +399,9 @@ export class LocalCall {
     if (speaker === "customer") this.deps.send({ type: "turn_end", at_ms: at, turn_id: turnId });
   }
 
-  say(speaker: Speaker, text: string, durationMs = 1500): void {
+  say(speaker: Speaker, text: string, durationMs = 1500, opts?: { fromScenario?: boolean }): void {
     const now = this.clock.now();
-    this.turn(speaker, text, Math.max(now - durationMs, 0), now, now);
+    this.turn(speaker, text, Math.max(now - durationMs, 0), now, now, opts);
   }
 
   async play(lines: { speaker: Speaker; text: string; gap_ms: number; duration_ms: number }[]) {
@@ -396,7 +411,7 @@ export class LocalCall {
     for (const line of lines) {
       await this.clock.sleep((line.gap_ms + line.duration_ms) * speed, ctrl.signal);
       if (ctrl.signal.aborted || this.ended) return;
-      this.say(line.speaker, line.text, line.duration_ms);
+      this.say(line.speaker, line.text, line.duration_ms, { fromScenario: true });
     }
   }
 
@@ -418,6 +433,8 @@ export class LocalCall {
       onPartial: (text) =>
         this.deps.send({ type: "partial", speaker: "customer", text: text.slice(0, 2000) }),
       onNotice: (message) => this.deps.send({ type: "notice", message: message.slice(0, 500) }),
+      engineConfig:
+        this.deps.runtime.bundle.engine_config ?? this.deps.runtime.company.engine_config,
       ...(this.deps.socketFactory ? { socketFactory: this.deps.socketFactory } : {}),
     });
     await this.audio.start();
@@ -435,9 +452,13 @@ export class LocalCall {
       routes: sttRoutes,
       tokens: this.deps.tokens,
       clock: this.clock,
-      onTurn: (e, t0) => this.turn("agent", e.text, e.start_ms, e.end_ms, t0),
+      onTurn: (e, t0) => {
+        this.session.onAgentVoice({ startMs: e.start_ms, endMs: e.end_ms, text: e.text });
+        this.turn("agent", e.text, e.start_ms, e.end_ms, t0, { echoRecorded: true });
+      },
       onPartial: () => {},
       onNotice: () => {}, // the agent's side failing must not alarm the call screen
+      engineConfig: this.deps.runtime.bundle.engine_config ?? company.engine_config,
       ...(this.deps.socketFactory ? { socketFactory: this.deps.socketFactory } : {}),
     });
     this.agent = agent;
