@@ -18,7 +18,7 @@ from sotto_worker.cloud.metering.prices import (
     max_tokens,
     token_cost,
 )
-from sotto_worker.router import RoutingConfig
+from sotto_worker.router import RoutingConfig, StageRoute
 from sotto_worker.runtime import DEMO, SEED
 from sotto_worker.scenarios import load_all
 from sotto_worker.server.catalog import Catalog
@@ -119,6 +119,36 @@ def format_rows(rows: list[Row], minutes: float) -> str:
     return "\n".join(out)
 
 
+def _stage_tokens(
+    stage: str,
+    route: StageRoute,
+    report: ReplayReport,
+    measured_by_stage: dict[str, tuple[int, int]],
+    table: PriceTable,
+    calls: int,
+    cpt: int,
+) -> tuple[float, float]:
+    """Resolve input and output token estimates for one active LLM stage."""
+    if stage == "summary":
+        return (
+            calls * table.usage.get("summary_in_tokens", 0),
+            calls * max_tokens(route, 600),
+        )
+    requests, in_chars, out_chars = report.llm_usage.get(stage, [0, 0, 0])
+    if stage in measured_by_stage and requests == 0:
+        return measured_by_stage[stage]
+    if requests > 0:
+        if stage in measured_by_stage:
+            m_in, m_out = measured_by_stage[stage]
+            tok_in = max(m_in, round(in_chars / cpt))
+            tok_out = max(m_out, round(out_chars / cpt)) if out_chars > 0 else m_out
+            return tok_in, tok_out
+        tok_in = round(in_chars / cpt)
+        tok_out = round(out_chars / cpt) if out_chars > 0 else requests * max_tokens(route)
+        return tok_in, tok_out
+    return 0, 0
+
+
 def estimate_per_call_token_cost(
     report: ReplayReport,
     table: PriceTable,
@@ -151,45 +181,39 @@ def estimate_per_call_token_cost(
                 prev_out + rec.completion_tokens,
             )
 
-    for stage in ("suggest", "suggest_backup", "call_state", "quality_judge"):
+    for stage in ("suggest", "suggest_backup", "call_state", "quality_judge", "summary"):
         route = routing.stages.get(stage)
-        price = table.for_route(catalog, route)
-        if price is None:
+        if route is None:
             if stage == "suggest":
-                desc = f"{route.provider}/{route.model}" if route is not None else "unset"
                 logger.warning(
-                    "no prices.yaml entry for suggest route %s; cost estimate unavailable",
-                    desc,
+                    "no prices.yaml entry for suggest route unset; cost estimate unavailable"
                 )
                 return None
             continue
-        requests, in_chars, out_chars = report.llm_usage.get(stage, [0, 0, 0])
-        if stage in measured_by_stage and requests == 0:
-            tok_in, tok_out = measured_by_stage[stage]
-        elif requests > 0:
-            if stage in measured_by_stage:
-                m_in, m_out = measured_by_stage[stage]
-                tok_in = max(m_in, round(in_chars / cpt))
-                tok_out = max(m_out, round(out_chars / cpt)) if out_chars > 0 else m_out
-            else:
-                tok_in = round(in_chars / cpt)
-                tok_out = round(out_chars / cpt) if out_chars > 0 else requests * max_tokens(route)
-        else:
-            tok_in, tok_out = 0, 0
+        if route.provider == "fake":
+            continue
+        price = table.for_route(catalog, route)
+        if price is None:
+            logger.warning(
+                "no prices.yaml entry for %s route %s/%s; cost estimate unavailable",
+                stage,
+                route.provider,
+                route.model,
+            )
+            return None
+        tok_in, tok_out = _stage_tokens(stage, route, report, measured_by_stage, table, calls, cpt)
         stage_cost = token_cost(price, tok_in, tok_out)
-        if stage_cost is not None:
-            total += stage_cost
-            priced_any = True
-
-    summary_route = routing.stages.get("summary")
-    summary_price = table.for_route(catalog, summary_route)
-    if summary_price is not None:
-        s_in = calls * table.usage.get("summary_in_tokens", 0)
-        s_out = calls * max_tokens(summary_route, 600)
-        s_cost = token_cost(summary_price, s_in, s_out)
-        if s_cost is not None:
-            total += s_cost
-            priced_any = True
+        if stage_cost is None:
+            logger.warning(
+                "non-token prices.yaml unit %s for %s route %s/%s; cost estimate unavailable",
+                price.unit,
+                stage,
+                route.provider,
+                route.model,
+            )
+            return None
+        total += stage_cost
+        priced_any = True
 
     return total / calls if priced_any else None
 
