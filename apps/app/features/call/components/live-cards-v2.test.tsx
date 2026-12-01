@@ -1,9 +1,10 @@
+import { formatCardContent } from "@sotto/shared";
 import { UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { LocaleProvider } from "../../../lib/locale";
 import type { CardView } from "../../cards/reducer";
 import { CallStatePanel } from "./CallStatePanel";
-import { CardStack, splitCardWhy } from "./CardStack";
+import { CardStack } from "./CardStack";
 import { agentTalkShare, TalkMeter } from "./TalkMeter";
 
 function wrap(ui: React.ReactNode) {
@@ -14,9 +15,9 @@ function wrap(ui: React.ReactNode) {
   );
 }
 
-describe("splitCardWhy (C1)", () => {
+describe("formatCardContent (C1 / Slice 6)", () => {
   it("splits main line and optional WHY insight", () => {
-    const res = splitCardWhy(
+    const res = formatCardContent(
       "Offer the 14-day pilot first.\nWHY: Lowers buyer friction while keeping urgency.",
     );
     expect(res.main).toBe("Offer the 14-day pilot first.");
@@ -24,18 +25,19 @@ describe("splitCardWhy (C1)", () => {
   });
 
   it("returns null why when absent", () => {
-    const res = splitCardWhy("Ask what their launch date is.");
+    const res = formatCardContent("Ask what their launch date is.");
     expect(res.main).toBe("Ask what their launch date is.");
     expect(res.why).toBeNull();
   });
 
-  it("hides WHY behind a collapsed toggle on CardStack until tapped", async () => {
+  it("suppresses WHY during live calls and shows WHY behind a collapsed toggle after call", async () => {
     const hero: CardView = {
       id: "c1",
       callId: "call-1",
       turnKey: "t1",
       type: "answer",
       source: "ai",
+      presentation: "say",
       label: null,
       text: "Offer the 14-day pilot first.\nWHY: Lowers buyer friction.",
       done: true,
@@ -45,8 +47,12 @@ describe("splitCardWhy (C1)", () => {
       chunks: { 0: "Offer the 14-day pilot first.\nWHY: Lowers buyer friction." },
       doneSeq: 0,
     };
-    await render(wrap(<CardStack cards={[hero]} wide={false} listening={false} />));
+    const view = await render(wrap(<CardStack cards={[hero]} wide={false} listening />));
     expect(screen.getByTestId("hero-card")).toHaveTextContent(/Offer the 14-day pilot first\./);
+    expect(screen.queryByTestId("hero-why-toggle-c1")).toBeNull();
+    expect(screen.queryByTestId("hero-why-body-c1")).toBeNull();
+
+    await view.rerender(wrap(<CardStack cards={[hero]} wide={false} listening={false} />));
     expect(screen.queryByTestId("hero-why-body-c1")).toBeNull();
     await fireEvent.press(screen.getByTestId("hero-why-toggle-c1"));
     expect(screen.getByTestId("hero-why-body-c1")).toHaveTextContent(/Lowers buyer friction\./);

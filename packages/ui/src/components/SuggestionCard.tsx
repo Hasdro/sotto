@@ -19,6 +19,8 @@ import { Text } from "./Text.tsx";
 
 /** Mirrors the card protocol's `source` (packages/shared card.ts). */
 export type SuggestionSource = "playbook" | "ai" | "backup" | "holding";
+/** Mirrors the card protocol's `presentation` (packages/shared card.ts). */
+export type SuggestionPresentation = "say" | "tip" | "warning" | "holding";
 
 export type SuggestionCardStrings = {
   /** e.g. "Answer", "Ask next". */
@@ -40,6 +42,10 @@ export type SuggestionCardProps = {
   done: boolean;
   /** The worker's label (already localised). Wins over the built-in notice text. */
   label?: string | null;
+  /** Live call mode (Slice 6): shows crisp suggestion text only on normal cards. */
+  live?: boolean;
+  /** Live presentation mode ("say" | "tip" | "warning" | "holding"). */
+  presentation?: SuggestionPresentation | null;
   variant?: "hero" | "compact";
   /** Hero only: the larger type size used from the wide breakpoint up. */
   wide?: boolean;
@@ -84,6 +90,8 @@ export function SuggestionCard({
   text,
   done,
   label,
+  live = false,
+  presentation,
   variant = "hero",
   wide = false,
   strings,
@@ -94,13 +102,29 @@ export function SuggestionCard({
 }: SuggestionCardProps) {
   const theme = useTheme();
   const direction = useDirection();
-  const c = theme.card[type];
-  const holding = type === "holding" || source === "holding";
-  const notice = noticeFor(source, label, strings.notInPlaybook);
+  const effectivePresentation: SuggestionPresentation =
+    presentation ??
+    (type === "warning" ? "warning" : type === "holding" || source === "holding" ? "holding" : "say");
+  const holding =
+    type === "holding" || source === "holding" || effectivePresentation === "holding";
+  const warning = !holding && (type === "warning" || effectivePresentation === "warning");
+  const isTip = !holding && !warning && effectivePresentation === "tip";
+  const visualKind: CardKind = warning ? "warning" : holding ? "holding" : type;
+  const c = theme.card[visualKind];
+  const suppressLiveChrome = live && !holding && !warning;
+  const notice = suppressLiveChrome
+    ? null
+    : live && warning
+      ? (label ?? null)
+      : noticeFor(source, label, strings.notInPlaybook);
   // The visible line: the worker's label, else the short built-in notice (R2).
-  const shown = noticeFor(source, label, strings.notInPlaybookShort ?? strings.notInPlaybook);
-  const sourceLine = notice || holding ? null : strings.source;
-  const glyph = direction === "rtl" ? (GLYPH_RTL[type] ?? GLYPH[type]) : GLYPH[type];
+  const shown = suppressLiveChrome
+    ? null
+    : live && warning
+      ? (label ?? null)
+      : noticeFor(source, label, strings.notInPlaybookShort ?? strings.notInPlaybook);
+  const sourceLine = live || notice || holding ? null : strings.source;
+  const glyph = direction === "rtl" ? (GLYPH_RTL[visualKind] ?? GLYPH[visualKind]) : GLYPH[visualKind];
   const id = (part: string) => (testID ? `${testID}-${part}` : undefined);
   const a11yLabel = [strings.type, notice, text, done ? null : strings.streaming]
     .filter(Boolean)
@@ -117,10 +141,15 @@ export function SuggestionCard({
           { backgroundColor: theme.color.background, borderColor: theme.color.border },
           holding
             ? { borderColor: c.accent, borderStyle: "dashed", borderStartWidth: sizes.stroke }
-            : { borderStartColor: c.accent },
+            : { borderStartColor: isTip ? theme.color.signal : c.accent },
         ]}
       >
-        <Disc glyph={glyph} fill={c.accent} ink={c.fill} size={sizes.iconSm} />
+        <Disc
+          glyph={glyph}
+          fill={isTip ? theme.color.signal : c.accent}
+          ink={isTip ? theme.color.onPrimary : c.fill}
+          size={sizes.iconSm}
+        />
         <View style={styles.compactBody}>
           <Text
             variant="cardCompact"
@@ -129,7 +158,7 @@ export function SuggestionCard({
           >
             {text}
           </Text>
-          {labelled ? (
+          {labelled && !live ? (
             <Text variant="label" tone="muted" testID={id("kind")}>
               <Text variant="label" weight="semibold" tone="muted">
                 {strings.type}
@@ -146,6 +175,10 @@ export function SuggestionCard({
     );
   }
 
+  const heroFill = isTip ? theme.color.signalFill : c.heroFill;
+  const heroText = isTip ? theme.color.onSignalFill : c.heroText;
+  const heroMuted = isTip ? theme.color.onSignalFill : c.heroMuted;
+
   return (
     <View
       testID={testID}
@@ -154,24 +187,32 @@ export function SuggestionCard({
       aria-busy={!done}
       style={[
         styles.hero,
-        { backgroundColor: c.heroFill },
+        { backgroundColor: heroFill },
+        isTip
+          ? {
+              borderColor: theme.color.border,
+              borderWidth: 1,
+              borderStartWidth: sizes.bar,
+              borderStartColor: theme.color.signal,
+            }
+          : null,
         holding
           ? { borderColor: c.accent, borderStyle: "dashed", borderWidth: sizes.stroke }
           : null,
       ]}
     >
       <View testID={id("meta")} style={styles.meta}>
-        <Disc glyph={glyph} fill={c.heroText} ink={c.heroFill} size={sizes.iconMd} />
+        <Disc glyph={glyph} fill={heroText} ink={heroFill} size={sizes.iconMd} />
       </View>
       <Text
         testID={id("text")}
         variant={wide ? "cardWide" : "card"}
         weight="medium"
-        color={c.heroText}
+        color={heroText}
       >
         {text}
         {done ? null : (
-          <Text variant={wide ? "cardWide" : "card"} color={c.heroMuted} testID="card-caret">
+          <Text variant={wide ? "cardWide" : "card"} color={heroMuted} testID="card-caret">
             {" ▍"}
           </Text>
         )}
@@ -190,7 +231,7 @@ export function SuggestionCard({
         </View>
       ) : null}
       {sourceLine ? (
-        <Text testID={id("source")} variant="label" weight="medium" color={c.heroMuted}>
+        <Text testID={id("source")} variant="label" weight="medium" color={heroMuted}>
           {sourceLine}
         </Text>
       ) : null}

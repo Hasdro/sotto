@@ -302,3 +302,151 @@ describe("noticeFor", () => {
     expect(noticeFor("backup", "", "n")).toBe("n");
   });
 });
+
+describe("SuggestionCard live minimal mode (Slice 6)", () => {
+  it("suppresses R2 notice and source footer when live=true on normal AI/playbook cards", async () => {
+    const view = await render(
+      <SuggestionCard
+        live
+        presentation="say"
+        type="answer"
+        source="ai"
+        text="Offer the annual plan with onboarding included."
+        done
+        strings={strings}
+        testID="c"
+      />,
+    );
+    expect(
+      screen.getByText("Offer the annual plan with onboarding included."),
+    ).toBeOnTheScreen();
+    expect(screen.queryByTestId("c-notice")).toBeNull();
+    expect(screen.queryByTestId("c-source")).toBeNull();
+    expect(screen.queryByText(strings.notInPlaybook)).toBeNull();
+    expect(screen.getByTestId("c")).toHaveProp(
+      "accessibilityLabel",
+      "Answer. Offer the annual plan with onboarding included.",
+    );
+
+    await view.rerender(
+      <SuggestionCard
+        live
+        presentation="say"
+        type="answer"
+        source="playbook"
+        text="From playbook line."
+        done
+        strings={strings}
+        testID="c"
+      />,
+    );
+    expect(screen.queryByTestId("c-source")).toBeNull();
+    expect(screen.queryByText(strings.source)).toBeNull();
+  });
+
+  it("renders tip presentation with calm signalFill tint in light and dark", async () => {
+    const view = await render(
+      <UIProvider scheme="light">
+        <SuggestionCard
+          live
+          presentation="tip"
+          type="question"
+          source="ai"
+          text="[Tip: Ask who signs off on security.]"
+          done
+          strings={strings}
+          testID="c"
+        />
+      </UIProvider>,
+    );
+    expect(screen.getByTestId("c")).toHaveStyle({
+      backgroundColor: themes.light.color.signalFill,
+      borderStartColor: themes.light.color.signal,
+    });
+    expect(screen.getByTestId("c-text")).toHaveStyle({
+      color: themes.light.color.onSignalFill,
+    });
+    expect(screen.queryByTestId("c-notice")).toBeNull();
+
+    await view.rerender(
+      <UIProvider scheme="dark">
+        <SuggestionCard
+          live
+          presentation="tip"
+          type="question"
+          source="ai"
+          text="[Tip: Ask who signs off on security.]"
+          done
+          strings={strings}
+          testID="c"
+        />
+      </UIProvider>,
+    );
+    expect(screen.getByTestId("c")).toHaveStyle({
+      backgroundColor: themes.dark.color.signalFill,
+      borderStartColor: themes.dark.color.signal,
+    });
+    expect(screen.getByTestId("c-text")).toHaveStyle({
+      color: themes.dark.color.onSignalFill,
+    });
+  });
+
+  it("keeps high-visibility red caution styling and warning label when live=true", async () => {
+    await render(
+      <SuggestionCard
+        live
+        presentation="warning"
+        type="warning"
+        source="ai"
+        label="Unverified policy caution"
+        text="Do not promise custom SLAs."
+        done
+        strings={strings}
+        testID="c"
+      />,
+    );
+    expect(screen.getByTestId("c")).toHaveStyle({
+      backgroundColor: themes.light.card.warning.heroFill,
+    });
+    expect(screen.getByTestId("c-notice")).toBeOnTheScreen();
+    expect(screen.getByText("Unverified policy caution")).toBeOnTheScreen();
+  });
+
+  it("keeps dashed holding outline when live=true", async () => {
+    await render(
+      <SuggestionCard
+        live
+        presentation="holding"
+        type="holding"
+        source="holding"
+        text="Let me confirm."
+        done
+        strings={strings}
+        testID="c"
+      />,
+    );
+    expect(screen.getByTestId("c")).toHaveStyle({
+      borderStyle: "dashed",
+      borderColor: themes.light.card.holding.accent,
+    });
+  });
+
+  it("suppresses R2 notice in live compact mode (e.g. /mini) on non-warning cards", async () => {
+    await render(
+      <SuggestionCard
+        live
+        variant="compact"
+        expanded
+        presentation="say"
+        type="answer"
+        source="ai"
+        text="Clean compact line."
+        done
+        strings={strings}
+        testID="c"
+      />,
+    );
+    expect(screen.getByText("Clean compact line.")).toBeOnTheScreen();
+    expect(screen.queryByText(strings.notInPlaybook)).toBeNull();
+  });
+});

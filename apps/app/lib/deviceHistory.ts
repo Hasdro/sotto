@@ -6,6 +6,7 @@
  * Calls belong to one account (T-022): the key names the company and the user, and signing out
  * clears them, so the next person on a shared computer never sees another account's customers.
  */
+import type { CardPresentation } from "@sotto/shared";
 import { Platform } from "react-native";
 
 export type DeviceEntry =
@@ -14,6 +15,7 @@ export type DeviceEntry =
       kind: "card";
       type: string;
       source: string;
+      presentation?: CardPresentation | null;
       text: string;
       at_ms: number;
       /** The live card's id, so a rating in History matches one given during the call. */

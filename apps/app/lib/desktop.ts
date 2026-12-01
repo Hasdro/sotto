@@ -1,3 +1,5 @@
+import type { CardPresentation } from "@sotto/shared";
+
 /**
  * The desktop app's bridge (apps/desktop/preload.cjs): which call app is on the microphone, the
  * keyboard shortcuts, and the floating mini window. Null in the browser and on phones.
@@ -7,6 +9,7 @@ export type Shortcut = "listen" | "copy" | "mini";
 export type MiniCard = {
   type: string;
   source: string;
+  presentation?: CardPresentation | null;
   label: string | null;
   text: string;
   done: boolean;

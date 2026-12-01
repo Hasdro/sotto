@@ -2,7 +2,13 @@
  * Calls made on this Sotto server (D-020) or this device (D-022): `/api/calls`. In the local demo
  * they are shown above the sample calls; a real account shows only its own (T-024).
  */
-import { CARD_TYPES as CARD_TYPE_LIST, type CardSource, type CardType } from "@sotto/shared";
+import {
+  CARD_PRESENTATIONS,
+  CARD_TYPES as CARD_TYPE_LIST,
+  type CardPresentation,
+  type CardSource,
+  type CardType,
+} from "@sotto/shared";
 import { useEffect, useState } from "react";
 import { isCallSource } from "../../lib/callSource";
 import { api } from "../../lib/server";
@@ -30,6 +36,7 @@ type Entry =
       kind: "card";
       type: CardType;
       source: CardSource;
+      presentation?: CardPresentation | null;
       text: string;
       at_ms?: number;
       id?: string;
@@ -40,6 +47,7 @@ export type ServerCallDetail = ServerCallSummary & { transcript: Entry[] };
 
 const CARD_TYPES = new Set<string>(CARD_TYPE_LIST);
 const SOURCES = new Set<string>(["playbook", "ai", "backup", "holding"]);
+const PRESENTATIONS = new Set<string>(CARD_PRESENTATIONS);
 
 export function toPastCall(call: ServerCallSummary | ServerCallDetail): PastCall {
   const end = call.ended_at ?? call.started_at;
@@ -52,6 +60,9 @@ export function toPastCall(call: ServerCallSummary | ServerCallDetail): PastCall
       cards.push({
         type: e.type,
         source: e.source,
+        ...(e.presentation && PRESENTATIONS.has(e.presentation)
+          ? { presentation: e.presentation }
+          : {}),
         text: e.text,
         atMs: e.at_ms ?? 0,
         ...(typeof e.id === "string" && e.id ? { id: e.id } : {}),

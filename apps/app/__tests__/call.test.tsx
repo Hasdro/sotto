@@ -145,9 +145,7 @@ describe("in-call screen", () => {
     ]);
     await view.rerender(<CallView session={session(done)} mock={false} />);
     expect(announce).toHaveBeenCalledTimes(1);
-    expect(announce).toHaveBeenCalledWith(
-      "Answer. Not in playbook — check before promising. Offer a viewing today.",
-    );
+    expect(announce).toHaveBeenCalledWith("Answer. Offer a viewing today.");
     await view.rerender(<CallView session={session(done)} mock={false} />);
     expect(announce).toHaveBeenCalledTimes(1);
   });
@@ -317,17 +315,17 @@ describe("in-call screen", () => {
     expect(screen.queryByText(/after the customer stopped/)).toBeNull();
   });
 
-  it("an AI card carries the R2 notice", async () => {
+  it("a live AI card suppresses the R2 notice and source chrome (Slice 6)", async () => {
     const st = stateFrom([
       hello,
       { type: "call_started", call_id: CALL },
       card({ source: "ai", done: true }),
     ]);
     await render(<CallView session={session(st)} mock={false} />);
-    // UX-12: one short line under the sentence (R2); screen readers hear the full notice.
-    expect(screen.getByText("Not in playbook — check first")).toBeOnTheScreen();
-    expect(screen.getByTestId("hero-card").props.accessibilityLabel).toContain(
-      "Not in playbook — check before promising",
+    expect(screen.queryByText("Not in playbook — check first")).toBeNull();
+    expect(screen.queryByText("Not in playbook — check before promising")).toBeNull();
+    expect(screen.getByTestId("hero-card").props.accessibilityLabel).toBe(
+      "Answer. Offer a viewing",
     );
   });
 
