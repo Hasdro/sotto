@@ -2,10 +2,10 @@
 
 ## Resume Checkpoint
 - **INTEGRATION_BRANCH:** `phase9/zero-nonsense-intelligence`
-- **LAST_COMPLETED_SLICE:** `Wave 1A — Backend & Owner Control (merged into phase9/zero-nonsense-intelligence; tenancy-guardian PASS WITH NOTES + security-auditor PASS + code-reviewer APPROVE)`
-- **OPEN_WORKTREES:** `Launching Wave 1B (Prompts & Python Pipeline Parity)`
-- **VERIFIED_CHECKS:** `pnpm gen` synced; `mypy` 283 files 0 errors; `ruff` 281 files clean; `biome` owner JS/HTML/CSS clean; `check-boundaries.sh` ok; `owner-platform-stubs.mjs` ok (`stubs_ok 7 10`); `pytest tests/cloud/` 583 passed (1 remaining cross-stream check `test_the_app_reads_the_same_catalog_file` waits on Wave 2 `apps/app/features/flags/catalog.ts`); `supabase test db` local-only (384 pgTAP assertions verified statically, no Docker/Postgres)
-- **NEXT_RESUME_ACTION:** Complete Wave 1B (`phase9/zni-wave1-prompts-py`), review (`latency-guardian` + `code-reviewer`) & merge, then execute Wave 1C (`phase9/zni-wave1-ts-engine`).
+- **LAST_COMPLETED_SLICE:** `Wave 1B — Prompts & Python Pipeline Parity (merged into phase9/zero-nonsense-intelligence; latency-guardian PASS WITH NOTES + code-reviewer APPROVE)`
+- **OPEN_WORKTREES:** `Launching Wave 1C (Client TS Engine)`
+- **VERIFIED_CHECKS:** `pnpm gen` synced (`bundle.json` regenerated); `pnpm replay --all` PASS (`p50=649 ms`, `p95=1093 ms <= 1500 ms`, `Expectations: PASS`, `R4=0`, `Quality: 100%/4.65`, `R2 drill: PASS p95=1260 ms`, `D-096: PASS`); worker pytest `1062 passed` (only `test_the_app_reads_the_same_catalog_file` waits on Wave 2 `apps/app/features/flags/catalog.ts`), `check_coverage.py` `90.40%` total (`pipeline/ 95.85%`, `router/ 97.13%`, `adapters/ 92.24%`), `mypy` 288 files 0 errors, `ruff` + `check-boundaries.sh` ok; `supabase test db` local-only
+- **NEXT_RESUME_ACTION:** Complete Wave 1C (`phase9/zni-wave1-ts-engine`), review (`latency-guardian` + `test-engineer` + `code-reviewer`) & merge, then execute Wave 2 (`phase9/zni-wave2-ui`).
 
 ---
 
@@ -35,15 +35,15 @@
 - [x] Merged into `phase9/zero-nonsense-intelligence`
 
 ### Child B — Prompts & Python Pipeline Parity (Slice 4 + Slice 5 PY)
-**Branch:** `phase9/zni-wave1-prompts-py` | **Status:** `[ ] pending Wave 0`
-- [ ] Remove silent appends (`crm_brief`, `learned_instructions`) in `sotto_worker/pipeline/session.py`; update `prompts/` + `prompt_check.py` allowlists
-- [ ] Upgrade `seed/prompts/`: `suggest.md` (`---turn---` prefix-cache split + consultative discipline + EN/AR dialect/tech terms + 4 verdicts + untrusted boundaries), `call_state.md` v2, `policy_watch.md`, `context_merge.md`, `company_dna_draft.md`, `intelligence_extract.md`, `review.md`, `followup.md`
-- [ ] Python `verdict.py` (strict 4-verdict parser, malformed->`SKIP`, org `engine_config.verdicts`, `presentation` on `seq==0`), `<recent_cards>` window
-- [ ] Python `adapters/llm/` cache-hit & usage telemetry (`cached_tokens`, `cache_read_input_tokens`)
-- [ ] Python Slice 5 parity: `audio.py` configurable bilingual VAD + sticky `"auto"` language confidence, `playbook/index.py` AR search normalization + contextual bypass gate (`>= 0.72` + `faq` + non-objection + non-repeat), concurrent pending turn abort (`writer is None`), 2-stage fail-safe `policy_watch.py`, per-provider RPM/TPM quota governor (`router/`)
-- [ ] Python pipeline + adapter + seed tests (`>= 90%` coverage) + `mypy` + `ruff`
-- [ ] Specialist Reviews before merge: `latency-guardian` + `code-reviewer`
-- [ ] Merged into `phase9/zero-nonsense-intelligence`
+**Branch:** `phase9/zni-wave1-prompts-py` | **Status:** `[x] merged`
+- [x] Remove silent appends (`crm_brief`, `learned_instructions`) in `sotto_worker/pipeline/session.py`; update `prompts/registry.py`, `contracts.py` (`context_merge`), `seed/models/default.yaml`, and `prompt_check.py` live allowlist
+- [x] Upgrade `seed/prompts/`: `suggest.md` v6 (`---turn---` prefix-cache split + consultative discipline + EN/AR dialect/tech terms + 4 verdicts + untrusted boundaries), `call_state.md` v2, `policy_watch.md`, `context_merge.md`, `company_dna_draft.md`, `intelligence_extract.md`, `review.md`, `followup.md`
+- [x] Python `verdict.py` (strict 4-verdict parser, malformed->`SKIP`, org `engine_config.verdicts`, `presentation` on `seq==0`), `<recent_cards>` window (`split_why` stripped)
+- [x] Python `adapters/llm/` cache-hit & usage telemetry (`cached_tokens`, `cache_read_input_tokens`, cached `_supports_stream_options` fallback on `OpenAILLM`)
+- [x] Python Slice 5 parity: `audio.py` + `calls.py` configurable bilingual VAD & ellipsis `mid_thought` + sticky `"auto"` language confidence, `playbook/index.py` AR search normalization + contextual bypass gate (`>= 0.72` + `faq` + non-objection + non-repeat + `"say"` allowed), concurrent pending turn abort (`writer is None and not holding_sent`), 2-stage fail-safe `policy_watch.py` (with AR surface keywords & `TURN_MARKER` strip), per-provider RPM/TPM quota governor (`router/quota.py` per-request handle reconciliation)
+- [x] `pnpm replay --all` PASS (`p50=649 ms`, `p95=1093 ms`, `Expectations: PASS`, `R2 drill p95=1260 ms`) + `1062` pytest + `check_coverage.py` (`90.40%` overall, `pipeline/ 95.85%`, `router/ 97.13%`, `adapters/ 92.24%`) + `mypy` + `ruff`
+- [x] Specialist Reviews passed: `latency-guardian` (`PASS WITH NOTES`), `code-reviewer` (`APPROVE`); `pnpm gen` (`bundle.json`) & `prompt_check`/`preview_prompt` cross-stream syncs applied
+- [x] Merged into `phase9/zero-nonsense-intelligence`
 
 ### Child C — Client TS Engine (Slice 3 engine + Slice 4/5/7 TS Engine)
 **Branch:** `phase9/zni-wave1-ts-engine` | **Status:** `[ ] pending Wave 0`

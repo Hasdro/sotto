@@ -2466,7 +2466,11 @@ def preview_prompt(
             vars_map["company.call_goal"] = goal_val
 
         eff_cfg = store.effective_engine_config(company_id, routing=seed.routing)
-        allowed_v = [v.upper() for v, enabled in eff_cfg["verdicts"].items() if enabled]
+        allowed_v = [
+            v.upper()
+            for v, enabled in eff_cfg["verdicts"].items()
+            if enabled and v != "agent_policy_watch"
+        ]
         vars_map["call.allowed_verdicts"] = ", ".join(allowed_v) if allowed_v else "SKIP"
     elif addendum_override is not None and mode_override == "addendum":
         addendum_used = _strip_prompt_delimiters(str(addendum_override))
