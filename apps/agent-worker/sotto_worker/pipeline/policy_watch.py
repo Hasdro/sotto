@@ -24,8 +24,8 @@ from sotto_worker.cloud.obs.log import log_event
 from sotto_worker.company import CompanyProfile
 from sotto_worker.contracts import LLMRequest, Message
 from sotto_worker.pipeline.verdict import WARNING, enforce_word_limit
-from sotto_worker.playbook.index import normalize_search_token, tokens
-from sotto_worker.prompts import PromptContext, PromptRegistry, split_turn
+from sotto_worker.playbook.index import AR_STOPWORDS, normalize_ar_text, tokens
+from sotto_worker.prompts import TURN_MARKER, PromptContext, PromptRegistry, split_turn
 from sotto_worker.protocol import CardMessage, CardTiming
 from sotto_worker.router import CompanyRouting, ModelRouter, RouteResult
 from sotto_worker.telemetry import CardTimingRecord
@@ -41,10 +41,6 @@ _VERIFIED_WARNING_LABELS: dict[str, str] = {
     "ar": "تنبيه سياسة",
 }
 
-_AR_TASHKEEL = re.compile(r"[\u064b-\u065f\u0670\u0640]")
-_AR_NORM = str.maketrans(
-    {"أ": "\u0627", "إ": "\u0627", "آ": "\u0627", "ى": "\u064a", "ة": "\u0647"}
-)
 _BULLET_PREFIX = re.compile(r"^[\s\-*•\d.)]+")
 _RULE_PHRASE_PREFIX = re.compile(
     r"^(?:never|do\s+not|don't|must\s+not|cannot|can't)\s+"
@@ -59,7 +55,7 @@ _PCT_IN_TEXT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|percent|بالمئة|با�
 _COMMITMENT_RE = re.compile(
     r"\b(?:guarantee|guaranteed|promise|promised|assure|assured|definitely|100%|"
     r"will\s+waive|waive|discount|free|refund|sla|credits?|royalt(?:y|ies)|yield)\b"
-    r"|أضمن|اضمن|أوعد|اوعد|بالتأكيد|خصم|مجاني|استرداد|عائد|ضمان",
+    r"|أضمن|اضمن|أوعد|اوعد|وعد|وعود|نعد|تعد|تعهد|مضمون|بالتأكيد|خصم|مجاني|استرداد|عائد|ضمان",
     re.IGNORECASE,
 )
 _META_STOPWORDS = frozenset(
@@ -95,7 +91,7 @@ _META_STOPWORDS = frozenset(
 
 
 def _norm_text(text: str) -> str:
-    return " ".join(_AR_TASHKEEL.sub("", text).translate(_AR_NORM).lower().split())
+    return " ".join(normalize_ar_text(text).lower().split())
 
 
 @dataclass(frozen=True)
@@ -151,12 +147,12 @@ def compile_policy_rules(never_promise_rules: str, pricing_terms_bounds: str) ->
             for tok in tokens(raw)
             if len(tok) >= 2 and tok not in _META_STOPWORDS and not tok.isdigit()
         ]
-        # Preserve original un-stemmed AR tokens too if normalization trimmed short prefixes.
+        # Preserve un-stemmed AR surface forms (e.g. وعود / الوعود) so prefix-trimmed forms match.
         for raw_w in re.findall(r"[\u0600-\u06ff]+", raw):
-            norm_w = normalize_search_token(raw_w)
+            norm_w = normalize_ar_text(raw_w)
             if (
-                norm_w
-                and len(norm_w) >= 2
+                len(norm_w) >= 2
+                and norm_w not in AR_STOPWORDS
                 and norm_w not in _META_STOPWORDS
                 and norm_w not in kw_tokens
             ):
@@ -181,7 +177,7 @@ def scan_stage1(agent_text: str, rules: Sequence[PolicyRule]) -> PolicyRule | No
     if not rules or not agent_text.strip():
         return None
     norm = _norm_text(agent_text)
-    agent_tokens = set(tokens(agent_text))
+    agent_tokens = set(tokens(agent_text)) | set(re.findall(r"[\u0600-\u06ff]+", norm))
     has_commit = bool(_COMMITMENT_RE.search(agent_text))
     percents = [float(m) for m in _PCT_IN_TEXT_RE.findall(agent_text)]
 
@@ -366,14 +362,17 @@ class AgentPolicyWatcher:
         result: RouteResult,
     ) -> tuple[Literal["safe", "warning", "malformed"], str]:
         async def _call() -> str:
+            def _clean(value: str) -> str:
+                return value.replace(TURN_MARKER, " ")
+
             rendered = self._prompts.render(
                 "policy_watch",
                 PromptContext(company_id=self._company.company_id),
                 {
-                    "company.dna": self._company.dna or self._company.context or "(none)",
-                    "policy.rule": matched.raw_rule,
-                    "transcript.last_60s": transcript_last_60s or "(none)",
-                    "turn.text": agent_text,
+                    "company.dna": _clean(self._company.dna or self._company.context or "(none)"),
+                    "policy.rule": _clean(matched.raw_rule),
+                    "transcript.last_60s": _clean(transcript_last_60s or "(none)"),
+                    "turn.text": _clean(agent_text),
                 },
             )
             system, user = split_turn(rendered.text)

@@ -170,6 +170,16 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower().replace("'", "")).strip("-")
 
 
+def strip_ar_tashkeel(text: str) -> str:
+    """Strip Arabic diacritics (tashkeel and tatweel) without altering base letters."""
+    return _AR_TASHKEEL.sub("", text)
+
+
+def normalize_ar_text(text: str) -> str:
+    """Normalize Arabic diacritics and letter variants (alef, alef maksura, teh marbuta)."""
+    return _AR_TASHKEEL.sub("", text).translate(_AR_CHAR_NORM)
+
+
 def normalize_search_token(token: str) -> str:
     """Normalize a single token for search matching only (never alters displayed text)."""
     if not token:
@@ -181,7 +191,7 @@ def normalize_search_token(token: str) -> str:
         if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
             word = word[:-1]
         return "" if word in STOPWORDS else word
-    word = _AR_TASHKEEL.sub("", token).translate(_AR_CHAR_NORM)
+    word = normalize_ar_text(token)
     if not word or word in AR_STOPWORDS:
         return ""
     if word.startswith("و") and len(word) - 1 >= 3:

@@ -21,6 +21,7 @@ from sotto_worker.adapters.factory import make_stt
 from sotto_worker.adapters.stt.base import STTError
 from sotto_worker.clock import Clock
 from sotto_worker.contracts import STTAdapter, STTOptions, TranscriptEvent
+from sotto_worker.playbook.index import strip_ar_tashkeel
 from sotto_worker.router import StageRoute
 
 SAMPLE_RATE = 16000
@@ -39,8 +40,8 @@ TAIL_WAIT_MS = 400
 # out when no further final arrives within it.
 SETTLE_MS = 150
 # Text that does not end a sentence yet ("…for the two bedroom") is likely to get its tail as a
-# separate final: wait the longer tail window for it.
-SENTENCE_END = re.compile(r"[.?!؟]\s*$")
+# separate final: wait the longer tail window for it. Exclude ellipses (".." / "...").
+SENTENCE_END = re.compile(r"(?:(?<!\.)\.|[?!؟])\s*$")
 TRAILING_OPEN_PUNCT = re.compile(r"(?:\.\.\.|[,،—\u2013:;\-…])\s*$")
 # T-011 (step toward the end-of-turn model): words that almost never end a sentence. When the
 # text so far ends with one, the customer is mid-thought: keep the turn open this much longer
@@ -357,12 +358,14 @@ class CustomerAudio:
 def mid_thought(text: str) -> bool:
     """True when the utterance ends mid-clause (trailing open punctuation or EN/AR connector)."""
     stripped = text.strip()
-    if not stripped or SENTENCE_END.search(stripped):
+    if not stripped:
         return False
     if TRAILING_OPEN_PUNCT.search(stripped):
         return True
+    if SENTENCE_END.search(stripped):
+        return False
     words = re.findall(r"[a-z']+|[\u0600-\u06ff]+", stripped.lower())
     if not words:
         return False
-    last = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", words[-1])
+    last = strip_ar_tashkeel(words[-1])
     return last in CONTINUATION_WORDS or last in AR_CONTINUATION_WORDS

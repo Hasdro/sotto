@@ -31,6 +31,7 @@ from sotto_worker.pipeline.verdict import (
     Presentation,
     VerdictParser,
     presentation_for_kind,
+    split_why,
 )
 from sotto_worker.playbook import PlaybookIndex
 from sotto_worker.playbook.index import (
@@ -193,8 +194,12 @@ class _CardWriter:
         await self._s.on_card(card)
         if done:
             full_text = "".join(self._chunks).strip()
-            if self._type != "holding" and full_text:
-                self._s._record_recent_card(self._presentation, full_text, topic_id=self._topic_id)
+            main_text, _ = split_why(full_text)
+            single_line = " ".join(main_text.split())
+            if self._type != "holding" and single_line:
+                self._s._record_recent_card(
+                    self._presentation, single_line, topic_id=self._topic_id
+                )
             self._record(now)
 
     def _first_token_ms(self, now: int) -> int:
@@ -236,10 +241,9 @@ class _CardWriter:
 @dataclass
 class _PendingTurnHandle:
     turn_id: str
-    t0_ms: int
-    started_ms: int
     task: asyncio.Task[None] | None = None
     writer: _CardWriter | None = None
+    holding_sent: bool = False
     aborted: bool = False
 
 
@@ -328,7 +332,7 @@ class CallSession:
         self._style_memory = list(style_memory) if style_memory is not None else None
         self._game_plan = game_plan
         self._context_brief = context_brief
-        self._call_state_enabled = call_state_enabled
+        self._base_call_state_enabled = call_state_enabled
         self.verdict_cuts = 0
         self.verdict_strips = 0
         self._call_state = CallStateUpdater(
@@ -348,6 +352,14 @@ class CallSession:
             prompts=prompts,
             clock=clock,
         )
+
+    def _context_source_enabled(self, key: str) -> bool:
+        sources = self.company.engine_config.get("context_sources") or {}
+        return bool(sources.get(key, True))
+
+    @property
+    def _call_state_enabled(self) -> bool:
+        return self._base_call_state_enabled and self._context_source_enabled("call_state")
 
     def _load_style_memory_once(self) -> list[str]:
         if self._style_memory is not None:
@@ -371,7 +383,7 @@ class CallSession:
         """Call start: open model connections and pre-load style memory / game plan off-loop."""
         if self._style_memory is None:
             await asyncio.to_thread(self._load_style_memory_once)
-        if self._game_plan is None:
+        if self._context_source_enabled("game_plan") and self._game_plan is None:
             await asyncio.to_thread(self._load_game_plan_once)
         await self._router.warm("suggest", self._routing)
 
@@ -386,10 +398,12 @@ class CallSession:
         cleaned = _URL_RE.sub(" ", customer_text)
         ar_tokens = re.findall(r"[\u0600-\u06ff]+", cleaned)
         en_tokens = re.findall(r"[A-Za-z]+", cleaned)
+        treat_caps_as_acronym = bool(ar_tokens) or self._sticky_language == "ar"
         strong_en = [
             w
             for w in en_tokens
-            if w.lower() not in _TECH_LOANWORDS and not (w.isupper() and 2 <= len(w) <= 6)
+            if w.lower() not in _TECH_LOANWORDS
+            and not (treat_caps_as_acronym and w.isupper() and 2 <= len(w) <= 6)
         ]
         ar_count = len(ar_tokens)
         en_count = len(strong_en)
@@ -466,7 +480,7 @@ class CallSession:
             and prev.task is not None
             and not prev.task.done()
             and prev.writer is None
-            and max(t0_ms - prev.t0_ms, now_ms - prev.started_ms) >= 20
+            and not prev.holding_sent
         ):
             prev.aborted = True
             prev.task.cancel()
@@ -478,7 +492,7 @@ class CallSession:
             stt_final_ms=max(now_ms - t0_ms, 0),
             language=self.language_for(event.text),
         )
-        handle = _PendingTurnHandle(turn_id=turn.turn_id, t0_ms=t0_ms, started_ms=now_ms)
+        handle = _PendingTurnHandle(turn_id=turn.turn_id)
         task = asyncio.create_task(self._run_turn(turn, handle))
         handle.task = task
         self._active_pending = handle
@@ -519,41 +533,45 @@ class CallSession:
                 return
             card_type = CARD_FOR[turn.kind]
             started = self.clock.now_ms()
-            # One scan per turn: contextual bypass gate sends only fresh, non-objection FAQs >= 0.72
-            # straight to the agent; everything else passes top NEAR_ENTRIES to suggest.
-            top = self._playbook.ranked(turn.event.text, NEAR_ENTRIES)
-            turn.lookup_ms = self.clock.now_ms() - started
-            turn.nearest = [h for h in top if h.score > 0]
-            recent_topics = {c.topic_id for c in self._recent_cards if c.topic_id}
-            top_hit = top[0] if top else None
-            recent_texts = {c.text.strip().casefold() for c in self._recent_cards}
-            already_covered = (
-                top_hit is not None
-                and top_hit.entry.short_answer.strip().casefold() in recent_texts
-            )
-            if (
-                top_hit is not None
-                and not already_covered
-                and can_bypass_to_playbook(
-                    top_hit, turn_kind=turn.kind, recent_topics=recent_topics
+            if self._context_source_enabled("playbook"):
+                # Contextual bypass gate sends only fresh, non-objection FAQs >= 0.72 straight to
+                # the agent when `say` is allowed; everything else passes top NEAR_ENTRIES.
+                top = self._playbook.ranked(turn.event.text, NEAR_ENTRIES)
+                turn.lookup_ms = self.clock.now_ms() - started
+                turn.nearest = [h for h in top if h.score > 0]
+                recent_topics = {c.topic_id for c in self._recent_cards if c.topic_id}
+                top_hit = top[0] if top else None
+                recent_texts = {c.text.strip().casefold() for c in self._recent_cards}
+                already_covered = (
+                    top_hit is not None
+                    and top_hit.entry.short_answer.strip().casefold() in recent_texts
                 )
-            ):
-                hit_type: CardType = "answer" if turn.kind == "statement" else card_type
-                writer = _CardWriter(
-                    self,
-                    card_type=hit_type,
-                    source="playbook",
-                    label=None,
-                    turn=turn,
-                    presentation="say",
-                    topic_id=top_hit.entry.id,
-                )
-                if handle is not None:
-                    handle.writer = writer
-                await writer.delta(top_hit.entry.short_answer, done=True)
-                return
+                if (
+                    "say" in self._allowed_verdicts()
+                    and top_hit is not None
+                    and not already_covered
+                    and can_bypass_to_playbook(
+                        top_hit, turn_kind=turn.kind, recent_topics=recent_topics
+                    )
+                ):
+                    hit_type: CardType = "answer" if turn.kind == "statement" else card_type
+                    writer = _CardWriter(
+                        self,
+                        card_type=hit_type,
+                        source="playbook",
+                        label=None,
+                        turn=turn,
+                        presentation="say",
+                        topic_id=top_hit.entry.id,
+                    )
+                    if handle is not None:
+                        handle.writer = writer
+                    await writer.delta(top_hit.entry.short_answer, done=True)
+                    return
             if not self.company.ai_answers_allowed:
                 if needs_answer(turn.kind):
+                    if handle is not None:
+                        handle.holding_sent = True
                     await self._holding(turn)
                     await self._escalate(turn)
                 return
@@ -579,6 +597,21 @@ class CallSession:
                 call_id=self.call_id,
                 allowed_verdicts=allowed,
             )
+
+            async def _emit(chunk_text: str) -> None:
+                nonlocal writer
+                effective_type: CardType = "warning" if parser.kind == "warning" else card_type
+                if writer is None:
+                    writer = self._ai_writer(
+                        turn,
+                        effective_type,
+                        result,
+                        presentation=presentation_for_kind(parser.kind),
+                    )
+                    if handle is not None:
+                        handle.writer = writer
+                await writer.delta(chunk_text)
+
             request = self._request(turn)
             stream = self._router.stream(
                 "suggest", request, company=self._routing, t0_ms=turn.t0_ms, result=result
@@ -591,32 +624,10 @@ class CallSession:
                     if parser.verdict == "skip":
                         return "skip"
                     if text:
-                        effective_type: CardType = (
-                            "warning" if parser.kind == "warning" else card_type
-                        )
-                        if writer is None:
-                            writer = self._ai_writer(
-                                turn,
-                                effective_type,
-                                result,
-                                presentation=presentation_for_kind(parser.kind),
-                            )
-                            if handle is not None:
-                                handle.writer = writer
-                        await writer.delta(text)
+                        await _emit(text)
             tail = parser.finish()
             if tail:
-                effective_type = "warning" if parser.kind == "warning" else card_type
-                if writer is None:
-                    writer = self._ai_writer(
-                        turn,
-                        effective_type,
-                        result,
-                        presentation=presentation_for_kind(parser.kind),
-                    )
-                    if handle is not None:
-                        handle.writer = writer
-                await writer.delta(tail)
+                await _emit(tail)
             self.verdict_cuts += parser.cuts
             self.verdict_strips += parser.strips
             if writer is None:
@@ -633,8 +644,10 @@ class CallSession:
             first_wait = self.holding_at_ms if asked else self.late_answer_until_ms
             finished = await self._wait(task, until_ms=turn.t0_ms + first_wait)
             if not finished and writer is None and asked:
-                await self._holding(turn)
+                if handle is not None:
+                    handle.holding_sent = True
                 holding_sent = True
+                await self._holding(turn)
                 finished = await self._wait(task, until_ms=turn.t0_ms + self.late_answer_until_ms)
             if not finished and writer is not None:  # an answer is streaming: give it a hard cap
                 finished = await self._wait(task, until_ms=turn.t0_ms + self.answer_hard_limit_ms)
@@ -652,6 +665,8 @@ class CallSession:
             await writer.delta("", done=True)  # close what the agent is reading; never retract
         if outcome == "no_answer" and needs_answer(turn.kind):
             if writer is None and not holding_sent:
+                if handle is not None:
+                    handle.holding_sent = True
                 await self._holding(turn)
             await self._escalate(turn)
 
@@ -754,13 +769,19 @@ class CallSession:
         def _clean(value: str) -> str:
             return value.replace(TURN_MARKER, " ")
 
-        playbook_text = _clean(match_text(turn.nearest))
+        use_playbook = self._context_source_enabled("playbook")
+        use_dna = self._context_source_enabled("company_dna")
+        use_game_plan = self._context_source_enabled("game_plan")
+        use_call_state = self._context_source_enabled("call_state")
+        playbook_text = _clean(match_text(turn.nearest)) if use_playbook else ""
         memory_rules = self._load_style_memory_once()
-        game_plan = _clean(self._load_game_plan_once())
+        game_plan = _clean(self._load_game_plan_once()) if use_game_plan else ""
         tone_value = (
             f"{self.agent_tone} — {self._how_we_talk}" if self._how_we_talk else self.agent_tone
         )
-        dna_text = _clean(self.company.dna or self.company.context or "(none)")
+        dna_text = (
+            _clean(self.company.dna or self.company.context or "(none)") if use_dna else "(none)"
+        )
         addendum_text = _clean(self._company_addendum_for(self.prompts_key) or "(none)")
         allowed = self._allowed_verdicts()
         variables = {
@@ -769,14 +790,20 @@ class CallSession:
             "company.override_prompt": addendum_text,
             "company.tone": _clean(self.company.tone),
             "company.call_goal": _clean(self.company.call_goal),
-            "company.context": _clean(self.company.context or self.company.dna or "(none)"),
+            "company.context": (
+                _clean(self.company.context or self.company.dna or "(none)")
+                if use_dna
+                else "(none)"
+            ),
             "agent.tone": _clean(tone_value),
             "tone.banned": _clean(", ".join(self._banned_phrases[:50]) or "(none)"),
             "agent.style_memory": _clean("\n".join(f"- {r}" for r in memory_rules) or "(none)"),
             "call.game_plan": game_plan or "(none)",
             "call.context_brief": _clean(self._context_brief or "(none)"),
             "call.allowed_verdicts": ", ".join(v.upper() for v in allowed),
-            "call.state": _clean(self._call_state.current or "(none yet)"),
+            "call.state": (
+                _clean(self._call_state.current or "(none yet)") if use_call_state else "(none yet)"
+            ),
             "playbook.match": playbook_text or "(none)",
             "call.recent_cards": _clean(self._recent_cards_text()),
             "transcript.last_60s": _clean(self._context(turn.event.end_ms)),

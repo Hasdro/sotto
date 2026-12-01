@@ -68,6 +68,10 @@ def _words(text: str) -> list[str]:
     return [w for w in text.strip().split() if w]
 
 
+def _is_ident_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
 def strip_banned_opener(
     text: str, banned: Iterable[str] = DEFAULT_BANNED_OPENERS
 ) -> tuple[str, bool]:
@@ -277,8 +281,9 @@ class VerdictParser:
             self._body_buf = cleaned
             self._opener_resolved = True
 
-        candidate = self._body_buf
-        candidate = candidate.rstrip("\r\n") if final else _WHY_TAIL_RE.sub("", candidate)
+        candidate = _WHY_TAIL_RE.sub("", self._body_buf)
+        if final:
+            candidate = candidate.rstrip("\r\n")
 
         tokens = _words(candidate)
         if len(tokens) > self._max_words:
@@ -307,14 +312,14 @@ class VerdictParser:
         head = self._buffer.lstrip()
         head_upper = head.upper()
         if head_upper.startswith(NO_ANSWER) and (
-            len(head_upper) == len(NO_ANSWER) or not head_upper[len(NO_ANSWER)].isalnum()
+            len(head_upper) == len(NO_ANSWER) or not _is_ident_char(head_upper[len(NO_ANSWER)])
         ):
             self._resolve_no_answer()
             return ""
         if (
             head_upper.startswith(SKIP)
             and len(head_upper) > len(SKIP)
-            and not head_upper[len(SKIP)].isalnum()
+            and not _is_ident_char(head_upper[len(SKIP)])
         ):
             self._resolve_skip()
             return ""
@@ -355,7 +360,7 @@ class VerdictParser:
                 self._resolve_no_answer()
                 return ""
             if head_upper == SKIP or (
-                head_upper.startswith(SKIP) and not head_upper[len(SKIP)].isalnum()
+                head_upper.startswith(SKIP) and not _is_ident_char(head_upper[len(SKIP)])
             ):
                 self._resolve_skip()
                 return ""

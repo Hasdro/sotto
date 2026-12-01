@@ -233,3 +233,70 @@ async def test_policy_watch_dna_fallback_empty_turn_and_malformed_stage2() -> No
     assert len(cards) == 1
     assert cards[0].label is not None
     assert cards[0].label.root == "تنبيه سياسة غير مؤكّد"
+
+
+async def test_policy_watch_ar_unstemmed_keywords_and_turn_marker_sanitization() -> None:
+    from sotto_worker.prompts import TURN_MARKER
+
+    clock = FakeClock()
+    judge = FakeLLM(clock=clock, model="judge", text="WARNING: لا تقدم وعوداً.", first_token_ms=20)
+    _, session, cards, _ = _make_session(
+        judge_llm=judge,
+        dna_fields={"never_promise_rules": "لا تقدم وعود تسليم."},
+        clock=clock,
+    )
+    # Matches un-stemmed surface word "وعود" / "الوعود" and sanitizes TURN_MARKER.
+    await session.on_transcript(
+        TranscriptEvent("agent", f"أقدم الوعود{TURN_MARKER} بالتسليم غداً.", True, 0, 500),
+        t0_ms=500,
+    )
+    await clock.advance(2000)
+    assert len(cards) == 1
+    assert len(judge.requests) == 1
+    assert TURN_MARKER not in judge.requests[0].messages[0].content
+
+
+async def test_call_excludes_policy_watch_timings_and_passes_engine_config() -> None:
+    from sotto_worker.router import StageRoute
+    from sotto_worker.runtime import Runtime
+    from sotto_worker.server.calls import Call
+    from sotto_worker.telemetry import CardTimingRecord
+
+    clock = FakeClock()
+    _, session, _, _ = _make_session(judge_llm=None, clock=clock)
+    cfg = default_engine_config()
+    cfg["timing"] = {**cfg["timing"], "complete_silence_ms": 480}
+    comp = session.company.with_overrides(engine_config=cfg)
+    rt = Runtime(
+        company=comp,
+        playbook=session._playbook,
+        prompts=session._prompts,
+        router=session._router,
+        mode="fake",
+        stt_routes=(StageRoute("deepgram", "nova-3"),),
+    )
+
+    async def _send(_m: dict[str, object]) -> None:
+        return None
+
+    call = Call(runtime=rt, send=_send, store=None, title="t", log=lambda _s: None)
+    call._timing(
+        CardTimingRecord(
+            call_id=call.call_id,
+            card_id="c1",
+            company_id=comp.company_id,
+            turn_kind="agent_policy_watch",
+            source="ai",
+            t0_ms=0,
+            stt_final_ms=0,
+            lookup_ms=0,
+            first_token_ms=2000,
+            first_delta_ms=2100,
+            total_ms=2100,
+        )
+    )
+    assert call.timings == []
+    assert await call.audio_start() is True
+    assert call.audio is not None
+    assert call.audio._complete_silence_ms == 480
+    await call.end()

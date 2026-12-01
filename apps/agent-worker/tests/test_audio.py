@@ -161,3 +161,14 @@ async def test_customer_audio_uses_engine_config_vad_thresholds() -> None:
     await asyncio.sleep(0.05)
     await audio.stop()
     assert turns == ["أبي الباقة عشان"]
+
+
+def test_mid_thought_treats_ellipsis_as_open_thought_not_sentence_end() -> None:
+    from sotto_worker.server.audio import SENTENCE_END
+
+    assert SENTENCE_END.search("We are ready.") is not None
+    assert SENTENCE_END.search("We want to look at...") is None
+    assert SENTENCE_END.search("Wait..") is None
+    assert mid_thought("We want to look at...") is True
+    assert mid_thought("Wait...") is True
+    assert mid_thought("We are ready.") is False

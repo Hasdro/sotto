@@ -105,3 +105,10 @@ def test_verdict_parser_streaming_why_and_finish_edge_cases() -> None:
     p_noban = VerdictParser(banned=())
     assert p_noban.feed("TIP: Pause now.") == "Pause now."
     assert p_noban.presentation == "tip"
+
+    # Underscore-prefixed lookalikes do not match SKIP / NO_SAFE_ANSWER boundaries.
+    assert feed_all(["SKIP_OTHER"]) == ("skip", None, "")
+    assert feed_all(["NO_SAFE_ANSWER_V2"]) == ("skip", None, "")
+
+    # Trailing incomplete "\nWHY" without colon is stripped on final flush.
+    assert feed_all(["SAY: Confirmed.\nWHY"]) == ("answer", "say", "Confirmed.")
