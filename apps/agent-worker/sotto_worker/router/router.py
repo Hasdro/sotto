@@ -18,6 +18,16 @@ from typing import Any, Literal
 from sotto_worker.clock import Clock
 from sotto_worker.contracts import LIVE_STAGES, LLMAdapter, LLMChunk, LLMRequest, Stage
 from sotto_worker.router.config import BACKUP_STAGE, CompanyRouting, RoutingConfig, StageRoute
+from sotto_worker.router.quota import (
+    PriorityClass,
+    QuotaGovernor,
+    QuotaShedError,
+    default_priority_for_stage,
+    estimate_request_tokens,
+    extract_retry_after_ms,
+    is_rate_limit_error,
+    provider_key_for,
+)
 
 # First-token budget per live stage (ARCHITECTURE §4). A model whose last golden-set benchmark
 # is slower may not serve the stage (R6).
@@ -81,10 +91,17 @@ class _Circuit:
 
 
 class ModelRouter:
-    def __init__(self, config: RoutingConfig, factory: AdapterFactory, clock: Clock) -> None:
+    def __init__(
+        self,
+        config: RoutingConfig,
+        factory: AdapterFactory,
+        clock: Clock,
+        quota: QuotaGovernor | None = None,
+    ) -> None:
         self._config = config
         self._factory = factory
         self._clock = clock
+        self.quota = quota or QuotaGovernor(clock)
         self._adapters: dict[tuple[str, str, str | None, str | None], LLMAdapter] = {}
         self._circuits: dict[tuple[str, str, str, str | None, str | None], _Circuit] = {}
 
@@ -144,14 +161,18 @@ class ModelRouter:
         company: CompanyRouting,
         t0_ms: int,
         result: RouteResult | None = None,
+        priority: PriorityClass | None = None,
     ) -> AsyncGenerator[LLMChunk, None]:
         result = result if result is not None else RouteResult()
+        eff_priority: PriorityClass = priority or default_priority_for_stage(stage)
         primary_route = self.resolve(stage, company)
         backup_stage = self._backup_stage(stage, company)
         primary_circuit = self._circuit(company, primary_route)
         queue: asyncio.Queue[tuple[Source, LLMChunk | BaseException | None]] = asyncio.Queue()
         tasks: dict[Source, asyncio.Task[None]] = {}
         failed: set[Source] = set()
+        estimated_by_source: dict[Source, int] = {}
+        route_by_source: dict[Source, StageRoute] = {}
 
         def request_for(which: Stage) -> LLMRequest:
             # Each model runs with its own route's settings, not the primary's (T-019).
@@ -166,6 +187,14 @@ class ModelRouter:
             )
 
         async def pump(source: Source, adapter: LLMAdapter, which: Stage) -> None:
+            route_used = self.resolve(which, company)
+            q_key = provider_key_for(route_used)
+            est = estimate_request_tokens(
+                req, max_tokens=int(route_used.settings.get("max_tokens", req.max_tokens))
+            )
+            estimated_by_source[source] = est
+            route_by_source[source] = route_used
+            self.quota.record_request(q_key, est_tokens=est)
             try:
                 async for chunk in adapter.stream(request_for(which)):
                     await queue.put((source, chunk))
@@ -173,6 +202,8 @@ class ModelRouter:
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # reported through the queue; the race decides what to do
+                if is_rate_limit_error(err):
+                    self.quota.record_429(q_key, retry_after_ms=extract_retry_after_ms(err))
                 await queue.put((source, err))
 
         def start(source: Source, which: Stage) -> None:
@@ -183,6 +214,15 @@ class ModelRouter:
         def start_backup(reason: Literal["timeout", "error", "circuit_open"]) -> None:
             if backup_stage is None or "backup" in tasks:
                 return
+            b_route = self.resolve(backup_stage, company)
+            b_est = estimate_request_tokens(
+                req, max_tokens=int(b_route.settings.get("max_tokens", req.max_tokens))
+            )
+            b_decision = self.quota.allow(
+                provider_key_for(b_route), priority=eff_priority, est_tokens=b_est
+            )
+            if not b_decision.allowed:
+                return
             try:
                 adapter = self.adapter_for(backup_stage, company)
             except ModelFailsR1:
@@ -190,7 +230,20 @@ class ModelRouter:
             result.fallback_reason = result.fallback_reason or reason
             tasks["backup"] = asyncio.create_task(pump("backup", adapter, backup_stage))
 
-        if primary_circuit.is_open() and backup_stage is not None:
+        p_est = estimate_request_tokens(
+            req, max_tokens=int(primary_route.settings.get("max_tokens", req.max_tokens))
+        )
+        p_decision = self.quota.allow(
+            provider_key_for(primary_route), priority=eff_priority, est_tokens=p_est
+        )
+        if not p_decision.allowed:
+            if eff_priority == "P0_LIVE" and backup_stage is not None:
+                start_backup("circuit_open")
+                if "backup" not in tasks:
+                    raise QuotaShedError(f"{stage}: {p_decision.reason}")
+            else:
+                raise QuotaShedError(f"{stage}: {p_decision.reason}")
+        elif primary_circuit.is_open() and backup_stage is not None:
             start_backup("circuit_open")
         else:
             start("primary", stage)
@@ -262,6 +315,12 @@ class ModelRouter:
                     result.cached_tokens = item.usage.cached_tokens
                     result.cache_read_input_tokens = item.usage.cache_read_input_tokens
                     result.cache_creation_input_tokens = item.usage.cache_creation_input_tokens
+                    if source in route_by_source:
+                        self.quota.record_actual_usage(
+                            provider_key_for(route_by_source[source]),
+                            estimated_tokens=estimated_by_source.get(source, 0),
+                            actual_tokens=item.usage.prompt_tokens + item.usage.completion_tokens,
+                        )
                 yield item
         finally:
             if getter is not None:

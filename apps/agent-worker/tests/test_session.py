@@ -116,14 +116,33 @@ def make(
 
 async def test_playbook_hit_streams_the_short_answer_without_a_model() -> None:
     h = make()
-    await h.say("customer", "Another company quoted us 20% less.", at_ms=1000)
+    # Qualifying FAQ >= 0.72, non-objection, not yet in recent_cards -> bypasses LLM.
+    await h.say("customer", "How much is a two-bedroom apartment?", at_ms=1000)
     [(card_id, source, text)] = h.texts()
     assert source == "playbook"
-    assert text.startswith("Fair point. What does their quote include?")
-    assert h.cards[0].type == "objection"
+    assert text.startswith("Two-bedroom apartments start from 1.9 million dirhams")
+    assert h.cards[0].type == "answer"
+    assert h.cards[0].presentation == "say"
     assert h.cards[-1].done
     assert h.primary.requests == []
     assert h.first_delta_ms(card_id) <= 150
+
+
+async def test_contextual_bypass_gate_blocks_objections_and_repeats() -> None:
+    h = make(primary_text="SAY: Let's compare service charges line by line.")
+    # Objections NEVER bypass statically to playbook even when text matches closely.
+    await h.say("customer", "Another company quoted us 20% less.", at_ms=1000)
+    [(_, source, text)] = h.texts()
+    assert source == "ai"
+    assert text == "Let's compare service charges line by line."
+    assert "Another company quoted us less." in h.primary.requests[0].messages[0].content
+
+    # First FAQ hit bypasses to playbook; second identical FAQ in <recent_cards> routes to suggest.
+    await h.say("customer", "How much is a two-bedroom apartment?", at_ms=9000)
+    assert h.texts()[-1][1] == "playbook"
+    h.primary._text = "SAY: Starting from 1.9M AED depending on view."
+    await h.say("customer", "How much is a two-bedroom apartment?", at_ms=17000)
+    assert h.texts()[-1][1] == "ai"
 
 
 async def test_no_playbook_match_gives_a_labelled_ai_card() -> None:
@@ -476,3 +495,100 @@ async def test_card_timing_records_usage_and_cache_hit_ratio() -> None:
     assert rec.cache_read_input_tokens == 300
     assert rec.cache_creation_input_tokens == 50
     assert rec.cache_hit_ratio == pytest.approx(0.75)
+
+
+async def test_sticky_auto_language_ignores_english_tech_loanwords_in_arabic_call() -> None:
+    h = make(primary_text="SAY: نعم ندعم التكامل.", card_language="auto")
+    await h.say("customer", "مرحبا، نبحث عن نظام مبيعات لفريقنا.", at_ms=1000)
+    assert "Target language: Arabic" in h.primary.requests[-1].messages[0].content
+
+    # Mixed Arabic + English tech terms stays Arabic.
+    await h.say("customer", "هل يدعم الربط مع CRM و API و cloud؟", at_ms=9000)
+    assert "Target language: Arabic" in h.primary.requests[-1].messages[0].content
+
+    # Isolated loanword-only turn inside an Arabic call NEVER flips to English.
+    await h.say("customer", "CRM API cloud ERP?", at_ms=17000)
+    assert "Target language: Arabic" in h.primary.requests[-1].messages[0].content
+
+
+async def test_pending_turn_aborts_when_new_turn_arrives_before_first_delta() -> None:
+    h = make(primary_text="SAY: Answer for turn B.", primary_ms=400)
+    await h.clock.advance(1000)
+    t1 = TranscriptEvent(
+        speaker="customer",
+        text="Do you allow pets in the building?",
+        final=True,
+        start_ms=0,
+        end_ms=900,
+    )
+    t2 = TranscriptEvent(
+        speaker="customer", text="Is there a school nearby?", final=True, start_ms=950, end_ms=1100
+    )
+    await h.session.on_transcript(t1, t0_ms=900)
+    await h.clock.advance(200)  # Turn 1 still waiting on LLM (writer is None)
+    await h.session.on_transcript(t2, t0_ms=1100)
+    await h.clock.advance(6000)
+
+    # Turn 1 was aborted cleanly before streaming; only Turn 2 produces a card.
+    assert [text for _, _, text in h.texts()] == ["Answer for turn B."]
+    assert h.escalations == []
+
+
+async def test_already_streaming_turn_finishes_naturally_when_new_turn_arrives() -> None:
+    h = make(primary_text="SAY: First streaming card words.", primary_ms=100)
+    h.primary._chunk_ms = 80
+    await h.clock.advance(1000)
+    t1 = TranscriptEvent(
+        speaker="customer",
+        text="Do you allow pets in the building?",
+        final=True,
+        start_ms=0,
+        end_ms=900,
+    )
+    await h.session.on_transcript(t1, t0_ms=900)
+    await h.clock.advance(250)  # Turn 1 has already emitted deltas (writer is not None)
+    assert any(c.seq == 0 for c in h.cards)
+
+    h.primary._text = "SAY: Second card."
+    t2 = TranscriptEvent(
+        speaker="customer", text="Is there a school nearby?", final=True, start_ms=1000, end_ms=1250
+    )
+    await h.session.on_transcript(t2, t0_ms=1250)
+    await h.clock.advance(6000)
+
+    texts = [text for _, _, text in h.texts()]
+    assert len(texts) == 2
+    assert texts[0] == "First streaming card words."
+    assert texts[1] == "Second card."
+
+
+async def test_session_language_switching_tail_flush_and_memory_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sotto_worker.cloud.memory import api as memory_api
+
+    h = make(primary_text="SAY: Sure", card_language="auto")
+    # Short unpunctuated streamed response flushes only on finish() (tail branch).
+    h.primary._chunk_ms = 5
+    await h.say("customer", "Is there a gym?", at_ms=1000)
+    assert any(text == "Sure" for _, _, text in h.texts())
+
+    # Sticky auto transitions when sustained opposite-script sentences outweigh prior score.
+    assert h.session.language_for("...") == "en"
+    assert h.session.language_for("مرحبا نبحث عن شقة مناسبة للاستثمار اليوم") == "ar"
+    assert (
+        h.session.language_for("We really want detailed contract options tomorrow please") == "en"
+    )
+    assert h.session.language_for("نريد تفاصيل خطة الدفع الكاملة اليوم من فضلك") == "ar"
+
+    # Style-memory loader handles store lookup failure without crashing warm().
+    monkeypatch.setattr(memory_api, "_default_store", object())
+
+    def _boom(*_a: object, **_kw: object) -> list[str]:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(memory_api, "get_style_memory", _boom)
+    h2 = make(primary_text="SAY: Ok.")
+    h2.session.user_id = "user-1"
+    await h2.session.warm()
+    assert h2.session._style_memory == []

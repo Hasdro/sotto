@@ -24,6 +24,7 @@ from sotto_worker.cloud.memory import api as memory_api
 from sotto_worker.company import CompanyProfile
 from sotto_worker.contracts import LLMRequest, Message, TranscriptEvent
 from sotto_worker.pipeline.call_state import CallStateUpdater
+from sotto_worker.pipeline.policy_watch import AgentPolicyWatcher
 from sotto_worker.pipeline.trigger import TurnKind, classify, needs_answer
 from sotto_worker.pipeline.verdict import (
     DEFAULT_BANNED_OPENERS,
@@ -32,7 +33,12 @@ from sotto_worker.pipeline.verdict import (
     presentation_for_kind,
 )
 from sotto_worker.playbook import PlaybookIndex
-from sotto_worker.playbook.index import CONFIDENT, NEAR_ENTRIES, PlaybookHit, match_text
+from sotto_worker.playbook.index import (
+    NEAR_ENTRIES,
+    PlaybookHit,
+    can_bypass_to_playbook,
+    match_text,
+)
 from sotto_worker.prompts import TURN_MARKER, PromptContext, PromptRegistry, split_turn
 from sotto_worker.protocol import CardMessage, CardTiming
 from sotto_worker.room import EchoGate
@@ -46,6 +52,41 @@ CONTEXT_WINDOW_MS = 60_000
 RECENT_CARDS_WINDOW = 3
 SUGGEST_VERDICT_KEYS = ("skip", "say", "tip", "warning", "no_safe_answer")
 LANGUAGE_NAME = {"en": "English", "ar": "Arabic"}
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_TECH_LOANWORDS = frozenset(
+    {
+        "crm",
+        "api",
+        "erp",
+        "cloud",
+        "saas",
+        "sla",
+        "ai",
+        "ui",
+        "ux",
+        "sdk",
+        "sso",
+        "vpn",
+        "http",
+        "https",
+        "url",
+        "pdf",
+        "json",
+        "sql",
+        "sip",
+        "voip",
+        "sms",
+        "otp",
+        "roi",
+        "kpi",
+        "b2b",
+        "b2c",
+        "zoho",
+        "zoom",
+        "whatsapp",
+        "excel",
+    }
+)
 
 CardType = Literal["answer", "question", "objection", "signal", "warning", "holding"]
 
@@ -193,6 +234,16 @@ class _CardWriter:
 
 
 @dataclass
+class _PendingTurnHandle:
+    turn_id: str
+    t0_ms: int
+    started_ms: int
+    task: asyncio.Task[None] | None = None
+    writer: _CardWriter | None = None
+    aborted: bool = False
+
+
+@dataclass
 class _Turn:
     turn_id: str
     event: TranscriptEvent
@@ -248,6 +299,10 @@ class CallSession:
         self._routing = company.routing()
         self._events: list[TranscriptEvent] = []
         self._tasks: set[asyncio.Task[None]] = set()
+        self._active_pending: _PendingTurnHandle | None = None
+        self._sticky_language: str | None = None
+        self._ar_lang_score = 0.0
+        self._en_lang_score = 0.0
         self._escalated: set[str] = set()
         self._recent_cards: deque[_RecentCard] = deque(maxlen=RECENT_CARDS_WINDOW)
         timing_cfg = dict(company.engine_config.get("timing") or {})
@@ -285,6 +340,14 @@ class CallSession:
             clock=clock,
             on_update=on_call_state,
         )
+        self._policy_watch = AgentPolicyWatcher(
+            call_id=call_id,
+            company=company,
+            router=router,
+            routing=self._routing,
+            prompts=prompts,
+            clock=clock,
+        )
 
     def _load_style_memory_once(self) -> list[str]:
         if self._style_memory is not None:
@@ -316,6 +379,46 @@ class CallSession:
         """Agent voice activity (VAD; text only when agent context is on), for echo gating."""
         self.echo_gate.agent_voice(start_ms, end_ms, text)
 
+    def language_for(self, customer_text: str) -> str:
+        """Sticky per-session language confidence for `auto` mode (immune to single loanwords)."""
+        if self.company.card_language in ("en", "ar"):
+            return self.company.card_language
+        cleaned = _URL_RE.sub(" ", customer_text)
+        ar_tokens = re.findall(r"[\u0600-\u06ff]+", cleaned)
+        en_tokens = re.findall(r"[A-Za-z]+", cleaned)
+        strong_en = [
+            w
+            for w in en_tokens
+            if w.lower() not in _TECH_LOANWORDS and not (w.isupper() and 2 <= len(w) <= 6)
+        ]
+        ar_count = len(ar_tokens)
+        en_count = len(strong_en)
+        self._ar_lang_score = self._ar_lang_score * 0.6 + ar_count
+        self._en_lang_score = self._en_lang_score * 0.6 + en_count
+        if self._sticky_language is None:
+            if ar_count > 0 and ar_count >= en_count:
+                self._sticky_language = "ar"
+                return "ar"
+            if en_count > 0:
+                self._sticky_language = "en"
+                return "en"
+            return "ar" if any("؀" <= ch <= "ۿ" for ch in customer_text) else "en"
+        if (
+            self._sticky_language == "ar"
+            and ar_count == 0
+            and en_count >= 2
+            and self._en_lang_score > self._ar_lang_score
+        ):
+            self._sticky_language = "en"
+        elif (
+            self._sticky_language == "en"
+            and en_count == 0
+            and ar_count >= 2
+            and self._ar_lang_score > self._en_lang_score
+        ):
+            self._sticky_language = "ar"
+        return self._sticky_language
+
     async def on_transcript(self, event: TranscriptEvent, *, t0_ms: int) -> str | None:
         """Feed a transcript event. `t0_ms` is when the speaker stopped (the R1 clock start).
         Returns the turn_id when the event starts a turn that will produce a card."""
@@ -330,18 +433,55 @@ class CallSession:
         self._events.append(event)
         if len(self._events) > 500:
             del self._events[:-500]
-        kind = classify(event)  # R4: agent speech never classifies
+        if event.speaker == "agent":
+            if self._policy_watch.is_enabled():
+                lang = (
+                    self.company.card_language
+                    if self.company.card_language in ("en", "ar")
+                    else ("ar" if any("؀" <= ch <= "ۿ" for ch in event.text) else "en")
+                )
+                stt_final_ms = max(self.clock.now_ms() - t0_ms, 0)
+                watch_task = asyncio.create_task(
+                    self._policy_watch.check_turn(
+                        event.text,
+                        transcript_last_60s=self._context(event.end_ms),
+                        t0_ms=t0_ms,
+                        stt_final_ms=stt_final_ms,
+                        language=lang,
+                        on_card=self.on_card,
+                        on_timing=self.on_timing,
+                        new_id=self.new_id,
+                    )
+                )
+                self._tasks.add(watch_task)
+                watch_task.add_done_callback(self._tasks.discard)
+            return None  # R4: agent speech never classifies or triggers normal cards
+        kind = classify(event)
         if kind is None:
             return None
+        now_ms = self.clock.now_ms()
+        prev = self._active_pending
+        if (
+            prev is not None
+            and prev.task is not None
+            and not prev.task.done()
+            and prev.writer is None
+            and max(t0_ms - prev.t0_ms, now_ms - prev.started_ms) >= 20
+        ):
+            prev.aborted = True
+            prev.task.cancel()
         turn = _Turn(
             turn_id=self.new_id(),
             event=event,
             kind=kind,
             t0_ms=t0_ms,
-            stt_final_ms=max(self.clock.now_ms() - t0_ms, 0),
-            language=self.company.language_for(event.text),
+            stt_final_ms=max(now_ms - t0_ms, 0),
+            language=self.language_for(event.text),
         )
-        task = asyncio.create_task(self._run_turn(turn))
+        handle = _PendingTurnHandle(turn_id=turn.turn_id, t0_ms=t0_ms, started_ms=now_ms)
+        task = asyncio.create_task(self._run_turn(turn, handle))
+        handle.task = task
+        self._active_pending = handle
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         # C5: async call-state rewrite after each customer turn, never on the 1.5 s card path.
@@ -373,36 +513,58 @@ class CallSession:
         while pending := [t for t in self._tasks if not t.done()]:
             await asyncio.gather(*pending, return_exceptions=True)
 
-    async def _run_turn(self, turn: _Turn) -> None:
-        card_type = CARD_FOR[turn.kind]
-        started = self.clock.now_ms()
-        # One scan per turn: a confident top entry is the card; otherwise the nearest few go to
-        # the model, which may answer from one of them (T-032).
-        top = self._playbook.ranked(turn.event.text, NEAR_ENTRIES)
-        turn.lookup_ms = self.clock.now_ms() - started
-        turn.nearest = [h for h in top if h.score > 0]
-        hit = top[0] if top and top[0].score >= CONFIDENT else None
-        if hit is not None:
-            hit_type: CardType = "answer" if turn.kind == "statement" else card_type
-            writer = _CardWriter(
-                self,
-                card_type=hit_type,
-                source="playbook",
-                label=None,
-                turn=turn,
-                presentation="say",
-                topic_id=hit.entry.id,
+    async def _run_turn(self, turn: _Turn, handle: _PendingTurnHandle | None = None) -> None:
+        try:
+            if handle is not None and handle.aborted:
+                return
+            card_type = CARD_FOR[turn.kind]
+            started = self.clock.now_ms()
+            # One scan per turn: contextual bypass gate sends only fresh, non-objection FAQs >= 0.72
+            # straight to the agent; everything else passes top NEAR_ENTRIES to suggest.
+            top = self._playbook.ranked(turn.event.text, NEAR_ENTRIES)
+            turn.lookup_ms = self.clock.now_ms() - started
+            turn.nearest = [h for h in top if h.score > 0]
+            recent_topics = {c.topic_id for c in self._recent_cards if c.topic_id}
+            top_hit = top[0] if top else None
+            recent_texts = {c.text.strip().casefold() for c in self._recent_cards}
+            already_covered = (
+                top_hit is not None
+                and top_hit.entry.short_answer.strip().casefold() in recent_texts
             )
-            await writer.delta(hit.entry.short_answer, done=True)
-            return
-        if not self.company.ai_answers_allowed:
-            if needs_answer(turn.kind):
-                await self._holding(turn)
-                await self._escalate(turn)
-            return
-        await self._ai_turn(turn, card_type)
+            if (
+                top_hit is not None
+                and not already_covered
+                and can_bypass_to_playbook(
+                    top_hit, turn_kind=turn.kind, recent_topics=recent_topics
+                )
+            ):
+                hit_type: CardType = "answer" if turn.kind == "statement" else card_type
+                writer = _CardWriter(
+                    self,
+                    card_type=hit_type,
+                    source="playbook",
+                    label=None,
+                    turn=turn,
+                    presentation="say",
+                    topic_id=top_hit.entry.id,
+                )
+                if handle is not None:
+                    handle.writer = writer
+                await writer.delta(top_hit.entry.short_answer, done=True)
+                return
+            if not self.company.ai_answers_allowed:
+                if needs_answer(turn.kind):
+                    await self._holding(turn)
+                    await self._escalate(turn)
+                return
+            await self._ai_turn(turn, card_type, handle=handle)
+        finally:
+            if handle is not None and self._active_pending is handle:
+                self._active_pending = None
 
-    async def _ai_turn(self, turn: _Turn, card_type: CardType) -> None:
+    async def _ai_turn(
+        self, turn: _Turn, card_type: CardType, *, handle: _PendingTurnHandle | None = None
+    ) -> None:
         """R2 for one turn. Whatever fails (provider, prompt, validation), the agent gets either
         a closed answer card or the holding line, and an unanswered question escalates once.
         `SKIP` or malformed output emits 0 cards, 0 holding, and 0 escalations."""
@@ -432,22 +594,28 @@ class CallSession:
                         effective_type: CardType = (
                             "warning" if parser.kind == "warning" else card_type
                         )
-                        writer = writer or self._ai_writer(
-                            turn,
-                            effective_type,
-                            result,
-                            presentation=presentation_for_kind(parser.kind),
-                        )
+                        if writer is None:
+                            writer = self._ai_writer(
+                                turn,
+                                effective_type,
+                                result,
+                                presentation=presentation_for_kind(parser.kind),
+                            )
+                            if handle is not None:
+                                handle.writer = writer
                         await writer.delta(text)
             tail = parser.finish()
             if tail:
                 effective_type = "warning" if parser.kind == "warning" else card_type
-                writer = writer or self._ai_writer(
-                    turn,
-                    effective_type,
-                    result,
-                    presentation=presentation_for_kind(parser.kind),
-                )
+                if writer is None:
+                    writer = self._ai_writer(
+                        turn,
+                        effective_type,
+                        result,
+                        presentation=presentation_for_kind(parser.kind),
+                    )
+                    if handle is not None:
+                        handle.writer = writer
                 await writer.delta(tail)
             self.verdict_cuts += parser.cuts
             self.verdict_strips += parser.strips

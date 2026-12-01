@@ -75,3 +75,33 @@ def test_allowed_verdicts_suppresses_disabled_verdicts() -> None:
         "",
     )
     assert feed_all(["SKIP"], allowed_verdicts=["say"]) == ("skip", None, "")
+
+
+def test_verdict_parser_streaming_why_and_finish_edge_cases() -> None:
+    from sotto_worker.pipeline.verdict import VerdictParser
+
+    parser = VerdictParser(banned=("Great question!",))
+    assert parser.presentation == "say"
+    # Opener stripped across chunks, capitalization triggers on next chunk, WHY streams in finish().
+    out = parser.feed("SAY: Great ")
+    out += parser.feed("question! yes indeed.")
+    out += parser.feed("\nWHY: builds rapport with too many")
+    out += parser.feed(" extra explanatory words beyond the strict maximum twelve word cap today.")
+    tail = parser.finish()
+    combined = out + tail
+    assert combined.startswith("Yes indeed.")
+    assert "\nWHY:" in combined
+    assert parser.cuts >= 1
+    assert parser.strips == 1
+
+    # NO_SAFE_ANSWER split cleanly without trailing space resolves in finish().
+    p_no = VerdictParser()
+    assert p_no.feed("NO_SAFE") == ""
+    assert p_no.feed("_ANSWER") == ""
+    assert p_no.finish() == ""
+    assert p_no.verdict == "no_answer"
+
+    # Disabled banned check and disabled WHY still resolve cleanly.
+    p_noban = VerdictParser(banned=())
+    assert p_noban.feed("TIP: Pause now.") == "Pause now."
+    assert p_noban.presentation == "tip"
