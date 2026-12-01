@@ -211,60 +211,45 @@ def test_parse_candidate_and_default_bakeoff_matrix() -> None:
     seed_cfg = RoutingConfig.load(SEED / "models" / "default.yaml")
     catalog = Catalog.load(SEED / "models" / "providers.yaml")
     candidates = default_bakeoff_candidates(seed_cfg, catalog)
-    assert len(candidates) >= 2
+    assert len(candidates) == 3
     labels = [c.label for c in candidates]
     assert any("gpt-oss-20b" in lb for lb in labels)
     assert any("gemini-2.5-flash" in lb for lb in labels)
+    assert any("gpt-oss-120b" in lb for lb in labels)
+    c120 = next(c for c in candidates if "gpt-oss-120b" in c.label)
+    assert c120.route.first_token_ms == seed_cfg.stages["suggest"].first_token_ms
+    assert c120.route.settings.get("max_tokens") == seed_cfg.stages["suggest"].settings.get(
+        "max_tokens"
+    )
+    assert c120.route.settings.get("temperature") == seed_cfg.stages["suggest"].settings.get(
+        "temperature"
+    )
 
     parsed = parse_candidate("gemini:gemini-2.5-flash:reasoning_effort=none", catalog, seed_cfg)
     assert parsed.route.model == "gemini-2.5-flash"
     assert parsed.route.settings["reasoning_effort"] == "none"
+    assert parsed.route.first_token_ms == seed_cfg.stages["suggest"].first_token_ms
 
     parsed_default = parse_candidate("default", catalog, seed_cfg)
     assert parsed_default.route == seed_cfg.stages["suggest"]
+    parsed_backup = parse_candidate("backup", catalog, seed_cfg)
+    assert parsed_backup.route == seed_cfg.stages["suggest_backup"]
+
+    for bad, msg in (
+        ("badformat", "invalid candidate"),
+        ("unknown_vendor:model", "unknown LLM vendor"),
+        ("groq:model:missing_eq", "invalid setting"),
+    ):
+        with pytest.raises(ValueError, match=msg):
+            parse_candidate(bad, catalog, seed_cfg)
 
 
 async def test_live_bakeoff_compares_multiple_candidates_with_mock_adapters() -> None:
-    selected_ids = {
-        "price-objection",
-        "small-talk-skip",
-        "arabic-mixed-tech",
-        "policy-guard-and-no-safe-answer",
-    }
-    calls = [c for c in load_all(DEMO / "calls") if c.id in selected_ids]
+    calls = load_all(DEMO / "calls")
+    assert len(calls) == 8
     seed_cfg = RoutingConfig.load(SEED / "models" / "default.yaml")
-    candidates = [
-        CandidateSpec(
-            label="groq/openai/gpt-oss-20b (low)",
-            route=StageRoute(
-                provider="openai_compatible",
-                model="openai/gpt-oss-20b",
-                base_url=GROQ,
-                api_key_env="GROQ_API_KEY",
-                settings={"reasoning_effort": "low"},
-            ),
-        ),
-        CandidateSpec(
-            label="gemini/gemini-2.5-flash (none)",
-            route=StageRoute(
-                provider="openai_compatible",
-                model="gemini-2.5-flash",
-                base_url=GEMINI,
-                api_key_env="GEMINI_API_KEY",
-                settings={"reasoning_effort": "none"},
-            ),
-        ),
-        CandidateSpec(
-            label="groq/openai/gpt-oss-120b (low)",
-            route=StageRoute(
-                provider="openai_compatible",
-                model="openai/gpt-oss-120b",
-                base_url=GROQ,
-                api_key_env="GROQ_API_KEY",
-                settings={"reasoning_effort": "low"},
-            ),
-        ),
-    ]
+    catalog = Catalog.load(SEED / "models" / "providers.yaml")
+    candidates = default_bakeoff_candidates(seed_cfg, catalog)
     delays = {"openai/gpt-oss-20b": 5, "gemini-2.5-flash": 20, "openai/gpt-oss-120b": 45}
 
     def factory(route: StageRoute, clock: Clock, _env: Mapping[str, str]) -> LLMAdapter:
@@ -290,13 +275,26 @@ async def test_live_bakeoff_compares_multiple_candidates_with_mock_adapters() ->
     assert "SKIP%" in table
     assert "cache%" in table
     assert "USD/call" in table
-    assert "groq/openai/gpt-oss-20b" in table
-    assert "gemini/gemini-2.5-flash" in table
+    assert "gpt-oss-20b" in table
+    assert "gemini-2.5-flash" in table
+    assert "gpt-oss-120b" in table
 
     # Missing credentials without adapter_factory skips cleanly without network calls
     skipped = await run_bakeoff(calls[:1], env={}, candidates=candidates[:1], base_config=seed_cfg)
     assert len(skipped) == 1
     assert skipped[0].skipped_reason is not None
+    skipped_summary = format_bakeoff_summary(
+        [
+            *skipped,
+            CandidateResult(
+                candidate=candidates[1],
+                report=results[1].report,
+                cost_per_call_usd=None,
+            ),
+        ]
+    )
+    assert "SKIPPED (" in skipped_summary
+    assert "n/a" in skipped_summary
 
 
 async def test_live_cli_bakeoff_mode_uses_mocked_checks_without_network(
@@ -336,3 +334,192 @@ async def test_live_cli_bakeoff_mode_uses_mocked_checks_without_network(
     out = capsys.readouterr().out
     assert "Bake-off comparison" in out
     assert "USD/call" in out
+
+
+async def test_live_replay_isolates_shared_stage_models_and_closes_pooled_clients() -> None:
+    """Shared model IDs across suggest/call_state and backup/quality_judge must not collide."""
+    shared_suggest = StageRoute(
+        provider="openai_compatible",
+        model="openai/gpt-oss-20b",
+        base_url=GROQ,
+        api_key_env="GROQ_API_KEY",
+        first_token_ms=25,
+    )
+    shared_call_state = StageRoute(
+        provider="openai_compatible",
+        model="openai/gpt-oss-20b",
+        base_url=GROQ,
+        api_key_env="GROQ_API_KEY",
+    )
+    shared_backup = StageRoute(
+        provider="openai_compatible",
+        model="gemini-2.5-flash",
+        base_url=GEMINI,
+        api_key_env="GEMINI_API_KEY",
+        first_token_ms=100,
+    )
+    shared_judge = StageRoute(
+        provider="openai_compatible",
+        model="gemini-2.5-flash",
+        base_url=GEMINI,
+        api_key_env="GEMINI_API_KEY",
+    )
+    cfg = RoutingConfig(
+        stages={
+            "suggest": shared_suggest,
+            "suggest_backup": shared_backup,
+            "call_state": shared_call_state,
+            "quality_judge": shared_judge,
+        }
+    )
+
+    class _CloseTracker:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    class _PooledFakeAdapter(_MockCandidateLLM):
+        def __init__(self, route: StageRoute, clock: Clock, delay_ms: int) -> None:
+            super().__init__(route, clock, delay_ms)
+            self._client = _CloseTracker()
+
+    created: list[_PooledFakeAdapter] = []
+
+    def factory(route: StageRoute, clock: Clock, _env: Mapping[str, str]) -> LLMAdapter:
+        # Make suggest slower than 25ms first_token_ms so suggest_backup also races & runs
+        delay = 80 if route.model == "openai/gpt-oss-20b" else 5
+        adapter = _PooledFakeAdapter(route, clock, delay)
+        created.append(adapter)
+        return adapter
+
+    calls = {c.id: c for c in load_all(DEMO / "calls")}
+    selected = [calls["price-objection"], calls["policy-guard-and-no-safe-answer"]]
+    report = await replay_live(
+        selected,
+        env={"GROQ_API_KEY": "gk", "GEMINI_API_KEY": "mk"},
+        final_after_t0_ms=5,
+        config=cfg,
+        adapter_factory=factory,
+    )
+    assert report.passed, report.unmet_expectations
+    # Pooled across both stages & both scenarios: only 2 underlying adapters created & closed!
+    assert len(created) == 2
+    assert all(a._client.closed for a in created)
+    # Per-stage usage buckets remained isolated despite shared model IDs
+    assert report.llm_usage["suggest"][0] >= 1
+    assert report.llm_usage["call_state"][0] >= 1
+    assert report.llm_usage["suggest_backup"][0] >= 1
+    assert report.llm_usage["quality_judge"][0] == 3
+    assert report.policy_watch_verified >= 1
+    assert report.policy_watch_failsafe >= 1
+
+
+async def test_live_replay_overlapped_and_trailing_overlap_preserve_stt_final_ms() -> None:
+    calls = {c.id: c for c in load_all(DEMO / "calls")}
+    mid = calls["mid-thought-continuity"]
+    report = await replay_live([mid], env={}, final_after_t0_ms=25, force_fake=True)
+    assert report.passed
+    assert all(r.stt_final_ms >= 25 for r in report.records)
+
+    trailing = Scenario(
+        id="trailing-live-overlap",
+        title="trailing live overlap",
+        language="en",
+        lines=(
+            ScriptLine(
+                speaker="customer",
+                text="Still thinking aloud and",
+                gap_ms=400,
+                duration_ms=1000,
+                expect="ai_or_holding",
+                overlap_next_ms=5,
+            ),
+        ),
+    )
+    bad = await replay_live([trailing], env={}, final_after_t0_ms=10, force_fake=True)
+    assert bad.unmet_expectations
+    assert not bad.passed
+
+
+async def test_live_cli_validates_selected_candidate_keys_and_checks_candidate_models(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from replay import __main__ as replay_main
+    from replay.synthetic import ReplayReport
+
+    checked_models: list[tuple[str, str]] = []
+
+    async def fake_checks(
+        cfg: RoutingConfig, _env: Mapping[str, str], _client: object
+    ) -> list[ModelCheck]:
+        checked_models.clear()
+        for stage, route in cfg.stages.items():
+            checked_models.append((stage, route.model))
+        return [
+            ModelCheck(stage, route.model, "generativelanguage.googleapis.com", "ok")
+            for stage, route in cfg.stages.items()
+        ]
+
+    async def fake_run_bakeoff(
+        scenarios: list[Scenario],
+        env: Mapping[str, str],
+        candidates: list[CandidateSpec],
+        **_kw: object,
+    ) -> list[CandidateResult]:
+        return await run_bakeoff(
+            scenarios[:1],
+            env,
+            candidates,
+            final_after_t0_ms=5,
+            force_fake=True,
+        )
+
+    # 1. --candidate gemini:... succeeds with ONLY GEMINI_API_KEY (no GROQ_API_KEY needed!)
+    monkeypatch.setattr(replay_main, "check_model_ids", fake_checks)
+    monkeypatch.setattr(replay_main, "run_bakeoff", fake_run_bakeoff)
+    code = await replay_main.run_live(
+        {"GEMINI_API_KEY": "mk"},
+        candidates=["gemini:gemini-2.5-flash:reasoning_effort=none"],
+        bakeoff=True,
+    )
+    assert code == 0
+    assert ("suggest", "gemini-2.5-flash") in checked_models
+    capsys.readouterr()
+
+    # 2. Missing selected candidate key fails cleanly
+    code_no_key = await replay_main.run_live(
+        {"GROQ_API_KEY": "gk"},
+        candidates=["gemini:gemini-2.5-flash"],
+    )
+    assert code_no_key == 1
+    assert "GEMINI_API_KEY" in capsys.readouterr().out
+
+    # 3. --bakeoff with no keys at all fails cleanly
+    assert await replay_main.run_live({}, bakeoff=True) == 1
+    assert "none of the bake-off keys" in capsys.readouterr().out
+
+    # 4. Model ID check failure exits 1 before calling replay
+    async def missing_checks(
+        _cfg: RoutingConfig, _env: Mapping[str, str], _client: object
+    ) -> list[ModelCheck]:
+        return [ModelCheck("suggest", "openai/gpt-oss-20b", "api.groq.com", "missing")]
+
+    monkeypatch.setattr(replay_main, "check_model_ids", missing_checks)
+    assert await replay_main.run_live({"GROQ_API_KEY": "gk"}) == 1
+    assert "fix the model IDs above" in capsys.readouterr().out
+
+    # 5. Non-bakeoff run_live path prints LIVE replay summary
+    async def ok_checks(
+        _cfg: RoutingConfig, _env: Mapping[str, str], _client: object
+    ) -> list[ModelCheck]:
+        return [ModelCheck("suggest", "openai/gpt-oss-20b", "api.groq.com", "ok")]
+
+    async def fake_replay_live(*_args: object, **_kw: object) -> ReplayReport:
+        return ReplayReport()
+
+    monkeypatch.setattr(replay_main, "check_model_ids", ok_checks)
+    monkeypatch.setattr(replay_main, "replay_live", fake_replay_live)
+    assert await replay_main.run_live({"GROQ_API_KEY": "gk"}) == 0
+    assert "LIVE replay" in capsys.readouterr().out

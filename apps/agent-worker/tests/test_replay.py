@@ -2,6 +2,7 @@
 replay over seed/demo/calls exercises the whole pipeline on a fake clock."""
 
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -156,7 +157,7 @@ async def test_expanded_8_golden_scenarios_and_all_replay_metrics() -> None:
     # 06-long-call-state-and-no-repeat: <call_state> retention + anti-repeat
     assert report.call_state_updates >= 5
     state_text = report.final_call_states["long-call-state-and-no-repeat"]
-    assert "1.5" in state_text or "budget" in state_text.lower()
+    assert "1.5" in state_text
     assert "Nadia" in state_text
     assert report.duplicate_suppressions >= 1
     assert report.duplicate_cards == 0
@@ -203,3 +204,537 @@ async def test_quality_judge_scores_arabic_mixed_tech_cards() -> None:
     )
     assert score.passed_hard_checks is True
     assert score.coherence >= 4.0
+
+
+async def test_scenario_06_walkthrough_uses_call_state_with_zero_escalations() -> None:
+    """Line 13 suppresses duplicate; Line 14 answers via CallState (1.5M/Nadia) + 0 escalations."""
+    import uuid
+
+    from replay.synthetic import _pick
+    from sotto_worker.adapters.factory import demo_fake_text
+    from sotto_worker.adapters.llm.fake import FakeLLM
+    from sotto_worker.clock import FakeClock
+    from sotto_worker.contracts import LLMAdapter, TranscriptEvent
+    from sotto_worker.pipeline.session import CallSession, Escalation
+    from sotto_worker.protocol import CardMessage
+    from sotto_worker.router import ModelRouter, RoutingConfig, StageRoute
+    from sotto_worker.runtime import build_demo_runtime
+
+    calls = {c.id: c for c in load_all(DEMO / "calls")}
+    sc06 = calls["long-call-state-and-no-repeat"]
+    clock = FakeClock()
+    base = build_demo_runtime(clock, {}, force_fake=True)
+    adapters: dict[str, LLMAdapter] = {
+        "primary": FakeLLM(
+            clock=clock, model="primary", text=demo_fake_text, first_token_ms=120, chunk_ms=10
+        ),
+        "call_state": FakeLLM(
+            clock=clock, model="call_state", text=demo_fake_text, first_token_ms=80, chunk_ms=10
+        ),
+    }
+    router = ModelRouter(
+        RoutingConfig(
+            stages={
+                "suggest": StageRoute("fake", "primary"),
+                "call_state": StageRoute("fake", "call_state"),
+            }
+        ),
+        lambda r: _pick(adapters, r),
+        clock,
+    )
+    cards: list[CardMessage] = []
+    escs: list[Escalation] = []
+
+    async def on_card(c: CardMessage) -> None:
+        cards.append(c)
+
+    async def on_esc(e: Escalation) -> None:
+        escs.append(e)
+
+    session = CallSession(
+        call_id=str(uuid.uuid4()),
+        company=base.company,
+        router=router,
+        prompts=base.prompts,
+        playbook=base.playbook,
+        clock=clock,
+        on_card=on_card,
+        on_escalation=on_esc,
+        on_timing=lambda _r: None,
+    )
+    t = 0
+    turn_cards: list[list[CardMessage]] = []
+    for line in sc06.lines:
+        t += line.gap_ms + line.duration_ms
+        await clock.advance(max(t + 350 - clock.now_ms(), 0))
+        before = len([c for c in cards if c.seq == 0])
+        await session.on_transcript(
+            TranscriptEvent(line.speaker, line.text, True, max(t - line.duration_ms, 0), t),
+            t0_ms=t,
+        )
+        await clock.advance(6000)
+        t = clock.now_ms() - 350
+        turn_cards.append([c for c in cards if c.seq == 0][before:])
+    await session.close()
+
+    assert t > 60_000  # scrolled past initial 1.5M/Nadia window
+    assert escs == []
+    assert turn_cards[-2] == []  # Line 13: repeat service-charges suppressed
+    last_card = turn_cards[-1][0]
+    assert last_card.source in ("ai", "backup")
+    last_text = "".join(c.delta for c in cards if c.card_id == last_card.card_id)
+    assert "Nadia" in last_text
+    assert "1.5" in last_text
+
+
+async def test_scenario_07_cards_preserve_embedded_english_tech_terms() -> None:
+    import uuid
+
+    from replay.synthetic import _pick, apply_scenario_overrides
+    from sotto_worker.adapters.factory import demo_fake_text
+    from sotto_worker.adapters.llm.fake import FakeLLM
+    from sotto_worker.clock import FakeClock
+    from sotto_worker.contracts import TranscriptEvent
+    from sotto_worker.pipeline.session import CallSession
+    from sotto_worker.protocol import CardMessage
+    from sotto_worker.router import ModelRouter, RoutingConfig, StageRoute
+    from sotto_worker.runtime import build_demo_runtime
+
+    calls = {c.id: c for c in load_all(DEMO / "calls")}
+    sc07 = calls["arabic-mixed-tech"]
+    clock = FakeClock()
+    base = build_demo_runtime(clock, {}, force_fake=True)
+    company, playbook = apply_scenario_overrides(base, sc07)
+    llm = FakeLLM(clock=clock, model="m", text=demo_fake_text, first_token_ms=120, chunk_ms=10)
+    state_llm = FakeLLM(
+        clock=clock, model="call_state", text=demo_fake_text, first_token_ms=80, chunk_ms=10
+    )
+    router = ModelRouter(
+        RoutingConfig(
+            stages={
+                "suggest": StageRoute("fake", "m"),
+                "call_state": StageRoute("fake", "call_state"),
+            }
+        ),
+        lambda r: _pick({"m": llm, "call_state": state_llm}, r),
+        clock,
+    )
+    cards: list[CardMessage] = []
+
+    async def on_card(c: CardMessage) -> None:
+        cards.append(c)
+
+    session = CallSession(
+        call_id=str(uuid.uuid4()),
+        company=company,
+        router=router,
+        prompts=base.prompts,
+        playbook=playbook,
+        clock=clock,
+        on_card=on_card,
+        on_escalation=lambda _e: _noop(),
+        on_timing=lambda _r: None,
+    )
+    t = 0
+    for line in sc07.lines:
+        t += line.gap_ms + line.duration_ms
+        await clock.advance(max(t + 350 - clock.now_ms(), 0))
+        await session.on_transcript(
+            TranscriptEvent(line.speaker, line.text, True, max(t - line.duration_ms, 0), t),
+            t0_ms=t,
+        )
+        await clock.advance(6000)
+        t = clock.now_ms() - 350
+    await session.close()
+
+    all_text = "\n".join(
+        "".join(c.delta for c in cards if c.card_id == cid)
+        for cid in dict.fromkeys(c.card_id for c in cards)
+    )
+    for term in ("CRM", "API", "ERP", "cloud"):
+        assert term in all_text
+
+
+async def _noop() -> None:
+    return None
+
+
+async def test_overlapped_turn_keeps_stt_final_ms_and_flushes_trailing_overlap() -> None:
+    """Overlapped turns keep final_after_t0_ms and final-line overlap flushes cleanly."""
+    from sotto_worker.scenarios import Scenario, ScriptLine
+
+    calls = {c.id: c for c in load_all(DEMO / "calls")}
+    mid = calls["mid-thought-continuity"]
+    mid_rep = await replay_synthetic([mid], LatencyProfile(seed=42))
+    assert mid_rep.passed
+    assert all(r.stt_final_ms == 350 for r in mid_rep.records)
+
+    # Trailing line sets overlap_next_ms AND violates expectation -> flush must catch it
+    trailing = Scenario(
+        id="trailing-overlap",
+        title="trailing overlap",
+        language="en",
+        lines=(
+            ScriptLine(
+                speaker="customer",
+                text="We are still comparing options and",
+                gap_ms=500,
+                duration_ms=1500,
+                expect="ai_or_holding",
+                overlap_next_ms=5,
+            ),
+        ),
+    )
+    bad_rep = await replay_synthetic([trailing], LatencyProfile(seed=42))
+    assert bad_rep.unmet_expectations
+    assert not bad_rep.passed
+
+
+def test_scenario_load_validates_expect_and_preserves_falsy_zeros(tmp_path: Path) -> None:
+    import json
+
+    from sotto_worker.scenarios import Scenario
+
+    valid = tmp_path / "ok.json"
+    valid.write_text(
+        json.dumps(
+            {
+                "id": "z",
+                "title": "z",
+                "language": "en",
+                "lines": [
+                    {
+                        "speaker": "customer",
+                        "text": "Hello",
+                        "gap_ms": 100,
+                        "duration_ms": 500,
+                        "expect": "no_card",
+                        "expect_escalations": 0,
+                        "overlap_next_ms": 0,
+                    }
+                ],
+            }
+        )
+    )
+    sc = Scenario.load(valid)
+    assert sc.lines[0].expect_escalations == 0
+    assert sc.lines[0].overlap_next_ms == 0
+
+    for field_name in ("expect", "expect_replay"):
+        bad = tmp_path / f"bad-{field_name}.json"
+        row = {
+            "speaker": "customer",
+            "text": "Hi",
+            "gap_ms": 100,
+            "duration_ms": 500,
+            "expect": "no_card",
+            field_name: "typo_expectation",
+        }
+        bad.write_text(json.dumps({"id": "b", "title": "b", "language": "en", "lines": [row]}))
+        with pytest.raises(ValueError, match=f"invalid {field_name}"):
+            Scenario.load(bad)
+
+
+def test_replay_evaluators_reject_all_mutant_regressions() -> None:
+    """Negative assertions prove evaluators, tracker, language, and CallState fail loudly."""
+    import uuid
+
+    from replay.synthetic import (
+        RecentCardTracker,
+        ReplayReport,
+        check_line,
+        evaluate_turn,
+        finalise_scenario_telemetry,
+    )
+    from sotto_worker.clock import FakeClock
+    from sotto_worker.pipeline.session import CallSession
+    from sotto_worker.playbook.index import PlaybookEntry, PlaybookIndex
+    from sotto_worker.protocol import CardMessage
+    from sotto_worker.router import ModelRouter, RoutingConfig
+    from sotto_worker.runtime import build_demo_runtime
+    from sotto_worker.scenarios import Scenario, ScriptLine
+
+    zero_uuid = "00000000-0000-0000-0000-000000000000"
+
+    def card(
+        cid: str,
+        text: str,
+        *,
+        ctype: str = "answer",
+        source: str = "ai",
+        presentation: str = "say",
+        label: str | None = None,
+    ) -> list[CardMessage]:
+        payload: dict[str, object] = {
+            "v": 1,
+            "card_id": str(uuid.uuid5(uuid.NAMESPACE_URL, cid)),
+            "call_id": zero_uuid,
+            "seq": 0,
+            "type": ctype,
+            "source": source,
+            "presentation": presentation,
+            "delta": text,
+            "done": True,
+        }
+        if label is not None:
+            payload["label"] = label
+        return [CardMessage.model_validate(payload)]
+
+    pb = PlaybookIndex(
+        [
+            PlaybookEntry(
+                id="faq.md#parking",
+                kind="faq",
+                question="What is the parking allocation?",
+                short_answer="One covered bay per apartment.",
+                tags=("parking",),
+            )
+        ]
+    )
+    sc = Scenario(
+        id="neg",
+        title="neg",
+        language="en",
+        lines=(),
+        verify_call_state=True,
+        verify_no_repeat=True,
+    )
+
+    # 1. RecentCardTracker only credits suppression when zero customer cards are emitted
+    tracker = RecentCardTracker()
+    rep = ReplayReport()
+    q_line = ScriptLine("customer", "What is the parking allocation?", 100, 1000, "playbook")
+    first = card("c1", "One covered bay per apartment.", source="playbook")
+    tracker.record_turn(
+        report=rep,
+        scenario=sc,
+        line=q_line,
+        all_cards=first,
+        new_cards=first,
+        playbook=pb,
+        repeat_candidate=False,
+    )
+    # Emitting holding or paraphrase on a repeat_candidate must NOT count as duplicate suppression
+    hold = card("c2", "Checking...", ctype="holding", source="holding")
+    tracker.record_turn(
+        report=rep,
+        scenario=sc,
+        line=q_line,
+        all_cards=first + hold,
+        new_cards=hold,
+        playbook=pb,
+        repeat_candidate=True,
+    )
+    assert rep.duplicate_suppressions == 0
+    para = card("c3", "Paraphrased parking allocation info.", source="ai")
+    tracker.record_turn(
+        report=rep,
+        scenario=sc,
+        line=q_line,
+        all_cards=first + para,
+        new_cards=para,
+        playbook=pb,
+        repeat_candidate=True,
+    )
+    assert rep.duplicate_suppressions == 0
+    # True identical duplicate -> duplicate_cards += 1 and unmet expectation
+    dup = card("c4", "One covered bay per apartment.", source="playbook")
+    tracker.record_turn(
+        report=rep,
+        scenario=sc,
+        line=q_line,
+        all_cards=first + dup,
+        new_cards=dup,
+        playbook=pb,
+        repeat_candidate=True,
+    )
+    assert rep.duplicate_cards == 1
+    assert rep.unmet_expectations
+    # Zero non-warning cards -> duplicate_suppressions == 1
+    tracker.record_turn(
+        report=rep,
+        scenario=sc,
+        line=q_line,
+        all_cards=first,
+        new_cards=[],
+        playbook=pb,
+        repeat_candidate=True,
+    )
+    assert rep.duplicate_suppressions == 1
+
+    # 2. check_line catches no_card/skip, playbook, ai_or_holding, no_safe_answer & warning errors
+    rep2 = ReplayReport()
+    skip_line = ScriptLine("customer", "Uh huh", 100, 500, "no_card")
+    check_line(rep2, sc, skip_line, card("s1", "Unexpected card"), escalations_delta=1)
+    assert rep2.skip_expected == 1
+    assert rep2.skip_correct == 0
+    assert rep2.skip_escalations == 1
+
+    pb_line = ScriptLine(
+        "customer",
+        "What is the parking allocation?",
+        100,
+        500,
+        "playbook",
+        expect_playbook_id="faq.md#parking",
+    )
+    altered_pb = card("p1", "Altered wording!", source="playbook")
+    check_line(rep2, sc, pb_line, altered_pb, all_cards=altered_pb, playbook=pb)
+
+    ai_line = ScriptLine(
+        "customer", "When can we walk through?", 100, 500, "ai_or_holding", expect_escalations=0
+    )
+    check_line(rep2, sc, ai_line, card("a1", "Tomorrow."), escalations_delta=1)
+
+    nsa_line = ScriptLine(
+        "customer", "What SLA credit?", 100, 500, "no_safe_answer", expect_escalations=1
+    )
+    check_line(
+        rep2,
+        sc,
+        nsa_line,
+        card("n1", "Holding", ctype="holding", source="holding"),
+        escalations_delta=0,
+    )
+
+    warn_line = ScriptLine(
+        "agent",
+        "20% off!",
+        100,
+        500,
+        "no_card",
+        expect_replay="warning",
+        simulate_policy_watch_failure=True,
+    )
+    check_line(
+        rep2,
+        sc,
+        warn_line,
+        card(
+            "w1",
+            "Caution",
+            ctype="warning",
+            source="ai",
+            presentation="warning",
+            label="Policy caution",
+        ),
+    )
+    warn_verified_line = ScriptLine(
+        "agent", "20% off!", 100, 500, "no_card", expect_replay="warning"
+    )
+    check_line(
+        rep2,
+        sc,
+        warn_verified_line,
+        card(
+            "w2",
+            "Caution",
+            ctype="warning",
+            source="ai",
+            presentation="warning",
+            label="Unverified policy caution",
+        ),
+    )
+    assert len(rep2.unmet_expectations) == 6
+
+    # 3. CallState retention failure when "Budget Unknown" lacks "1.5" or "Nadia"
+    clock = FakeClock()
+    base = build_demo_runtime(clock, {}, force_fake=True)
+    router = ModelRouter(RoutingConfig(stages={}), lambda _r: _unused(), clock)
+    session = CallSession(
+        call_id=str(uuid.uuid4()),
+        company=base.company,
+        router=router,
+        prompts=base.prompts,
+        playbook=pb,
+        clock=clock,
+        on_card=lambda _c: _noop(),
+        on_escalation=lambda _e: _noop(),
+        on_timing=lambda _r: None,
+    )
+    session._call_state._state = "Qualification: Budget Unknown | Authority Unknown"
+    session._sticky_language = "en"
+    rep3 = ReplayReport()
+    finalise_scenario_telemetry(
+        report=rep3,
+        scenario=sc,
+        session=session,
+        scenario_records=[],
+        scenario_pw_records=[],
+        llm_turn_records=[],
+        call_state_updates=1,
+        providers_down=False,
+    )
+    assert any("<call_state>" in msg for msg in rep3.unmet_expectations)
+
+    # 4. evaluate_turn sticky language mismatch fails without mutating session._sticky_language
+    ar_line = ScriptLine("customer", "Hello", 100, 500, "any", expect_language="ar")
+    evaluate_turn(
+        report=rep3,
+        scenario=sc,
+        line=ar_line,
+        idx=0,
+        session=session,
+        playbook=pb,
+        all_cards=[],
+        new_cards=[],
+        escalations_delta=0,
+    )
+    assert rep3.sticky_language_failures == 1
+
+
+def _unused() -> NoReturn:
+    raise AssertionError("should not build adapter")
+
+
+def test_cost_estimate_warns_and_returns_none_when_suggest_unpriced(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from replay.cost import estimate_per_call_token_cost
+    from replay.synthetic import ReplayReport
+    from sotto_worker.cloud.metering.prices import PriceTable
+    from sotto_worker.router import RoutingConfig, StageRoute
+    from sotto_worker.runtime import SEED
+    from sotto_worker.server.catalog import Catalog
+    from sotto_worker.telemetry import CardTimingRecord
+
+    table = PriceTable.load()
+    catalog = Catalog.load(SEED / "models" / "providers.yaml")
+    default_cfg = RoutingConfig.load(SEED / "models" / "default.yaml")
+    unpriced_cfg = RoutingConfig(
+        stages={
+            **default_cfg.stages,
+            "suggest": StageRoute(
+                provider="openai_compatible",
+                model="unpriced-custom-model",
+                base_url="https://api.groq.com/openai/v1",
+                api_key_env="GROQ_API_KEY",
+            ),
+        }
+    )
+    rep = ReplayReport(
+        records=[
+            CardTimingRecord(
+                call_id="c1",
+                card_id="card-1",
+                company_id="comp-1",
+                turn_kind="question",
+                source="ai",
+                t0_ms=0,
+                stt_final_ms=350,
+                lookup_ms=1,
+                first_token_ms=200,
+                first_delta_ms=550,
+                total_ms=600,
+                prompt_tokens=400,
+                completion_tokens=40,
+            )
+        ]
+    )
+    assert estimate_per_call_token_cost(rep, table, catalog, default_cfg, calls=0) is None
+    with caplog.at_level(logging.WARNING):
+        res = estimate_per_call_token_cost(rep, table, catalog, unpriced_cfg, calls=1)
+    assert res is None
+    assert "no prices.yaml entry" in caplog.text

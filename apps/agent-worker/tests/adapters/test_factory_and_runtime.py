@@ -225,6 +225,76 @@ def test_demo_fake_text_handles_call_state_policy_watch_skip_and_mixed_tech() ->
     assert "cloud" in ar_tech_out
 
 
+def test_demo_fake_avoids_shortcuts_and_handles_generic_recent_cards_and_walkthrough() -> None:
+    def make_req(content: str) -> LLMRequest:
+        return LLMRequest(system="", messages=[Message(role="user", content=content)])
+
+    # 1. Without Agent mentioning "15 dirhams" in <conversation>, customer statement must NOT SKIP
+    no_agent_ctx = make_req(
+        "Turn kind: statement | Target language: English\n"
+        "<recent_cards>\n(none yet)\n</recent_cards>\n"
+        "<conversation>\nCustomer: Hello\n</conversation>\n"
+        "<customer_turn>\n"
+        "Got it, 15 dirhams per square foot covering pool makes sense.\n"
+        "</customer_turn>"
+    )
+    assert demo_fake_text(no_agent_ctx) != "SKIP"
+
+    with_agent_ctx = make_req(
+        "Turn kind: statement | Target language: English\n"
+        "<recent_cards>\n(none yet)\n</recent_cards>\n"
+        "<conversation>\nAgent: Service charges are around 15 dirhams per sqft.\n</conversation>\n"
+        "<customer_turn>\nGot it, 15 dirhams per square foot makes sense.\n</customer_turn>"
+    )
+    assert demo_fake_text(with_agent_ctx) == "SKIP"
+
+    with_agent_ar = make_req(
+        "Turn kind: statement | Target language: Arabic\n"
+        "<recent_cards>\n(none yet)\n</recent_cards>\n"
+        "<conversation>\nAgent: Service charges are 15 dirhams.\n</conversation>\n"
+        "<customer_turn>\nطيب فهمت، الخمسطعش درهم للقدم تشمل المسبح.\n</customer_turn>"
+    )
+    assert demo_fake_text(with_agent_ar) == "SKIP"
+
+    # 2. Generic <recent_cards> + <playbook> dedupe without hardcoded topic names
+    generic_dup = make_req(
+        "Turn kind: question | Target language: English\n"
+        "<recent_cards>\n"
+        "- [say] Every residence includes one covered parking bay.\n"
+        "</recent_cards>\n"
+        "<playbook>\nWhat is the parking allocation?\n"
+        "Every residence includes one covered parking bay.\n</playbook>\n"
+        "<customer_turn>\nWait, what is the parking allocation again?\n</customer_turn>"
+    )
+    assert demo_fake_text(generic_dup) == "SKIP"
+
+    # Novel topic token in same turn prevents false duplicate SKIP
+    generic_novel = make_req(
+        "Turn kind: question | Target language: English\n"
+        "<recent_cards>\n"
+        "- [say] Every residence includes one covered parking bay.\n"
+        "</recent_cards>\n"
+        "<playbook>\nWhat is the parking allocation?\n"
+        "Every residence includes one covered parking bay.\n</playbook>\n"
+        "<customer_turn>\nDoes parking allocation support EV chargers?\n</customer_turn>"
+    )
+    assert demo_fake_text(generic_novel) != "SKIP"
+
+    # 3. Video walkthrough + <call_state> references Nadia & 1.5M when playbook allows it
+    walkthrough_req = make_req(
+        "Turn kind: question | Target language: English\n"
+        "<call_state>\nQualification: Budget 1.5M AED | Authority Nadia (partner)\n</call_state>\n"
+        "<recent_cards>\n(none yet)\n</recent_cards>\n"
+        "<playbook>\nCan I see the apartment?\n"
+        "Show apartment open daily or video walkthrough on request.\n</playbook>\n"
+        "<customer_turn>\nWhat is the earliest slot for a video walkthrough?\n</customer_turn>"
+    )
+    walk_out = demo_fake_text(walkthrough_req)
+    assert walk_out.startswith("SAY:")
+    assert "Nadia" in walk_out
+    assert "1.5" in walk_out
+
+
 def test_system_blocks_without_cacheable_prefix() -> None:
     assert _system_blocks(LLMRequest(system="", messages=[])) == []
     assert _system_blocks(LLMRequest(system="abc", messages=[], cacheable_prefix="zzz")) == [
