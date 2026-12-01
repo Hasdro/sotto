@@ -83,6 +83,7 @@ def extract_retry_after_ms(err: BaseException) -> int | None:
 class _WindowEntry:
     at_ms: int
     tokens: int
+    reconciled: bool = False
 
 
 class QuotaGovernor:
@@ -144,21 +145,33 @@ class QuotaGovernor:
             return QuotaDecision(allowed=False, reason="background_shed_threshold")
         return QuotaDecision(allowed=True)
 
-    def record_request(self, key: ProviderKey, *, est_tokens: int) -> None:
+    def record_request(self, key: ProviderKey, *, est_tokens: int) -> _WindowEntry:
         now = self._clock.now_ms()
         q = self._prune(key, now)
-        q.append(_WindowEntry(at_ms=now, tokens=max(0, est_tokens)))
+        entry = _WindowEntry(at_ms=now, tokens=max(0, est_tokens))
+        q.append(entry)
+        return entry
 
     def record_actual_usage(
-        self, key: ProviderKey, *, estimated_tokens: int, actual_tokens: int
+        self,
+        key: ProviderKey,
+        *,
+        estimated_tokens: int,
+        actual_tokens: int,
+        entry: _WindowEntry | None = None,
     ) -> None:
         now = self._clock.now_ms()
         q = self._prune(key, now)
+        if entry is not None:
+            if not entry.reconciled:
+                entry.tokens = max(0, actual_tokens)
+                entry.reconciled = True
+            return
         delta = actual_tokens - estimated_tokens
         if q and delta != 0:
             q[-1].tokens = max(0, q[-1].tokens + delta)
         elif not q and actual_tokens > 0:
-            q.append(_WindowEntry(at_ms=now, tokens=actual_tokens))
+            q.append(_WindowEntry(at_ms=now, tokens=actual_tokens, reconciled=True))
 
     def record_429(self, key: ProviderKey, *, retry_after_ms: int | None = None) -> None:
         now = self._clock.now_ms()

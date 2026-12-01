@@ -231,3 +231,19 @@ async def test_router_quota_sheds_live_when_both_primary_and_backup_cooldown() -
             t0_ms=0,
         ):
             pass
+
+
+def test_quota_concurrent_requests_reconcile_only_their_own_entry() -> None:
+    clock = FakeClock()
+    key = ("fake", None, None)
+    gov = QuotaGovernor(clock, default_limits=QuotaLimits(rpm=10, tpm=5000))
+    h1 = gov.record_request(key, est_tokens=100)
+    h2 = gov.record_request(key, est_tokens=500)
+    assert gov.current_usage(key) == (2, 600)
+
+    # Reconciling h1 updates only h1 (not the later h2 entry), and repeats are idempotent.
+    gov.record_actual_usage(key, estimated_tokens=100, actual_tokens=140, entry=h1)
+    gov.record_actual_usage(key, estimated_tokens=100, actual_tokens=999, entry=h1)
+    assert h1.tokens == 140
+    assert h2.tokens == 500
+    assert gov.current_usage(key) == (2, 640)

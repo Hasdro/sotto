@@ -172,6 +172,7 @@ class ModelRouter:
         tasks: dict[Source, asyncio.Task[None]] = {}
         failed: set[Source] = set()
         estimated_by_source: dict[Source, int] = {}
+        entry_by_source: dict[Source, Any] = {}
         route_by_source: dict[Source, StageRoute] = {}
 
         def request_for(which: Stage) -> LLMRequest:
@@ -194,7 +195,7 @@ class ModelRouter:
             )
             estimated_by_source[source] = est
             route_by_source[source] = route_used
-            self.quota.record_request(q_key, est_tokens=est)
+            entry_by_source[source] = self.quota.record_request(q_key, est_tokens=est)
             try:
                 async for chunk in adapter.stream(request_for(which)):
                     await queue.put((source, chunk))
@@ -320,6 +321,7 @@ class ModelRouter:
                             provider_key_for(route_by_source[source]),
                             estimated_tokens=estimated_by_source.get(source, 0),
                             actual_tokens=item.usage.prompt_tokens + item.usage.completion_tokens,
+                            entry=entry_by_source.get(source),
                         )
                 yield item
         finally:

@@ -327,3 +327,34 @@ async def test_anthropic_parses_cache_read_and_creation_tokens() -> None:
     assert usages[0].cache_read_input_tokens == 300
     assert usages[0].cache_creation_input_tokens == 50
     assert usages[0].cache_hit_ratio == pytest.approx(0.75)
+
+
+async def test_openai_caches_stream_options_fallback_and_handles_422() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body: dict[str, Any] = json.loads(request.content)
+        seen.append(body)
+        if "stream_options" in body:
+            err = {"message": "Extra inputs are not permitted", "type": "validation_error"}
+            return httpx2.Response(422, json={"error": err})
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, content=OPENAI_BODY
+        )
+
+    llm = OpenAILLM(
+        model="local-model",
+        api_key="unused",
+        base_url="http://127.0.0.1:11434/v1",
+        provider="openai_compatible",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
+    assert "".join([c.text async for c in llm.stream(REQ)]) == "ANSWER: Yes."
+    assert len(seen) == 2
+    assert "stream_options" in seen[0]
+    assert "stream_options" not in seen[1]
+
+    # Second call reuses cached _supports_stream_options=False with zero extra RTT.
+    assert "".join([c.text async for c in llm.stream(REQ)]) == "ANSWER: Yes."
+    assert len(seen) == 3
+    assert "stream_options" not in seen[2]

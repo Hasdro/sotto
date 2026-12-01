@@ -46,6 +46,7 @@ class OpenAILLM:
         self.provider = provider
         self.model = model
         self.capabilities = capabilities or ModelCapabilities(streaming=True)
+        self._supports_stream_options = True
         self._client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
@@ -67,17 +68,16 @@ class OpenAILLM:
             "model": self.model,
             "messages": messages,
             "stream": True,
-            "stream_options": {"include_usage": True},
         }
+        if self._supports_stream_options:
+            kwargs["stream_options"] = {"include_usage": True}
         if self.provider == "openai":
             kwargs["max_completion_tokens"] = req.max_tokens
-            if "reasoning_effort" in req.settings:
-                kwargs["reasoning_effort"] = req.settings["reasoning_effort"]
         else:
             kwargs["max_tokens"] = req.max_tokens
             kwargs["temperature"] = req.temperature
-            if "reasoning_effort" in req.settings:
-                kwargs["reasoning_effort"] = req.settings["reasoning_effort"]
+        if "reasoning_effort" in req.settings:
+            kwargs["reasoning_effort"] = req.settings["reasoning_effort"]
         try:
             stream = await self._client.chat.completions.create(**kwargs)
         except APIStatusError as exc:
@@ -86,6 +86,7 @@ class OpenAILLM:
                 and exc.status_code in (400, 422)
                 and _rejects_stream_options(exc)
             ):
+                self._supports_stream_options = False
                 kwargs.pop("stream_options", None)
                 stream = await self._client.chat.completions.create(**kwargs)
             else:
