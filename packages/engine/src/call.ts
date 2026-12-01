@@ -3,7 +3,7 @@
  * locally instead of by the server's /ws, so the call screen works the same either way.
  * Ported from sotto_worker/server/calls.py + runtime.py.
  */
-import type { DemoClientMessage, DemoServerMessage } from "@sotto/shared";
+import type { ContextSource, DemoClientMessage, DemoServerMessage } from "@sotto/shared";
 import { hasCredentials, makeLLM } from "./adapters/llm.ts";
 import {
   type SocketFactory,
@@ -11,6 +11,7 @@ import {
   type SttRoute,
   type TokenSource,
 } from "./adapters/stt.ts";
+import { ContextEnvelope } from "./context.ts";
 import { PlaybookIndex } from "./playbook.ts";
 import { ModelRouter } from "./router.ts";
 import { CallSession, type CardTimingRecord, type Escalation } from "./session.ts";
@@ -126,8 +127,14 @@ export function buildRuntime(
     clock,
     disabled,
   );
+  const company: CompanyProfile = {
+    ...bundle.company,
+    backup_disabled: [...disabled],
+    ...(bundle.engine_config ? { engine_config: bundle.engine_config } : {}),
+    ...(bundle.company_addendum ? { company_addendum: bundle.company_addendum } : {}),
+  };
   return {
-    company: { ...bundle.company, backup_disabled: [...disabled] },
+    company,
     router,
     playbook: new PlaybookIndex(bundle.playbook),
     mode,
@@ -163,12 +170,18 @@ export type LocalCallDeps = {
   tokens?: TokenSource;
   onEscalation?: (e: Escalation) => void;
   onEnded?: (summary: CallSummary) => void;
+  /** C5 / Slice 4: notified whenever background CallStateUpdater updates the running state. */
+  onCallState?: ((state: string) => unknown) | undefined;
   clock?: Clock;
   socketFactory?: SocketFactory;
   /** Scenario pacing; 0.5 plays twice as fast. */
   speed?: number;
   /** R10: the brief of the CRM record the agent attached in the context rail ("" = none). */
   crmBrief?: (() => string) | undefined;
+  /** Slice 3: pluggable context sources or pre-built envelope / brief. */
+  contextEnvelope?: ContextEnvelope | undefined;
+  contextSources?: readonly ContextSource[] | undefined;
+  contextBrief?: string | (() => string | null | undefined) | undefined;
   /** Agent 3: live prep game plan reader ("" = none). */
   gamePlan?: (() => string | null | undefined) | undefined;
 };
@@ -268,6 +281,7 @@ export class LocalCall {
   private readonly startedAt = Date.now();
   private readonly t0: number;
   private readonly session: CallSession;
+  private readonly contextEnvelope: ContextEnvelope | undefined;
   private readonly timings: CardTimingRecord[] = [];
   private escalations = 0;
   private audio: CustomerAudio | null = null;
@@ -275,6 +289,7 @@ export class LocalCall {
   private sttVendorUsed: string | null = null;
   private keepWarm: ReturnType<typeof setInterval> | null = null;
   private playback: AbortController | null = null;
+  private mergeCtrl: AbortController | null = null;
   private ended = false;
 
   private readonly deps: LocalCallDeps;
@@ -285,6 +300,16 @@ export class LocalCall {
     this.t0 = this.clock.now();
     const prompt = deps.runtime.bundle.prompts.suggest;
     if (!prompt) throw new Error("the suggest prompt is missing from the bundle");
+    this.contextEnvelope =
+      deps.contextEnvelope ??
+      (deps.contextSources
+        ? new ContextEnvelope({
+            company: deps.runtime.company,
+            engineConfig: deps.runtime.bundle.engine_config,
+            clock: this.clock,
+            sources: deps.contextSources,
+          })
+        : undefined);
     this.session = new CallSession({
       callId: this.callId,
       company: deps.runtime.company,
@@ -298,29 +323,55 @@ export class LocalCall {
         deps.send({ type: "escalation", question: e.question.slice(0, MAX_LINE_CHARS) });
         deps.onEscalation?.(e);
       },
-      onTiming: (t) => this.timings.push(t),
+      onTiming: (t) => {
+        if (t.turnKind !== "agent_policy_watch") this.timings.push(t);
+      },
       crmBrief: deps.crmBrief,
-      briefPrompt: deps.runtime.bundle.prompts.crm_brief,
+      contextEnvelope: this.contextEnvelope,
+      contextBrief: deps.contextBrief,
+      callStatePrompt: deps.runtime.bundle.prompts.call_state,
+      policyWatchPrompt: deps.runtime.bundle.prompts.policy_watch,
+      onCallState: deps.onCallState,
+      engineConfig: deps.runtime.bundle.engine_config ?? deps.runtime.company.engine_config,
+      companyAddendum:
+        deps.runtime.bundle.company_addendum ?? deps.runtime.company.company_addendum,
       learned: deps.runtime.bundle.learned?.instructions,
       styleMemory: deps.runtime.bundle.style_memory ?? undefined,
       agentTone: deps.runtime.bundle.card_tone?.tone,
       howWeTalk: deps.runtime.bundle.card_tone?.how_we_talk,
-      bannedPhrases: deps.runtime.bundle.card_tone
-        ? [
-            ...(deps.runtime.bundle.card_tone.banned_en ?? []),
-            ...(deps.runtime.bundle.card_tone.banned_ar ?? []),
-          ]
-        : undefined,
+      bannedPhrases: (() => {
+        const ct = deps.runtime.bundle.card_tone;
+        if (!ct) return undefined;
+        const merged = [...(ct.banned_en ?? []), ...(ct.banned_ar ?? [])].filter((p) => p.trim());
+        return merged.length > 0 ? merged : undefined;
+      })(),
       gamePlan: () => deps.gamePlan?.()?.trim() || deps.runtime.bundle.game_plan?.trim() || null,
-      learnedPrompt: deps.runtime.bundle.prompts.learned_instructions,
       holdingAtMs: deps.runtime.holdingAtMs,
       lateAnswerUntilMs: deps.runtime.lateAnswerUntilMs,
       localBadge: deps.runtime.localBadge,
     });
   }
 
+  /** Latest finished background call state (C5). */
+  get callState(): string {
+    return this.session.callState;
+  }
+
+  onAgentVoice(startMs: number, endMs: number, text = ""): void {
+    this.session.onAgentVoice({ startMs, endMs, text });
+  }
+
   begin(): void {
     this.deps.send({ type: "call_started", call_id: this.callId });
+    if (this.contextEnvelope) {
+      this.mergeCtrl = new AbortController();
+      this.contextEnvelope.scheduleMerge({
+        router: this.deps.runtime.router,
+        prompt: this.deps.runtime.bundle.prompts.context_merge,
+        now: this.clock.now(),
+        signal: this.mergeCtrl.signal,
+      });
+    }
     void this.session.warm();
     this.keepWarm = setInterval(() => void this.session.warm(), KEEP_WARM_EVERY_MS);
   }
@@ -329,9 +380,19 @@ export class LocalCall {
     return Math.max(Math.round((ms ?? this.clock.now()) - this.t0), 0);
   }
 
-  turn(speaker: Speaker, text: string, start: number, end: number, t0: number): void {
+  turn(
+    speaker: Speaker,
+    text: string,
+    start: number,
+    end: number,
+    t0: number,
+    opts?: { fromScenario?: boolean; echoRecorded?: boolean },
+  ): void {
     if (this.ended) return;
     const line = text.slice(0, MAX_LINE_CHARS);
+    if (speaker === "agent" && !opts?.fromScenario && !opts?.echoRecorded) {
+      this.session.onAgentVoice({ startMs: start, endMs: end, text: line });
+    }
     const at = this.at(end);
     this.deps.send({ type: "transcript", speaker, text: line, at_ms: at });
     const turnId = this.session.onTranscript(
@@ -341,9 +402,9 @@ export class LocalCall {
     if (speaker === "customer") this.deps.send({ type: "turn_end", at_ms: at, turn_id: turnId });
   }
 
-  say(speaker: Speaker, text: string, durationMs = 1500): void {
+  say(speaker: Speaker, text: string, durationMs = 1500, opts?: { fromScenario?: boolean }): void {
     const now = this.clock.now();
-    this.turn(speaker, text, Math.max(now - durationMs, 0), now, now);
+    this.turn(speaker, text, Math.max(now - durationMs, 0), now, now, opts);
   }
 
   async play(lines: { speaker: Speaker; text: string; gap_ms: number; duration_ms: number }[]) {
@@ -353,7 +414,7 @@ export class LocalCall {
     for (const line of lines) {
       await this.clock.sleep((line.gap_ms + line.duration_ms) * speed, ctrl.signal);
       if (ctrl.signal.aborted || this.ended) return;
-      this.say(line.speaker, line.text, line.duration_ms);
+      this.say(line.speaker, line.text, line.duration_ms, { fromScenario: true });
     }
   }
 
@@ -375,6 +436,8 @@ export class LocalCall {
       onPartial: (text) =>
         this.deps.send({ type: "partial", speaker: "customer", text: text.slice(0, 2000) }),
       onNotice: (message) => this.deps.send({ type: "notice", message: message.slice(0, 500) }),
+      engineConfig:
+        this.deps.runtime.bundle.engine_config ?? this.deps.runtime.company.engine_config,
       ...(this.deps.socketFactory ? { socketFactory: this.deps.socketFactory } : {}),
     });
     await this.audio.start();
@@ -392,9 +455,13 @@ export class LocalCall {
       routes: sttRoutes,
       tokens: this.deps.tokens,
       clock: this.clock,
-      onTurn: (e, t0) => this.turn("agent", e.text, e.start_ms, e.end_ms, t0),
+      onTurn: (e, t0) => {
+        this.session.onAgentVoice({ startMs: e.start_ms, endMs: e.end_ms, text: e.text });
+        this.turn("agent", e.text, e.start_ms, e.end_ms, t0, { echoRecorded: true });
+      },
       onPartial: () => {},
       onNotice: () => {}, // the agent's side failing must not alarm the call screen
+      engineConfig: this.deps.runtime.bundle.engine_config ?? company.engine_config,
       ...(this.deps.socketFactory ? { socketFactory: this.deps.socketFactory } : {}),
     });
     this.agent = agent;
@@ -425,8 +492,14 @@ export class LocalCall {
     await Promise.all([this.audioStop(), this.agentStop()]);
     this.ended = true;
     this.playback?.abort();
+    this.mergeCtrl?.abort();
     if (this.keepWarm) clearInterval(this.keepWarm);
-    await Promise.race([this.session.drain(), this.clock.sleep(9000)]);
+    const drainTimer = new AbortController();
+    await Promise.race([
+      this.session.drain().finally(() => drainTimer.abort()),
+      this.clock.sleep(9000, drainTimer.signal),
+    ]);
+    drainTimer.abort();
     this.session.close();
     const firsts = this.timings.map((t) => t.firstDeltaMs).sort((a, b) => a - b);
     const llm = this.timings.find((t) => t.provider && t.provider !== "fake");

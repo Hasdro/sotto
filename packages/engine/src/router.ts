@@ -7,7 +7,19 @@
  * (epoch ms) in the bundle; until then the backup goes first, and the primary only runs if the
  * backup fails. Primary failures are reported (setFailureReporter) so the server can demote.
  */
-import type { Clock, LLMAdapter, LLMRequest, StageRoute } from "./types.ts";
+import {
+  defaultPriorityForStage,
+  estimateRequestTokens,
+  extractRetryAfterMs,
+  isRateLimitError,
+  type PriorityClass,
+  type ProviderKey,
+  providerKeyFor,
+  QuotaGovernor,
+  QuotaShedError,
+  type WindowEntry,
+} from "./quota.ts";
+import type { Clock, LLMAdapter, LLMRequest, LLMUsage, StageRoute } from "./types.ts";
 
 export const BACKUP_STAGE: Record<string, string> = {
   suggest: "suggest_backup",
@@ -53,6 +65,12 @@ export type RouteResult = {
   model?: string;
   firstTokenAt?: number;
   fallbackReason?: FallbackReason;
+  promptTokens?: number;
+  completionTokens?: number;
+  cachedTokens?: number;
+  cacheReadInputTokens?: number;
+  cacheCreationInputTokens?: number;
+  cacheHitRatio?: number;
 };
 
 export class AllProvidersFailed extends Error {}
@@ -81,7 +99,7 @@ class Circuit {
 }
 
 type Item =
-  | { source: Source; kind: "chunk"; text: string }
+  | { source: Source; kind: "chunk"; text: string; usage?: LLMUsage | null | undefined }
   | { source: Source; kind: "end" }
   | {
       source: Source;
@@ -126,11 +144,14 @@ export class ModelRouter {
 
   private readonly backupDisabled: ReadonlySet<string>;
 
+  readonly quota: QuotaGovernor;
+
   constructor(
     stages: Record<string, StageRoute>,
     factory: AdapterFactory,
     clock: Clock,
     backupDisabled: ReadonlySet<string> = new Set(),
+    quota?: QuotaGovernor,
   ) {
     this.stages = stages;
 
@@ -139,6 +160,12 @@ export class ModelRouter {
     this.clock = clock;
 
     this.backupDisabled = backupDisabled;
+
+    this.quota = quota ?? new QuotaGovernor(clock);
+  }
+
+  hasRoute(stage: string): boolean {
+    return Object.hasOwn(this.stages, stage);
   }
 
   route(stage: string): StageRoute {
@@ -203,15 +230,20 @@ export class ModelRouter {
   async *stream(
     stage: string,
     req: LLMRequest,
-    opts: { t0: number; result?: RouteResult; signal?: AbortSignal },
+    opts: { t0: number; result?: RouteResult; signal?: AbortSignal; priority?: PriorityClass },
   ): AsyncGenerator<string> {
     const result = opts.result ?? {};
+    const effPriority = opts.priority ?? defaultPriorityForStage(stage);
     const primaryRoute = this.route(stage);
     const backupStage = this.backupOf(stage);
     const primaryCircuit = this.circuit(primaryRoute);
     const queue = new Queue<Item>();
     const controllers = new Map<Source, AbortController>();
     const failed = new Set<Source>();
+    const estimatedBySource = new Map<Source, number>();
+    const entryBySource = new Map<Source, WindowEntry>();
+    const keyBySource = new Map<Source, ProviderKey>();
+    const pendingUsage = new Map<Source, LLMUsage>();
     const outer = opts.signal;
 
     const pump = async (
@@ -220,13 +252,35 @@ export class ModelRouter {
       ctrl: AbortController,
       which: string,
     ) => {
+      const routeUsed = this.route(which);
+      const qKey = providerKeyFor(routeUsed);
+      const est = estimateRequestTokens(
+        req,
+        Number(routeUsed.settings?.max_tokens ?? req.max_tokens),
+      );
+      estimatedBySource.set(source, est);
+      keyBySource.set(source, qKey);
+      entryBySource.set(source, this.quota.recordRequest(qKey, est));
       try {
-        for await (const text of adapter.stream(this.requestFor(which, req), ctrl.signal)) {
-          if (ctrl.signal.aborted) return;
-          queue.push({ source, kind: "chunk", text });
+        if (adapter.streamChunks) {
+          for await (const chunk of adapter.streamChunks(
+            this.requestFor(which, req),
+            ctrl.signal,
+          )) {
+            if (ctrl.signal.aborted) return;
+            queue.push({ source, kind: "chunk", text: chunk.text, usage: chunk.usage });
+          }
+        } else {
+          for await (const text of adapter.stream(this.requestFor(which, req), ctrl.signal)) {
+            if (ctrl.signal.aborted) return;
+            queue.push({ source, kind: "chunk", text });
+          }
         }
         if (!ctrl.signal.aborted) queue.push({ source, kind: "end" });
       } catch (error) {
+        if (isRateLimitError(error)) {
+          this.quota.record429(qKey, extractRetryAfterMs(error));
+        }
         if (!ctrl.signal.aborted) queue.push({ source, kind: "error", error });
       }
     };
@@ -246,33 +300,71 @@ export class ModelRouter {
     };
     const startBackup = (reason: FallbackReason) => {
       if (backupStage === null || controllers.has("backup")) return;
+      const bRoute = this.route(backupStage);
+      const bEst = estimateRequestTokens(
+        req,
+        Number(bRoute.settings?.max_tokens ?? req.max_tokens),
+      );
+      const bDecision = this.quota.allow(providerKeyFor(bRoute), {
+        priority: effPriority,
+        estTokens: bEst,
+      });
+      if (!bDecision.allowed) return;
       result.fallbackReason = result.fallbackReason ?? reason;
       start("backup", backupStage);
     };
+    let onOuterAbortWake: (() => void) | null = null;
+    const outerAbortedPromise = outer
+      ? new Promise<"outer_aborted">((resolve) => {
+          onOuterAbortWake = () => resolve("outer_aborted");
+          if (outer.aborted) resolve("outer_aborted");
+          else outer.addEventListener("abort", onOuterAbortWake, { once: true });
+        })
+      : null;
+
     const abortAll = () => {
       for (const c of controllers.values()) c.abort();
     };
     outer?.addEventListener("abort", abortAll, { once: true });
 
-    if (backupStage !== null && isDemoted(primaryRoute)) startBackup("demoted");
-    else if (primaryCircuit.isOpen() && backupStage !== null) startBackup("circuit_open");
-    else start("primary", stage);
-
-    let deadline: Promise<"deadline"> | null = null;
     const deadlineCtrl = new AbortController();
-    if (primaryRoute.first_token_ms !== undefined && controllers.has("primary")) {
-      const wait = opts.t0 + primaryRoute.first_token_ms - this.clock.now();
-      deadline = this.clock.sleep(wait, deadlineCtrl.signal).then(() => "deadline" as const);
-    }
-
     let winner: Source | null = null;
     try {
+      const pEst = estimateRequestTokens(
+        req,
+        Number(primaryRoute.settings?.max_tokens ?? req.max_tokens),
+      );
+      const pDecision = this.quota.allow(providerKeyFor(primaryRoute), {
+        priority: effPriority,
+        estTokens: pEst,
+      });
+      if (!pDecision.allowed) {
+        if (effPriority === "P0_LIVE" && backupStage !== null) {
+          startBackup("circuit_open");
+          if (!controllers.has("backup")) {
+            throw new QuotaShedError(`${stage}: ${pDecision.reason ?? "quota"}`);
+          }
+        } else {
+          throw new QuotaShedError(`${stage}: ${pDecision.reason ?? "quota"}`);
+        }
+      } else if (backupStage !== null && isDemoted(primaryRoute)) startBackup("demoted");
+      else if (primaryCircuit.isOpen() && backupStage !== null) startBackup("circuit_open");
+      else start("primary", stage);
+
+      let deadline: Promise<"deadline"> | null = null;
+      if (primaryRoute.first_token_ms !== undefined && controllers.has("primary")) {
+        const wait = opts.t0 + primaryRoute.first_token_ms - this.clock.now();
+        deadline = this.clock.sleep(wait, deadlineCtrl.signal).then(() => "deadline" as const);
+      }
+
       for (;;) {
         if (outer?.aborted) return;
         if (!queue.size) {
           const waits: Promise<unknown>[] = [queue.wait()];
           if (winner === null && deadline !== null) waits.push(deadline);
+          if (outerAbortedPromise !== null) waits.push(outerAbortedPromise);
           const first = await Promise.race(waits);
+          if (first === "outer_aborted" || outer?.aborted) return;
           if (first === "deadline" && !queue.size) {
             deadline = null;
             report(stage, primaryRoute, "timeout");
@@ -287,13 +379,17 @@ export class ModelRouter {
           if (item.kind === "end" && winner !== null) return;
           failed.add(item.source);
           if (item.source === "primary") {
+            deadlineCtrl.abort();
+            deadline = null;
             primaryCircuit.failure();
             report(stage, primaryRoute, "error");
           }
           if (winner !== null) throw item.kind === "error" ? item.error : new Error("stream ended");
           startBackup("error");
-          // Backup first (demoted or circuit open) and it failed: the primary is the last try.
-          if (item.source === "backup" && !controllers.has("primary")) start("primary", stage);
+          // Backup first (demoted or circuit open) and it failed: only try primary if quota allows.
+          if (item.source === "backup" && pDecision.allowed && !controllers.has("primary")) {
+            start("primary", stage);
+          }
           if ([...controllers.keys()].every((s) => failed.has(s))) {
             throw new AllProvidersFailed(`${stage}: every provider failed`);
           }
@@ -301,6 +397,10 @@ export class ModelRouter {
         }
         if (item.kind === "end") return;
         if (winner === null) {
+          if (!item.text && item.usage) {
+            pendingUsage.set(item.source, item.usage);
+            continue;
+          }
           winner = item.source;
           const route = item.source === "primary" ? primaryRoute : this.route(backupStage ?? stage);
           result.winner = item.source;
@@ -312,12 +412,36 @@ export class ModelRouter {
           controllers.get(loser)?.abort();
           deadlineCtrl.abort();
         }
-        yield item.text;
+        const usage = item.usage ?? (item.source === winner ? pendingUsage.get(winner) : undefined);
+        if (usage) {
+          pendingUsage.delete(item.source);
+          result.promptTokens = usage.prompt_tokens;
+          result.completionTokens = usage.completion_tokens;
+          result.cachedTokens = usage.cached_tokens;
+          if (usage.cache_read_input_tokens !== undefined) {
+            result.cacheReadInputTokens = usage.cache_read_input_tokens;
+          }
+          if (usage.cache_creation_input_tokens !== undefined) {
+            result.cacheCreationInputTokens = usage.cache_creation_input_tokens;
+          }
+          result.cacheHitRatio =
+            usage.prompt_tokens > 0 ? usage.cached_tokens / usage.prompt_tokens : 0;
+          const qKey = keyBySource.get(item.source);
+          if (qKey) {
+            this.quota.recordActualUsage(qKey, {
+              estimatedTokens: estimatedBySource.get(item.source) ?? 0,
+              actualTokens: usage.prompt_tokens + usage.completion_tokens,
+              entry: entryBySource.get(item.source),
+            });
+          }
+        }
+        if (item.text) yield item.text;
       }
     } finally {
       deadlineCtrl.abort();
       abortAll();
       outer?.removeEventListener("abort", abortAll);
+      if (onOuterAbortWake) outer?.removeEventListener("abort", onOuterAbortWake);
     }
   }
 }

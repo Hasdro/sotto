@@ -224,8 +224,15 @@ export async function openStt(
         } else ws.send(JSON.stringify({ message: "EndOfStream", last_seq_no: seq }));
       }
       ending = true;
-      const timer = new Promise<void>((resolve) => setTimeout(resolve, END_TIMEOUT_MS));
-      await Promise.race([done, timer]);
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      const timer = new Promise<void>((resolve) => {
+        timerId = setTimeout(resolve, END_TIMEOUT_MS);
+      });
+      try {
+        await Promise.race([done, timer]);
+      } finally {
+        clearTimeout(timerId);
+      }
       try {
         ws.close(1000);
       } catch {

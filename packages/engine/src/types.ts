@@ -18,12 +18,26 @@ export type TranscriptEvent = {
 
 export type LLMMessage = { role: "user" | "assistant"; content: string };
 
+export type LLMUsage = {
+  prompt_tokens: number;
+  completion_tokens: number;
+  cached_tokens: number;
+  cache_read_input_tokens?: number | undefined;
+  cache_creation_input_tokens?: number | undefined;
+};
+
+export type LLMChunk = {
+  text: string;
+  usage?: LLMUsage | null | undefined;
+};
+
 export type LLMRequest = {
   system: string;
   messages: LLMMessage[];
   max_tokens: number;
   temperature: number;
   settings: Record<string, unknown>;
+  cacheable_prefix?: string | undefined;
 };
 
 export interface LLMAdapter {
@@ -33,6 +47,8 @@ export interface LLMAdapter {
   warm(): Promise<void>;
   /** Streams visible text. Aborting the signal stops the request. */
   stream(req: LLMRequest, signal: AbortSignal): AsyncIterable<string>;
+  /** Optional rich stream yielding text deltas paired with SSE usage/cache metrics. */
+  streamChunks?(req: LLMRequest, signal: AbortSignal): AsyncIterable<LLMChunk>;
 }
 
 export interface Clock {
@@ -146,6 +162,10 @@ export type CompanyProfile = {
   dna_fields?: CompanyDna;
   /** Transitional compatibility alias until Wave 1/2 prompt consumers switch to `dna` (D-138). */
   context?: string;
+  /** D-140: resolved engine config overrides attached for runtime consumption. */
+  engine_config?: EngineConfig | undefined;
+  /** D-140: per-company prompt addenda attached for runtime consumption. */
+  company_addendum?: Record<string, string> | undefined;
 };
 
 export type ScenarioLine = { speaker: Speaker; text: string; gap_ms: number; duration_ms: number };

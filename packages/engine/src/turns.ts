@@ -1,8 +1,12 @@
 /**
- * Trigger rules and the verdict parser, ported from sotto_worker/pipeline/trigger.py and
- * verdict.py. R4: only final customer turns can trigger a card.
+ * Trigger rules and strict VerdictParser, ported from sotto_worker/pipeline/trigger.py and
+ * verdict.py (Slice 4). R4: only final customer turns can trigger a card.
  */
+import type { CardPresentation } from "@sotto/shared";
+import { renderPrompt } from "./prompts.ts";
 import type { TranscriptEvent } from "./types.ts";
+
+export { renderPrompt };
 
 /** statement: anything else the customer says; signal: buying interest (owner, 21 Oct). */
 export type TurnKind = "question" | "objection" | "signal" | "statement";
@@ -49,13 +53,16 @@ export function classify(event: TranscriptEvent): TurnKind | null {
   return "statement";
 }
 
-const ANSWER = "ANSWER:";
-const SAY = "SAY:";
-const TIP = "TIP:";
-const NO_ANSWER = "NO_SAFE_ANSWER";
-const PREFIXES = [SAY, TIP, ANSWER] as const;
-const MAX_CARD_WORDS = 18;
-const MAX_WHY_WORDS = 12;
+export const SKIP = "SKIP";
+export const SAY = "SAY:";
+export const TIP = "TIP:";
+export const WARNING = "WARNING:";
+export const ANSWER = "ANSWER:";
+export const NO_ANSWER = "NO_SAFE_ANSWER";
+export const ALL_VERDICTS = ["skip", "say", "tip", "warning", "no_safe_answer"] as const;
+const PREFIXES = [SAY, TIP, WARNING, ANSWER] as const;
+export const MAX_CARD_WORDS = 18;
+export const MAX_WHY_WORDS = 12;
 const MAX_BUF_CHARS = 4096;
 
 export const DEFAULT_BANNED_OPENERS: readonly string[] = [
@@ -82,6 +89,10 @@ function splitWords(text: string): string[] {
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function isIdentChar(ch: string): boolean {
+  return /^[\p{L}\p{N}_]$/u.test(ch);
 }
 
 export function stripBannedOpener(
@@ -133,10 +144,49 @@ export function enforceWordLimit(
   return { text: win.join(" "), cut: true };
 }
 
-export type Verdict = "pending" | "answer" | "no_answer";
-export type CardKind = "say" | "tip" | "answer";
+export function splitWhy(text: string): { main: string; why: string | null } {
+  const m = WHY_SPLIT_RE.exec(text);
+  if (!m) return { main: text.trim(), why: null };
+  const main = text.slice(0, m.index).trim();
+  const why = text.slice(m.index + m[0].length).trim();
+  return { main, why: why || null };
+}
 
-/** Reads "SAY: / TIP: / ANSWER:" or "NO_SAFE_ANSWER", enforces C2 limits, and preserves WHY:. */
+export function sanitizeCard(
+  rawBody: string,
+  opts?: {
+    banned?: readonly string[] | undefined;
+    maxWords?: number | undefined;
+    maxWhyWords?: number | undefined;
+  },
+): { main: string; why: string | null; cuts: number; strips: number } {
+  const { main: mainRaw, why: whyRaw } = splitWhy(rawBody);
+  let cuts = 0;
+  let strips = 0;
+  const { cleaned, stripped } = stripBannedOpener(mainRaw, opts?.banned ?? DEFAULT_BANNED_OPENERS);
+  if (stripped) strips += 1;
+  const limited = enforceWordLimit(cleaned, opts?.maxWords ?? MAX_CARD_WORDS);
+  if (limited.cut) cuts += 1;
+  let why: string | null = null;
+  if (whyRaw) {
+    const whyLimited = enforceWordLimit(whyRaw, opts?.maxWhyWords ?? MAX_WHY_WORDS);
+    if (whyLimited.cut) cuts += 1;
+    why = whyLimited.text || null;
+  }
+  return { main: limited.text, why, cuts, strips };
+}
+
+export type Verdict = "pending" | "answer" | "no_answer" | "skip";
+export type CardKind = "say" | "tip" | "warning" | "answer";
+export type Presentation = CardPresentation;
+
+export function presentationForKind(kind: CardKind | null): Presentation {
+  if (kind === "tip") return "tip";
+  if (kind === "warning") return "warning";
+  return "say";
+}
+
+/** Reads "SKIP / SAY: / TIP: / WARNING: / ANSWER:" or "NO_SAFE_ANSWER", enforces C2 limits. */
 export class VerdictParser {
   verdict: Verdict = "pending";
   kind: CardKind | null = null;
@@ -145,6 +195,8 @@ export class VerdictParser {
   strips = 0;
   private readonly banned: readonly string[];
   private readonly maxBannedLen: number;
+  private readonly maxWords: number;
+  private readonly allowed: ReadonlySet<string>;
   private buffer = "";
   private bodyBuf = "";
   private emitted = "";
@@ -154,14 +206,39 @@ export class VerdictParser {
   private wordLimitHit = false;
   private capitalizeNext = false;
 
-  constructor(opts?: { banned?: readonly string[] }) {
+  constructor(opts?: {
+    banned?: readonly string[] | undefined;
+    maxWords?: number | undefined;
+    allowedVerdicts?: readonly string[] | undefined;
+  }) {
     this.banned = (opts?.banned ?? DEFAULT_BANNED_OPENERS).map((p) => p.trim()).filter(Boolean);
     this.maxBannedLen = this.banned.reduce((m, p) => Math.max(m, p.length), 0);
+    this.maxWords = opts?.maxWords ?? MAX_CARD_WORDS;
+    this.allowed = opts?.allowedVerdicts
+      ? new Set(opts.allowedVerdicts.map((v) => v.trim().toLowerCase()).filter(Boolean))
+      : new Set(ALL_VERDICTS);
+  }
+
+  get presentation(): Presentation {
+    return presentationForKind(this.kind);
   }
 
   private couldBePrefix(head: string): boolean {
     const up = head.toUpperCase();
-    return PREFIXES.some((p) => p.startsWith(up)) || NO_ANSWER.startsWith(up);
+    if (!up) return true;
+    return (
+      PREFIXES.some((p) => p.startsWith(up)) || NO_ANSWER.startsWith(up) || SKIP.startsWith(up)
+    );
+  }
+
+  private resolveSkip(): void {
+    if (this.allowed.has("skip")) this.verdict = "skip";
+    else if (this.allowed.has("no_safe_answer")) this.verdict = "no_answer";
+    else this.verdict = "skip";
+  }
+
+  private resolveNoAnswer(): void {
+    this.verdict = this.allowed.has("no_safe_answer") ? "no_answer" : "skip";
   }
 
   private couldBeBanned(text: string): boolean {
@@ -225,12 +302,12 @@ export class VerdictParser {
       this.bodyBuf = cleaned;
       this.openerResolved = true;
     }
-    let candidate = this.bodyBuf;
-    candidate = final ? candidate.replace(/\r?\n+$/, "") : candidate.replace(WHY_TAIL_RE, "");
+    let candidate = this.bodyBuf.replace(WHY_TAIL_RE, "");
+    if (final) candidate = candidate.replace(/\r?\n+$/, "");
     const tokens = splitWords(candidate);
     let target: string;
-    if (tokens.length > MAX_CARD_WORDS) {
-      const limited = enforceWordLimit(candidate, MAX_CARD_WORDS);
+    if (tokens.length > this.maxWords) {
+      const limited = enforceWordLimit(candidate, this.maxWords);
       this.cuts += 1;
       this.wordLimitHit = true;
       target = limited.text;
@@ -247,31 +324,47 @@ export class VerdictParser {
 
   feed(text: string): string {
     if (this.verdict === "answer") return this.emitSafeDelta(text);
-    if (this.verdict === "no_answer") return "";
+    if (this.verdict === "no_answer" || this.verdict === "skip") return "";
     if (this.buffer.length < MAX_BUF_CHARS) {
       this.buffer += text.slice(0, MAX_BUF_CHARS - this.buffer.length);
     }
     const head = this.buffer.trimStart();
     const headUp = head.toUpperCase();
-    if (headUp.startsWith(NO_ANSWER)) {
-      this.verdict = "no_answer";
+    if (
+      headUp.startsWith(NO_ANSWER) &&
+      (headUp.length === NO_ANSWER.length || !isIdentChar(headUp[NO_ANSWER.length] ?? ""))
+    ) {
+      this.resolveNoAnswer();
       return "";
     }
-    for (const [prefix, kind] of [
-      [SAY, "say"],
-      [TIP, "tip"],
-      [ANSWER, "answer"],
+    if (
+      headUp.startsWith(SKIP) &&
+      headUp.length > SKIP.length &&
+      !isIdentChar(headUp[SKIP.length] ?? "")
+    ) {
+      this.resolveSkip();
+      return "";
+    }
+    for (const [prefix, kind, verdictKey] of [
+      [SAY, "say", "say"],
+      [TIP, "tip", "tip"],
+      [WARNING, "warning", "warning"],
+      [ANSWER, "answer", "say"],
     ] as const) {
       if (headUp.startsWith(prefix)) {
+        if (!this.allowed.has(verdictKey)) {
+          this.verdict = "skip";
+          return "";
+        }
         this.verdict = "answer";
         this.kind = kind;
         return this.emitSafeDelta(head.slice(prefix.length));
       }
     }
-    if (head.length >= NO_ANSWER.length || !this.couldBePrefix(head)) {
-      this.verdict = "answer";
-      this.kind = "answer";
-      return this.emitSafeDelta(head);
+    if (!this.couldBePrefix(head)) {
+      // Strict contract: malformed/unrecognized output drops to SKIP (never fallback-to-answer).
+      this.verdict = "skip";
+      return "";
     }
     return "";
   }
@@ -279,19 +372,19 @@ export class VerdictParser {
   finish(): string {
     let out = "";
     if (this.verdict === "pending") {
-      const head = this.buffer.trim();
-      if (!head || this.couldBePrefix(head)) {
-        this.verdict = "no_answer";
+      const headUp = this.buffer.trim().toUpperCase();
+      if (headUp === SKIP) {
+        this.resolveSkip();
         return "";
       }
-      this.verdict = "answer";
-      this.kind = "answer";
-      out += this.emitSafeDelta(head);
+      this.verdict = "skip";
+      return "";
     }
     if (this.verdict !== "answer") return "";
     out += this.flushMain(true);
     if (!this.emitted.trim()) {
-      this.verdict = "no_answer";
+      this.verdict = "skip";
+      this.kind = null;
       return "";
     }
     if (this.whyBuf.trim()) {
@@ -302,20 +395,6 @@ export class VerdictParser {
     }
     return out;
   }
-}
-
-const VARIABLE = /{{\s*([a-z0-9_.]+)\s*}}/g;
-
-/** Prompt template render ({{name}}), as sotto_worker/prompts/registry.py. */
-export function renderPrompt(body: string, variables: Record<string, string>): string {
-  const missing = new Set<string>();
-  for (const m of body.matchAll(VARIABLE)) {
-    const name = m[1] as string;
-    if (!(name in variables)) missing.add(name);
-  }
-  if (missing.size)
-    throw new Error(`missing prompt variable(s): ${[...missing].sort().join(", ")}`);
-  return body.replace(VARIABLE, (_m, name: string) => variables[name] ?? "");
 }
 
 export function questionHash(text: string): string {

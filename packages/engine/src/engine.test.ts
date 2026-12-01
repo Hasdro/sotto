@@ -5,6 +5,7 @@ import { checkKeyHost, DemoModel, makeLLM, OpenAIChat, sseData } from "./adapter
 import { openStt, type SocketLike } from "./adapters/stt.ts";
 import { buildRuntime, type CallSummary, KEEP_WARM_EVERY_MS, LocalCallBridge } from "./call.ts";
 import { matchText, PlaybookIndex } from "./playbook.ts";
+import { resolveCompanyAddendum } from "./prompts.ts";
 import { AllProvidersFailed, ModelRouter, type RouteResult } from "./router.ts";
 import { CallSession } from "./session.ts";
 import { CustomerAudio, EndOfTurnVAD, midThought } from "./spoken.ts";
@@ -49,14 +50,14 @@ describe("playbook", () => {
     follow_up: "",
     tags,
   });
-  // Six alike entries: a question naming all six keywords scores ≈ 0.40 against each — below the
-  // 0.42 bar, so no playbook card — and on equal scores the first three are the three nearest.
+  // Six alike entries: a question naming all six keywords scores well below 0.72 against each —
+  // so no playbook card — and on equal scores the first three are the three nearest.
   const SIX = [
     entry("deposit", "Deposit terms?", "Ten percent on booking.", ["deposit"]),
     entry("cards", "Card terms?", "Visa, Mastercard and Amex.", ["card"]),
     entry("due", "Instalment terms?", "On the first of each month.", ["instalment"]),
-    entry("gym", "Gym terms?", "Yes, on the roof.", ["gym"]),
-    entry("pool", "Pool terms?", "Yes, heated.", ["pool"]),
+    entry("gym", "Gym terms?", "Rooftop access included.", ["gym"]),
+    entry("pool", "Pool terms?", "Heated year round.", ["pool"]),
     entry("parking", "Parking terms?", "One covered space.", ["parking"]),
   ];
   const ASK = "Deposit by card, instalments, and do the gym, pool and parking cost extra?";
@@ -153,7 +154,8 @@ describe("turns", () => {
     expect(n.feed("_ANSWER")).toBe("");
     expect(n.verdict).toBe("no_answer");
     const raw = new VerdictParser();
-    expect(raw.feed("Happy to help with that")).toBe("Happy to help with that");
+    expect(raw.feed("Happy to help with that")).toBe("");
+    expect(raw.verdict).toBe("skip");
     const say = new VerdictParser();
     const sayOut =
       say.feed("SAY: I hear you, book the Thursday slot.\nWHY: Anchors next step.") + say.finish();
@@ -168,7 +170,7 @@ describe("turns", () => {
 
     const emptyWhy = new VerdictParser();
     expect(emptyWhy.feed("say: I hear you.\nWHY: Empty main.") + emptyWhy.finish()).toBe("");
-    expect(emptyWhy.verdict).toBe("no_answer");
+    expect(emptyWhy.verdict).toBe("skip");
 
     const longWords = Array.from({ length: 24 }, (_, i) => `word${i}`).join(" ");
     const over = new VerdictParser();
@@ -284,6 +286,14 @@ describe("a card for every customer sentence (owner, 21 Oct)", () => {
     expect(r.cards.filter((c) => c.done).map((c) => c.type)).toEqual(["holding"]);
     expect(r.escalations).toHaveLength(1);
   });
+  it("emits 0 cards, 0 holding, and 0 escalations on SKIP or malformed model output", async () => {
+    for (const out of ["SKIP", "Sure, here are the details without a verdict."]) {
+      const r = run(out);
+      await r.say("Do you allow pets?");
+      expect(r.cards).toEqual([]);
+      expect(r.escalations).toEqual([]);
+    }
+  });
 });
 
 describe("router (R2 backup race)", () => {
@@ -305,11 +315,14 @@ describe("router (R2 backup race)", () => {
     expect(result.winner).toBe("primary");
   });
   it("races the backup after the first-token deadline", async () => {
+    fakeTime();
     const result: RouteResult = {};
-    const out = await collect(
+    const p = collect(
       router(new Scripted("p", { delay: 400, text: "P" }), new Scripted("b", { text: "B" })),
       result,
     );
+    await pass(100);
+    const out = await p;
     expect(out).toBe("B");
     expect(result.fallbackReason).toBe("timeout");
   });
@@ -327,6 +340,7 @@ describe("router (R2 backup race)", () => {
     ).rejects.toBeInstanceOf(AllProvidersFailed);
   });
   it("gives each model its own settings, not the primary's (T-019)", async () => {
+    fakeTime();
     const p = new Scripted("p", { delay: 400, text: "P" });
     const b = new Scripted("b", { text: "B" });
     const r = new ModelRouter(
@@ -347,7 +361,9 @@ describe("router (R2 backup race)", () => {
       (route) => (route.provider === "p" ? p : b),
       realClock,
     );
-    expect(await collect(r, {})).toBe("B");
+    const collectP = collect(r, {});
+    await pass(100);
+    expect(await collectP).toBe("B");
     expect(p.seen[0]).toMatchObject({ max_tokens: 300, settings: { reasoning_effort: "low" } });
     expect(b.seen[0]).toMatchObject({
       max_tokens: 120,
@@ -449,12 +465,15 @@ describe("local call (demo protocol, offline model)", () => {
       },
     });
     bridge.handle({ type: "say", speaker: "customer", text: "What's the payment plan?" });
+    await pass(200);
     bridge.handle({ type: "say", speaker: "customer", text: "Do you allow pets?" });
+    await pass(2200);
     bridge.handle({
       type: "say",
       speaker: "customer",
       text: "Honestly the location is out of our budget.",
     });
+    await pass(2200);
     bridge.handle({ type: "say", speaker: "agent", text: "What's the payment plan?" });
     await pass(2200);
     bridge.handle({ type: "end" });
@@ -524,11 +543,12 @@ describe("local call (demo protocol, offline model)", () => {
     for (const note of [...none.notes, ...noBackup.notes]) expect(note).not.toMatch(/_API_KEY/);
   });
   it("says plainly when speech-to-text is not connected (no key names)", async () => {
+    fakeTime();
     const msgs: DemoServerMessage[] = [];
     const runtime = buildRuntime({ ...bundle, keys: {} });
     const bridge = new LocalCallBridge({ runtime, send: (m) => msgs.push(m) });
     bridge.handle({ type: "audio_start", sample_rate: 16000 });
-    await new Promise((r) => setTimeout(r, 0));
+    await pass(0);
     const errors = msgs.filter((m) => m.type === "error").map((m) => m.message);
     expect(errors).toEqual(["Speech-to-text is off — ask your admin to connect it."]);
     bridge.close();
@@ -690,7 +710,7 @@ describe("spoken turns", () => {
   });
 
   it("sends one turn with t0 at the end of speech", async () => {
-    // Real timers on purpose: one end-to-end check that audio becomes a turn on a real clock.
+    fakeTime();
     let sock: FakeSocket | null = null;
     const turns: [string, number][] = [];
     const audio = new CustomerAudio({
@@ -717,7 +737,7 @@ describe("spoken turns", () => {
       turn_is_formatted: true,
       words: [{ start: 10, end: 700 }],
     });
-    await realClock.sleep(250);
+    await pass(250);
     expect(turns).toHaveLength(1);
     expect(turns[0]?.[0]).toBe("Is there parking?");
     expect(turns[0]?.[1]).toBeLessThanOrEqual(before);
@@ -881,17 +901,20 @@ describe("CRM brief (R10, context rail)", () => {
     return req;
   }
 
-  it("appends the attached record to the per-turn message, never the cached prefix", async () => {
+  it("routes crmBrief explicitly through call.context_brief without hidden briefPrompt appends", async () => {
     const req = await ask("Contact: Jane Doe, CFO");
-    expect(req.messages[0]?.content).toContain("CRM:\nContact: Jane Doe, CFO");
-    expect(req.system).not.toContain("Jane Doe");
+    expect(req.system).toContain("<call_context>\nContact: Jane Doe, CFO\n</call_context>");
+    expect(req.messages[0]?.content).not.toContain("CRM:\n");
   });
 
-  it("adds nothing without a brief or without the prompt (older bundles)", async () => {
-    for (const r of [await ask(null), await ask(""), await ask("Contact: Jane", false)]) {
+  it("omits CRM brief when empty or disabled via context_sources", async () => {
+    for (const r of [await ask(null), await ask("")]) {
+      expect(r.system).toContain("<call_context>\n(none)\n</call_context>");
       expect(r.messages[0]?.content).not.toContain("CRM:");
-      expect(r.messages[0]?.content).not.toContain("Jane");
     }
+    const rNoPrompt = await ask("Contact: Jane", false);
+    expect(rNoPrompt.system).toContain("<call_context>\nContact: Jane\n</call_context>");
+    expect(rNoPrompt.messages[0]?.content).not.toContain("CRM:");
   });
 });
 
@@ -948,11 +971,10 @@ describe("Learned instructions (R11, D-034)", () => {
     return req;
   }
 
-  it("adds style rules to the cacheable system part (never the turn)", async () => {
+  it("adds style rules to the cacheable system part (never the turn) without silent appends", async () => {
     const req = await ask(["Keep it under 15 words.", "  ", "Name the next step."]);
-    expect(req.system).toContain(
-      "3. Agent style memory: - Keep it under 15 words.\n- Name the next step.",
-    );
+    expect(req.system).toContain("Style memory:\n- Keep it under 15 words.\n- Name the next step.");
+    expect(req.system).not.toContain("Team style (the playbook wins):");
     expect(req.messages[0]?.content).not.toContain("Keep it under 15 words.");
   });
 
@@ -971,7 +993,7 @@ describe("Learned instructions (R11, D-034)", () => {
     expect(req.system).not.toContain("Old company rule.");
   });
 
-  it("injects agentTone, howWeTalk, bannedPhrases, gamePlan, and callState", async () => {
+  it("injects agentTone, howWeTalk, bannedPhrases, gamePlan, callState, and static cacheablePrefix", async () => {
     const prompt = bundle.prompts.suggest;
     if (!prompt) throw new Error("missing suggest prompt");
     const seen: LLMRequest[] = [];
@@ -1012,8 +1034,9 @@ describe("Learned instructions (R11, D-034)", () => {
     const r = seen[0];
     expect(r?.system).toContain("direct — Numbers first");
     expect(r?.system).toContain("Trust me");
-    expect(r?.messages[0]?.content).toContain("Goal 1: close demo");
-    expect(r?.messages[0]?.content).toContain("Budget approved");
+    expect(r?.system).toContain("<game_plan>\nGoal 1: close demo\n</game_plan>");
+    expect(r?.cacheable_prefix).toBe(r?.system);
+    expect(r?.messages[0]?.content).toContain("<call_state>\nBudget approved\n</call_state>");
 
     const sDynamic = new CallSession({
       callId: "c-tone-fn",
@@ -1036,6 +1059,529 @@ describe("Learned instructions (R11, D-034)", () => {
       1000,
     );
     await sDynamic.drain();
-    expect(seen[1]?.messages[0]?.content).toContain("Dynamic callback goal");
+    expect(seen[1]?.system).toContain("Dynamic callback goal");
+  });
+
+  it("maintains <recent_cards> window (max 3, WHY stripped), emits presentation, and wires CallStateUpdater", async () => {
+    const prompt = bundle.prompts.suggest;
+    const callStatePrompt = bundle.prompts.call_state;
+    if (!prompt || !callStatePrompt) throw new Error("missing prompts");
+    const seenSuggest: LLMRequest[] = [];
+    const seenState: LLMRequest[] = [];
+    const cards: {
+      seq: number;
+      presentation?: string | null | undefined;
+      type: string;
+      delta: string;
+    }[] = [];
+    const stateUpdates: string[] = [];
+    let turn = 0;
+    const s = new CallSession({
+      callId: "c-recent",
+      company: {
+        ...bundle.company,
+        ai_answers_allowed: true,
+        dna: "Product: Sotto",
+        engine_config: {
+          ...(bundle.engine_config as NonNullable<CallBundle["engine_config"]>),
+          verdicts: {
+            skip: true,
+            say: true,
+            tip: true,
+            warning: true,
+            agent_policy_watch: true,
+            no_safe_answer: true,
+          },
+          context_sources: {
+            company_dna: true,
+            playbook: true,
+            call_state: true,
+            game_plan: true,
+          },
+        },
+      },
+      router: new ModelRouter(
+        {
+          suggest: { provider: "fake", model: "suggest" },
+          call_state: { provider: "fake", model: "state" },
+        },
+        (route) => ({
+          provider: "fake",
+          model: route.model,
+          warm: async () => {},
+          async *stream(req) {
+            if (route.model === "state") {
+              seenState.push(req);
+              yield "Stage: Discovery\nCustomer Need & Pain: [Confirmed] Needs CRM sync.";
+              return;
+            }
+            seenSuggest.push(req);
+            turn += 1;
+            yield `TIP: Ask step ${turn}.\nWHY: Hidden coaching ${turn}.`;
+          },
+        }),
+        realClock,
+      ),
+      prompt,
+      callStatePrompt,
+      playbook: new PlaybookIndex([]),
+      clock: realClock,
+      onCard: (c) => cards.push(c),
+      onEscalation: () => {},
+      onTiming: () => {},
+      onCallState: (st) => stateUpdates.push(st),
+    });
+
+    for (let i = 1; i <= 5; i += 1) {
+      s.onTranscript(
+        {
+          speaker: "customer",
+          text: `Question ${i}?`,
+          final: true,
+          start_ms: i * 1000,
+          end_ms: i * 1000 + 500,
+        },
+        i * 1000 + 500,
+      );
+      await s.drain();
+    }
+
+    expect(cards.filter((c) => c.seq === 0).map((c) => c.presentation)).toEqual([
+      "tip",
+      "tip",
+      "tip",
+      "tip",
+      "tip",
+    ]);
+    expect(seenState.length).toBeGreaterThanOrEqual(1);
+    expect(stateUpdates.at(-1)).toContain("[Confirmed] Needs CRM sync.");
+    const lastTurnUser = seenSuggest.at(-1)?.messages[0]?.content ?? "";
+    const recentBlock = lastTurnUser.split("<recent_cards>")[1]?.split("</recent_cards>")[0] ?? "";
+    expect(recentBlock).not.toContain("WHY:");
+    expect(recentBlock).not.toContain("Ask step 1.");
+    expect(recentBlock).toContain("- [tip] Ask step 2.");
+    expect(recentBlock).toContain("- [tip] Ask step 3.");
+    expect(recentBlock).toContain("- [tip] Ask step 4.");
+    expect(recentBlock).not.toContain("Ask step 5.");
+    expect(lastTurnUser).toContain("[Confirmed] Needs CRM sync.");
+  });
+
+  it("aborts an unrendered pending turn (writer === null && !holdingSent) when a new customer turn arrives, but keeps streaming or held turns", async () => {
+    fakeTime();
+    const prompt = bundle.prompts.suggest;
+    if (!prompt) throw new Error("missing suggest prompt");
+
+    // Case 1: Turn 1 still waiting (writer === null && !holdingSent) -> aborted on Turn 2
+    const cards1: { card_id: string; source: string; delta: string; done: boolean }[] = [];
+    const esc1: unknown[] = [];
+    const slowThenFast: LLMAdapter = {
+      provider: "fake",
+      model: "m",
+      warm: async () => {},
+      async *stream(req, signal) {
+        const turnPart = req.messages[0]?.content.split("<customer_turn>")[1] ?? "";
+        const delay = turnPart.includes("pets") ? 400 : 100;
+        await realClock.sleep(delay, signal);
+        if (signal.aborted) return;
+        yield turnPart.includes("pets") ? "NO_SAFE_ANSWER" : "SAY: Nearby schools available.";
+      },
+    };
+    const s1 = new CallSession({
+      callId: "c-abort-1",
+      company: { ...bundle.company, ai_answers_allowed: true },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => slowThenFast,
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex([]),
+      clock: realClock,
+      onCard: (c) => cards1.push(c),
+      onEscalation: (e) => esc1.push(e),
+      onTiming: () => {},
+    });
+    const t1Start = realClock.now();
+    s1.onTranscript(
+      { speaker: "customer", text: "Do you allow pets?", final: true, start_ms: 0, end_ms: 500 },
+      t1Start,
+    );
+    await pass(200);
+    s1.onTranscript(
+      {
+        speaker: "customer",
+        text: "Is there a school nearby?",
+        final: true,
+        start_ms: 600,
+        end_ms: 700,
+      },
+      realClock.now(),
+    );
+    await pass(6000);
+    await s1.drain();
+    expect(cards1.filter((c) => c.done).map((c) => c.source)).toEqual(["ai"]);
+    expect(cards1.map((c) => c.delta).join("")).toBe("Nearby schools available.");
+    expect(esc1).toEqual([]);
+
+    // Case 2: Turn 1 already rendered holding card (holdingSent === true) -> NOT aborted, still escalates
+    const cards2: { type: string; source: string; delta: string; done: boolean }[] = [];
+    const esc2: { question: string }[] = [];
+    const holdThenFast: LLMAdapter = {
+      provider: "fake",
+      model: "m",
+      warm: async () => {},
+      async *stream(req, signal) {
+        const turnPart = req.messages[0]?.content.split("<customer_turn>")[1] ?? "";
+        if (turnPart.includes("pets")) {
+          await realClock.sleep(4000, signal);
+          if (signal.aborted) return;
+          yield "NO_SAFE_ANSWER";
+          return;
+        }
+        await realClock.sleep(50, signal);
+        if (signal.aborted) return;
+        yield "SAY: School is five minutes away.";
+      },
+    };
+    const s2 = new CallSession({
+      callId: "c-abort-2",
+      company: { ...bundle.company, ai_answers_allowed: true },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => holdThenFast,
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex([]),
+      clock: realClock,
+      onCard: (c) => cards2.push(c),
+      onEscalation: (e) => esc2.push(e),
+      onTiming: () => {},
+    });
+    s2.onTranscript(
+      { speaker: "customer", text: "Do you allow pets?", final: true, start_ms: 0, end_ms: 500 },
+      realClock.now(),
+    );
+    await pass(1500);
+    expect(cards2.map((c) => c.type)).toContain("holding");
+    s2.onTranscript(
+      {
+        speaker: "customer",
+        text: "Is there a school nearby?",
+        final: true,
+        start_ms: 1600,
+        end_ms: 2000,
+      },
+      realClock.now(),
+    );
+    await pass(6000);
+    await s2.drain();
+    expect(esc2.map((e) => e.question)).toEqual(["Do you allow pets?"]);
+    expect(cards2.some((c) => c.delta.includes("School is five minutes away."))).toBe(true);
+
+    // Case 3: Turn 1 already streaming (writer !== null) -> NOT aborted, finishes naturally
+    const cards3: { card_id: string; delta: string; done: boolean }[] = [];
+    const streamingAdapter: LLMAdapter = {
+      provider: "fake",
+      model: "m",
+      warm: async () => {},
+      async *stream(req, signal) {
+        const turnPart = req.messages[0]?.content.split("<customer_turn>")[1] ?? "";
+        if (turnPart.includes("pets")) {
+          yield "SAY: First ";
+          await realClock.sleep(200, signal);
+          if (signal.aborted) return;
+          yield "streaming card.";
+          return;
+        }
+        await realClock.sleep(50, signal);
+        yield "SAY: Second card.";
+      },
+    };
+    const s3 = new CallSession({
+      callId: "c-abort-3",
+      company: { ...bundle.company, ai_answers_allowed: true },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => streamingAdapter,
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex([]),
+      clock: realClock,
+      onCard: (c) => cards3.push(c),
+      onEscalation: () => {},
+      onTiming: () => {},
+    });
+    s3.onTranscript(
+      { speaker: "customer", text: "Do you allow pets?", final: true, start_ms: 0, end_ms: 500 },
+      realClock.now(),
+    );
+    await pass(50);
+    s3.onTranscript(
+      {
+        speaker: "customer",
+        text: "Is there a school nearby?",
+        final: true,
+        start_ms: 550,
+        end_ms: 600,
+      },
+      realClock.now(),
+    );
+    await pass(1000);
+    await s3.drain();
+    expect(cards3.filter((c) => c.done)).toHaveLength(2);
+    const byCard = [...new Set(cards3.map((c) => c.card_id))].map((id) =>
+      cards3
+        .filter((c) => c.card_id === id)
+        .map((c) => c.delta)
+        .join(""),
+    );
+    expect(byCard).toContain("First streaming card.");
+    expect(byCard).toContain("Second card.");
+  });
+
+  it("enforces Contextual Bypass Gate (blocks objections, repeats, and say=false), seq>0 metadata, WARNING presentation, resolveCompanyAddendum, and context_sources toggles", async () => {
+    const prompt = bundle.prompts.suggest;
+    if (!prompt) throw new Error("missing suggest prompt");
+    const seen: LLMRequest[] = [];
+    const cards: {
+      seq: number;
+      type: string;
+      source: string;
+      label?: string | null | undefined;
+      presentation?: string | null | undefined;
+      delta: string;
+      done: boolean;
+    }[] = [];
+    const faqWithObjText = {
+      id: "faq-expensive",
+      kind: "faq",
+      question: "Too expensive compared to competitors?",
+      short_answer: "Compare total lifecycle ROI.",
+      details: "",
+      follow_up: "",
+      tags: ["expensive"],
+    };
+    let replyMode: "chunks" | "warning" = "chunks";
+    const s = new CallSession({
+      callId: "c-bypass",
+      company: {
+        ...bundle.company,
+        ai_answers_allowed: true,
+        dna: "Unique Secret DNA Fact",
+      },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => ({
+          provider: "fake",
+          model: "m",
+          warm: async () => {},
+          async *stream(req) {
+            seen.push(req);
+            if (replyMode === "warning") {
+              yield "WARNING: Never match competitor pricing without approval.";
+              return;
+            }
+            yield "TIP: Pivot ";
+            yield "to timeline.";
+          },
+        }),
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex([...bundle.playbook, faqWithObjText]),
+      clock: realClock,
+      onCard: (c) => cards.push(c),
+      onEscalation: () => {},
+      onTiming: () => {},
+    });
+
+    // 1. Fresh FAQ >= 0.72 with say allowed -> playbook bypass
+    s.onTranscript(
+      {
+        speaker: "customer",
+        text: "What's the payment plan?",
+        final: true,
+        start_ms: 0,
+        end_ms: 500,
+      },
+      500,
+    );
+    await s.drain();
+    expect(cards.filter((c) => c.done).map((c) => c.source)).toEqual(["playbook"]);
+    expect(seen).toHaveLength(0);
+
+    // 2. Repeat of same FAQ -> blocked by recent_cards, routed to contextual suggest; seq > 0 has presentation: null & label: null
+    s.onTranscript(
+      {
+        speaker: "customer",
+        text: "What's the payment plan?",
+        final: true,
+        start_ms: 1000,
+        end_ms: 1500,
+      },
+      1500,
+    );
+    await s.drain();
+    expect(seen).toHaveLength(1);
+    const aiChunks = cards.filter((c) => c.source === "ai");
+    expect(aiChunks[0]?.seq).toBe(0);
+    expect(aiChunks[0]?.presentation).toBe("tip");
+    expect(
+      aiChunks.filter((c) => c.seq > 0).every((c) => c.presentation === null && c.label === null),
+    ).toBe(true);
+
+    // 3. Objection turn matching a >= 0.72 FAQ -> MUST NOT bypass to playbook; routes to suggest & emits WARNING presentation on seq 0
+    replyMode = "warning";
+    s.onTranscript(
+      {
+        speaker: "customer",
+        text: "Too expensive compared to competitors",
+        final: true,
+        start_ms: 2000,
+        end_ms: 2500,
+      },
+      2500,
+    );
+    await s.drain();
+    expect(seen).toHaveLength(2);
+    const warnCard = cards.find((c) => c.type === "warning");
+    expect(warnCard).toMatchObject({ seq: 0, type: "warning", presentation: "warning" });
+
+    // 4. verdicts: { say: false } blocks playbook bypass even on a fresh exact FAQ
+    const noSayCards: { source: string; done: boolean }[] = [];
+    const noSaySeen: LLMRequest[] = [];
+    const sNoSay = new CallSession({
+      callId: "c-no-say",
+      company: { ...bundle.company, ai_answers_allowed: true },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => ({
+          provider: "fake",
+          model: "m",
+          warm: async () => {},
+          async *stream(req) {
+            noSaySeen.push(req);
+            yield "TIP: Ask discovery.";
+          },
+        }),
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex(bundle.playbook),
+      clock: realClock,
+      onCard: (c) => noSayCards.push(c),
+      onEscalation: () => {},
+      onTiming: () => {},
+      engineConfig: {
+        ...(bundle.engine_config as NonNullable<CallBundle["engine_config"]>),
+        verdicts: {
+          skip: true,
+          say: false,
+          tip: true,
+          warning: true,
+          agent_policy_watch: true,
+          no_safe_answer: true,
+        },
+      },
+    });
+    sNoSay.onTranscript(
+      {
+        speaker: "customer",
+        text: "What's the payment plan?",
+        final: true,
+        start_ms: 0,
+        end_ms: 500,
+      },
+      500,
+    );
+    await sNoSay.drain();
+    expect(noSaySeen).toHaveLength(1);
+    expect(noSayCards.filter((c) => c.done).map((c) => c.source)).toEqual(["ai"]);
+
+    // 5. resolveCompanyAddendum honors prompt_mode ("addendum", "replace", unset default)
+    expect(
+      resolveCompanyAddendum({
+        key: "suggest",
+        companyAddendum: { suggest: "Mention 24/7 support." },
+      }),
+    ).toBe("Mention 24/7 support.");
+    expect(
+      resolveCompanyAddendum({
+        key: "suggest",
+        engineConfig: {
+          ...(bundle.engine_config as NonNullable<CallBundle["engine_config"]>),
+          prompt_mode: { suggest: "replace" },
+        },
+        companyAddendum: { suggest: "Mention 24/7 support." },
+      }),
+    ).toBe("");
+    expect(
+      resolveCompanyAddendum({
+        key: "suggest",
+        engineConfig: {
+          ...(bundle.engine_config as NonNullable<CallBundle["engine_config"]>),
+          prompt_mode: { suggest: "addendum" },
+        },
+        companyAddendum: { suggest: "  Explicit addendum.  " },
+      }),
+    ).toBe("Explicit addendum.");
+
+    // 6. context_sources toggles hide DNA, playbook, call_state, game_plan
+    const sHidden = new CallSession({
+      callId: "c-hidden",
+      company: {
+        ...bundle.company,
+        ai_answers_allowed: true,
+        dna: "Unique Secret DNA Fact",
+        engine_config: {
+          ...(bundle.engine_config as NonNullable<CallBundle["engine_config"]>),
+          context_sources: {
+            company_dna: false,
+            playbook: false,
+            call_state: false,
+            game_plan: false,
+          },
+        },
+      },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "m" } },
+        () => ({
+          provider: "fake",
+          model: "m",
+          warm: async () => {},
+          async *stream(req) {
+            seen.push(req);
+            yield "TIP: Ask timeline.";
+          },
+        }),
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex(bundle.playbook),
+      clock: realClock,
+      onCard: () => {},
+      onEscalation: () => {},
+      onTiming: () => {},
+      gamePlan: "Secret plan text.",
+      callState: () => "Secret call state.",
+    });
+    sHidden.onTranscript(
+      {
+        speaker: "customer",
+        text: "What's the payment plan?",
+        final: true,
+        start_ms: 0,
+        end_ms: 500,
+      },
+      500,
+    );
+    await sHidden.drain();
+    const lastReq = seen.at(-1);
+    expect(lastReq?.system).not.toContain("Unique Secret DNA Fact");
+    expect(lastReq?.system).not.toContain("Secret plan text");
+    expect(lastReq?.messages[0]?.content).not.toContain("Ten percent on booking");
+    expect(lastReq?.messages[0]?.content).not.toContain("Secret call state");
   });
 });

@@ -6,7 +6,7 @@
  * Each key only ever goes to its own vendor's host over https (D-016), checked before sending.
  * Docs: platform.openai.com/docs/api-reference/chat/create (stream), docs.claude.com streaming.
  */
-import type { Clock, LLMAdapter, LLMRequest, StageRoute } from "../types.ts";
+import type { Clock, LLMAdapter, LLMChunk, LLMRequest, LLMUsage, StageRoute } from "../types.ts";
 
 /** The one host each platform key may be sent to (sotto_worker/adapters/factory.py). */
 export const KEY_HOSTS: Record<string, string> = {
@@ -117,7 +117,29 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncIterable<
   }
 }
 
-async function failure(res: Response, vendor: string): Promise<Error> {
+export class ProviderHttpError extends Error {
+  readonly statusCode: number;
+  readonly retryAfterMs: number | undefined;
+  readonly bodyDetail: string;
+
+  constructor(message: string, statusCode: number, bodyDetail = "", retryAfterMs?: number) {
+    super(message);
+    this.name = "ProviderHttpError";
+    this.statusCode = statusCode;
+    this.bodyDetail = bodyDetail;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+function parseRetryAfterHeader(res: Response): number | undefined {
+  const raw = res.headers?.get?.("retry-after");
+  if (!raw) return undefined;
+  const seconds = Number(raw.trim());
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return Math.max(1000, Math.round(seconds * 1000));
+}
+
+async function failure(res: Response, vendor: string): Promise<ProviderHttpError> {
   let detail = "";
   try {
     const text = await res.text();
@@ -125,7 +147,36 @@ async function failure(res: Response, vendor: string): Promise<Error> {
   } catch {
     /* body unreadable */
   }
-  return new Error(`${vendor} answered ${res.status}${detail ? `: ${detail}` : ""}`);
+  const message = `${vendor} answered ${res.status}${detail ? `: ${detail}` : ""}`;
+  return new ProviderHttpError(message, res.status, detail, parseRetryAfterHeader(res));
+}
+
+function rejectsStreamOptions(err: ProviderHttpError): boolean {
+  const msg = `${err.message} ${err.bodyDetail}`.toLowerCase();
+  if (msg.includes("stream_options")) return true;
+  return ["unknown field", "unrecognized", "extra inputs", "additional properties"].some((h) =>
+    msg.includes(h),
+  );
+}
+
+type RawOpenAIUsage = {
+  prompt_tokens?: unknown;
+  completion_tokens?: unknown;
+  cached_tokens?: unknown;
+  prompt_tokens_details?: { cached_tokens?: unknown } | null;
+};
+
+function extractOpenAIUsage(raw: RawOpenAIUsage | null | undefined): LLMUsage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const promptTokens = Number(raw.prompt_tokens ?? 0) || 0;
+  const completionTokens = Number(raw.completion_tokens ?? 0) || 0;
+  const cachedTokens =
+    Number(raw.prompt_tokens_details?.cached_tokens ?? raw.cached_tokens ?? 0) || 0;
+  return {
+    prompt_tokens: promptTokens,
+    completion_tokens: completionTokens,
+    cached_tokens: cachedTokens,
+  };
 }
 
 export class OpenAIChat implements LLMAdapter {
@@ -139,6 +190,8 @@ export class OpenAIChat implements LLMAdapter {
   private readonly key: string | null;
 
   private readonly fetchFn: Fetch;
+
+  private supportsStreamOptions = true;
 
   constructor(
     provider: string,
@@ -174,36 +227,83 @@ export class OpenAIChat implements LLMAdapter {
   }
 
   async *stream(req: LLMRequest, signal: AbortSignal): AsyncIterable<string> {
+    for await (const chunk of this.streamChunks(req, signal)) {
+      if (chunk.text) yield chunk.text;
+    }
+  }
+
+  async *streamChunks(req: LLMRequest, signal: AbortSignal): AsyncIterable<LLMChunk> {
     const messages = [
       ...(req.system ? [{ role: "system", content: req.system }] : []),
       ...req.messages,
     ];
     const body: Record<string, unknown> = { model: this.model, messages, stream: true };
+    if (this.supportsStreamOptions) body.stream_options = { include_usage: true };
     if (this.provider === "openai") body.max_completion_tokens = req.max_tokens;
     else {
       body.max_tokens = req.max_tokens;
       body.temperature = req.temperature;
     }
-    if ("reasoning_effort" in req.settings) body.reasoning_effort = req.settings.reasoning_effort;
-    const res = await this.fetchFn(this.url, {
+    if (req.settings.reasoning_effort != null)
+      body.reasoning_effort = req.settings.reasoning_effort;
+    let res = await this.fetchFn(this.url, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(body),
       signal,
     });
-    if (!res.ok || !res.body) throw await failure(res, this.provider);
+    if (!res.ok) {
+      const err = await failure(res, this.provider);
+      if (
+        "stream_options" in body &&
+        (err.statusCode === 400 || err.statusCode === 422) &&
+        rejectsStreamOptions(err)
+      ) {
+        this.supportsStreamOptions = false;
+        delete body.stream_options;
+        res = await this.fetchFn(this.url, {
+          method: "POST",
+          headers: this.headers(),
+          body: JSON.stringify(body),
+          signal,
+        });
+        if (!res.ok || !res.body) throw await failure(res, this.provider);
+      } else {
+        throw err;
+      }
+    }
+    if (!res.body) throw await failure(res, this.provider);
     for await (const data of sseData(res.body)) {
       if (data === "[DONE]") return;
-      let parsed: { choices?: { delta?: { content?: string | null } }[] };
+      let parsed: {
+        choices?: { delta?: { content?: string | null } }[];
+        usage?: RawOpenAIUsage | null;
+      };
       try {
         parsed = JSON.parse(data);
       } catch {
         continue;
       }
-      const text = parsed.choices?.[0]?.delta?.content;
-      if (text) yield text;
+      const text = parsed.choices?.[0]?.delta?.content ?? "";
+      const usage = extractOpenAIUsage(parsed.usage);
+      if (text) yield { text, ...(usage ? { usage } : {}) };
+      else if (usage) yield { text: "", usage };
     }
   }
+}
+
+function anthropicSystemBlocks(req: LLMRequest): Array<Record<string, unknown>> | undefined {
+  if (!req.system) return undefined;
+  const prefix = req.cacheable_prefix;
+  if (prefix && req.system.startsWith(prefix)) {
+    const blocks: Array<Record<string, unknown>> = [
+      { type: "text", text: prefix, cache_control: { type: "ephemeral" } },
+    ];
+    const rest = req.system.slice(prefix.length);
+    if (rest) blocks.push({ type: "text", text: rest });
+    return blocks;
+  }
+  return [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }];
 }
 
 export class AnthropicChat implements LLMAdapter {
@@ -242,15 +342,20 @@ export class AnthropicChat implements LLMAdapter {
   }
 
   async *stream(req: LLMRequest, signal: AbortSignal): AsyncIterable<string> {
+    for await (const chunk of this.streamChunks(req, signal)) {
+      if (chunk.text) yield chunk.text;
+    }
+  }
+
+  async *streamChunks(req: LLMRequest, signal: AbortSignal): AsyncIterable<LLMChunk> {
     const body: Record<string, unknown> = {
       model: this.model,
       max_tokens: req.max_tokens,
       stream: true,
       messages: req.messages,
     };
-    if (req.system) {
-      body.system = [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }];
-    }
+    const systemBlocks = anthropicSystemBlocks(req);
+    if (systemBlocks) body.system = systemBlocks;
     if ("thinking" in req.settings) body.thinking = req.settings.thinking;
     const res = await this.fetchFn(ANTHROPIC_URL, {
       method: "POST",
@@ -259,18 +364,68 @@ export class AnthropicChat implements LLMAdapter {
       signal,
     });
     if (!res.ok || !res.body) throw await failure(res, "anthropic");
+
+    let hasUsage = false;
+    let usageEmitted = false;
+    let inputTokens = 0;
+    let cacheRead = 0;
+    let cacheCreation = 0;
+    let outputTokens = 0;
+
+    const buildUsage = (): LLMUsage => ({
+      prompt_tokens: inputTokens + cacheRead + cacheCreation,
+      completion_tokens: outputTokens,
+      cached_tokens: cacheRead,
+      cache_read_input_tokens: cacheRead,
+      cache_creation_input_tokens: cacheCreation,
+    });
+
     for await (const data of sseData(res.body)) {
-      let parsed: { type?: string; delta?: { type?: string; text?: string }; error?: unknown };
+      let parsed: {
+        type?: string;
+        delta?: { type?: string; text?: string };
+        message?: { usage?: Record<string, unknown> };
+        usage?: Record<string, unknown>;
+        error?: unknown;
+      };
       try {
         parsed = JSON.parse(data);
       } catch {
         continue;
       }
       if (parsed.type === "error") throw new Error("anthropic stream error");
-      if (parsed.type === "content_block_delta" && parsed.delta?.type === "text_delta") {
-        if (parsed.delta.text) yield parsed.delta.text;
+      if (parsed.type === "message_start" && parsed.message?.usage) {
+        const u = parsed.message.usage;
+        hasUsage = true;
+        inputTokens = Number(u.input_tokens ?? 0) || 0;
+        cacheRead = Number(u.cache_read_input_tokens ?? 0) || 0;
+        cacheCreation = Number(u.cache_creation_input_tokens ?? 0) || 0;
+        outputTokens = Number(u.output_tokens ?? 0) || 0;
+      } else if (parsed.type === "content_block_delta" && parsed.delta?.type === "text_delta") {
+        if (parsed.delta.text) yield { text: parsed.delta.text };
+      } else if (parsed.type === "message_delta" && parsed.usage) {
+        const u = parsed.usage;
+        hasUsage = true;
+        if (u.input_tokens !== undefined) inputTokens = Number(u.input_tokens) || 0;
+        if (u.cache_read_input_tokens !== undefined) {
+          cacheRead = Number(u.cache_read_input_tokens) || 0;
+        }
+        if (u.cache_creation_input_tokens !== undefined) {
+          cacheCreation = Number(u.cache_creation_input_tokens) || 0;
+        }
+        outputTokens = Number(u.output_tokens ?? outputTokens) || 0;
+        usageEmitted = true;
+        yield { text: "", usage: buildUsage() };
+      } else if (parsed.type === "message_stop") {
+        if (hasUsage && !usageEmitted) {
+          usageEmitted = true;
+          yield { text: "", usage: buildUsage() };
+        }
+        return;
       }
-      if (parsed.type === "message_stop") return;
+    }
+    if (hasUsage && !usageEmitted) {
+      yield { text: "", usage: buildUsage() };
     }
   }
 }
@@ -296,9 +451,11 @@ export class DemoModel implements LLMAdapter {
   async *stream(req: LLMRequest, signal: AbortSignal): AsyncIterable<string> {
     await this.clock.sleep(this.firstTokenMs, signal);
     if (signal.aborted) return;
-    const prompt = (req.messages.at(-1)?.content ?? "") + req.system;
-    const text = prompt.includes("Kind of turn: objection")
-      ? prompt.includes("in Arabic")
+    const prompt = `${req.messages.at(-1)?.content ?? ""}\n${req.system}`;
+    const isObjection = /\b(?:Turn kind|Kind of turn):\s*objection\b/i.test(prompt);
+    const isArabic = /\b(?:Target language:\s*Arabic|in Arabic)\b/i.test(prompt);
+    const text = isObjection
+      ? isArabic
         ? "ANSWER: أفهمك تماماً. ما الذي يجعل هذا القرار مريحاً لك؟"
         : "ANSWER: I hear you. What would make this feel like the right decision for you?"
       : "NO_SAFE_ANSWER";
