@@ -1,8 +1,9 @@
-/** Home (UX-10, UX-25, UX-26, UX-43b): role-based first-run steps, the agent's own view, the
- * company line for admins and managers, neutral stat tiles and the "Next: … at …" title. */
+/** Home (UX-10, UX-25, UX-43b, UX2-10): role-based first-run steps, the agent's own view, the
+ * quiet layout (no company, playbook or stat panels) and the "Next: … at …" title. */
 import { UIProvider } from "@sotto/ui";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import * as ReactNative from "react-native";
+import type { NeedsQuestion } from "../features/coach/ReviewQueueCard";
 import type { MeetingCandidate } from "../features/crm/api";
 import { HomeScreen, nextLine } from "../features/home/HomeScreen";
 import { SETUP_STEPS, setupFor } from "../features/home/setup";
@@ -23,6 +24,11 @@ let mockZoho: { connected: boolean } | null = { connected: false };
 jest.mock("../features/crm/useZoho", () => ({
   useZoho: () => ({ status: mockZoho }),
   onReturn: () => () => {},
+}));
+let mockOpen = 0;
+jest.mock("../features/escalations/store", () => ({
+  ...jest.requireActual("../features/escalations/store"),
+  useOpenCount: () => mockOpen,
 }));
 let mockCalls: unknown[] = [];
 jest.mock("../lib/deviceHistory", () => ({
@@ -83,7 +89,13 @@ function signedIn(
   };
 }
 
-const wrap = (role: ViewRole, locale: "en" | "ar" = "en", today?: React.ReactNode) =>
+type Slot = Parameters<typeof HomeScreen>[0] extends infer P
+  ? P extends { today?: infer T }
+    ? T
+    : never
+  : never;
+
+const wrap = (role: ViewRole, locale: "en" | "ar" = "en", today?: Slot) =>
   render(
     <LocaleProvider initial={locale}>
       <RoleProvider initial={role}>
@@ -100,6 +112,7 @@ beforeEach(() => {
   mockPush.mockReset();
   mockZoho = { connected: false };
   mockCalls = [];
+  mockOpen = 0;
   setPrefs({ ...DEFAULT_PREFS });
 });
 
@@ -201,8 +214,19 @@ describe("first-run checklist (UX-10)", () => {
   });
 });
 
-describe("agent and staff Home (UX-25, draft D-050 (backlog))", () => {
-  it("an agent sees no company block and no model name, but their own questions", async () => {
+/** Needs you's question rows as plain text, the way Home hands them to the review card. */
+const needs = (qs: NeedsQuestion[]) => (
+  <ReactNative.View testID="today-slot">
+    {qs.map((q) => (
+      <ReactNative.Text key={q.id} testID={`q-${q.id}`}>
+        {`${q.title} · ${q.detail}${q.action ? ` → ${String(q.action.href)}` : ""}`}
+      </ReactNative.Text>
+    ))}
+  </ReactNative.View>
+);
+
+describe("agent and staff Home (UX-25, UX2-10, draft D-050 (backlog))", () => {
+  it("an agent sees no company block and no model name; their own questions go to Needs you", async () => {
     signedIn("agent");
     mockCalls = [
       {
@@ -216,14 +240,17 @@ describe("agent and staff Home (UX-25, draft D-050 (backlog))", () => {
         review: { tip: "Ask about the budget earlier." },
       },
     ];
-    await wrap("agent");
+    await wrap("agent", "en", needs);
     expect(screen.queryByTestId("home-company")).toBeNull();
     expect(screen.queryByTestId("home-playbook")).toBeNull();
     const text = allText();
     expect(text).not.toMatch(/claude|anthropic|model|seats/i);
-    expect(screen.getByText("Do you integrate with SAP?")).toBeOnTheScreen();
-    expect(screen.getByTestId("home-last-tip")).toBeOnTheScreen();
-    expect(screen.getByText("Ask about the budget earlier.")).toBeOnTheScreen();
+    expect(screen.getByTestId("q-mine-0")).toHaveTextContent(
+      "Do you integrate with SAP? · Sent to your manager",
+    );
+    // UX2-10: the last call's tip lives on that call's History page, not on Home.
+    expect(screen.queryByTestId("home-last-tip")).toBeNull();
+    expect(screen.queryByText("Ask about the budget earlier.")).toBeNull();
   });
 
   it("lists recent calls by name, with the History date and time format (UX-009)", async () => {
@@ -247,23 +274,25 @@ describe("agent and staff Home (UX-25, draft D-050 (backlog))", () => {
   });
 
   it.each(["admin", "manager"] as const)(
-    "%s sees the company block with trial and seats on one line",
+    "%s sees the team's open questions under Needs you, linked to Playbook › Open questions",
     async (role) => {
       signedIn(role);
-      await wrap(role);
-      expect(screen.getByTestId("home-company")).toBeOnTheScreen();
-      expect(screen.getByTestId("home-status")).toHaveTextContent(
-        "Free trial · 9 days left · 1 of 5 seats",
+      mockOpen = 2;
+      await wrap(role, "en", needs);
+      expect(screen.getByTestId("q-open")).toHaveTextContent(
+        "2 open questions from your team · Open questions → /playbook?tab=questions",
       );
-      expect(allText()).not.toMatch(/claude-test-model/);
+      // UX2-10: the company line and seats moved to Admin; no model name on Home.
+      expect(screen.queryByTestId("home-company")).toBeNull();
+      expect(allText()).not.toMatch(/claude-test-model|seats/);
     },
   );
 
-  it("stat tiles are the neutral StatTile (UX-26)", async () => {
+  it("has no stat tiles: today's numbers live in Insights › Overview (UX2-10)", async () => {
     signedIn("agent");
     await wrap("agent");
     for (const id of ["calls", "minutes", "cards", "speed"])
-      expect(screen.getByTestId(`home-stat-${id}`)).toBeOnTheScreen();
+      expect(screen.queryByTestId(`home-stat-${id}`)).toBeNull();
   });
 });
 
@@ -287,67 +316,47 @@ function order(): string[] {
 describe("today's orientation comes before old calls (UX-003)", () => {
   const today = <ReactNative.View testID="today-slot" />;
 
-  it("on a narrow window it sits right under the numbers, above meetings and recent calls", async () => {
-    signedIn("admin");
-    await wrap("admin", "en", today);
-    const ids = order();
-    expect(ids.indexOf("today-slot")).toBeGreaterThan(ids.indexOf("home-stat-speed"));
-    expect(ids.indexOf("today-slot")).toBeLessThan(ids.indexOf("home-recent"));
-  });
-
-  it("on a wide window it heads the side column, above the company and playbook cards", async () => {
+  it.each([
+    ["narrow", 390],
+    ["wide", 1280],
+  ])("on a %s window Needs you sits above Recent calls", async (_name, width) => {
     jest
       .spyOn(ReactNative.Dimensions, "get")
-      .mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
+      .mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
     signedIn("admin");
     await wrap("admin", "en", today);
     const ids = order();
-    expect(ids.indexOf("today-slot")).toBeGreaterThan(ids.indexOf("home-recent"));
-    expect(ids.indexOf("today-slot")).toBeLessThan(ids.indexOf("home-company"));
-    expect(ids.indexOf("home-company")).toBeLessThan(ids.indexOf("home-playbook"));
+    expect(ids.indexOf("today-slot")).toBeGreaterThan(ids.indexOf("home-start"));
+    expect(ids.indexOf("today-slot")).toBeLessThan(ids.indexOf("home-recent"));
     jest.restoreAllMocks();
   });
 });
 
-describe("numbers and summary links", () => {
-  const STATS = ["calls", "minutes", "cards", "speed"];
-
-  it("the four numbers form an even 2×2 grid below the wide layout, never 3 + 1 (UI-003)", async () => {
-    signedIn("admin");
-    await wrap("admin");
-    for (const id of STATS)
-      expect(screen.getByTestId(`home-stat-${id}`)).toHaveStyle({ flexBasis: "40%" });
+describe("recent calls (UX2-10)", () => {
+  const call = (i: number) => ({
+    id: `c${i}`,
+    started_at: Date.now() - i * 3_600_000,
+    ended_at: Date.now() - i * 3_600_000 + 60_000,
+    title: `Customer ${i}`,
+    cards: 1,
+    p95_ms: 900,
+    transcript: [],
   });
 
-  it("and one even row of four on a wide window (UI-003)", async () => {
-    jest
-      .spyOn(ReactNative.Dimensions, "get")
-      .mockReturnValue({ width: 1280, height: 800, scale: 1, fontScale: 1 });
-    signedIn("admin");
-    await wrap("admin");
-    for (const id of STATS)
-      expect(screen.getByTestId(`home-stat-${id}`)).toHaveStyle({ flexBasis: 0 });
-    jest.restoreAllMocks();
+  it("no See all with five calls or fewer", async () => {
+    signedIn("agent");
+    mockCalls = [0, 1, 2, 3, 4].map(call);
+    await wrap("agent");
+    expect(screen.queryByTestId("home-see-all")).toBeNull();
   });
 
-  it("the Playbook card's rows are links with a chevron that points the reading way (UI-004)", async () => {
-    signedIn("admin", { playbook: 9 });
-    await wrap("admin");
-    for (const id of ["home-playbook-entries", "home-playbook-questions"]) {
-      expect(screen.getByTestId(id)).toHaveProp("accessibilityRole", "link");
-      expect(screen.getByTestId(`${id}-chevron`, { includeHiddenElements: true })).toHaveStyle({
-        transform: [{ rotate: "-90deg" }],
-      });
-    }
-    expect(screen.getByTestId("home-playbook-entries")).toHaveTextContent(/9/);
-  });
-
-  it("in Arabic the chevron points left (UI-004)", async () => {
-    signedIn("admin");
-    await wrap("admin", "ar");
-    expect(
-      screen.getByTestId("home-playbook-entries-chevron", { includeHiddenElements: true }),
-    ).toHaveStyle({ transform: [{ rotate: "90deg" }] });
+  it("See all opens History once there are more than five calls, in Arabic too", async () => {
+    signedIn("agent");
+    mockCalls = [0, 1, 2, 3, 4, 5].map(call);
+    await wrap("agent", "ar");
+    expect(screen.getByTestId("home-see-all")).toHaveTextContent("عرض الكل");
+    await fireEvent.press(screen.getByTestId("home-see-all"));
+    expect(mockPush).toHaveBeenCalledWith("/history");
   });
 });
 

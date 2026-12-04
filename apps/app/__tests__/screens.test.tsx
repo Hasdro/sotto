@@ -43,11 +43,9 @@ describe("mock screens", () => {
     }
   });
 
-  it("managers and admins see the trial banner with days, seats and minutes (R3)", async () => {
+  it("the sample trial (9 days left, limits under 80 %) shows no trial banner (R3, UX2-10)", async () => {
     await open("/history");
-    expect(screen.getByTestId("plan-banner")).toHaveTextContent(
-      /Free trial: 9 days left · 3 of 5 seats · 412 of 1,000 call minutes/,
-    );
+    expect(screen.queryByTestId("plan-banner")).toBeNull();
   });
 
   it("the menu's Search button opens the quick search, which finds Admin pages (UX-001)", async () => {

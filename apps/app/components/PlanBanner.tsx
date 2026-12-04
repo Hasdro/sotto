@@ -1,6 +1,6 @@
 /**
  * Plan and trial banner (R3, P3.5): days left in the trial with seats and minutes used, or why
- * calls are blocked. Shown to managers and admins on every page except the call screen. When the
+ * calls are blocked. UX2-10: a trial line shows only with ≤ 7 days left or a limit ≥ 80 % used. Shown to managers and admins on every page except the call screen. When the
  * plan blocks calls, everyone sees a short line saying so — agents and the call screen included,
  * since that is where a block bites (T-026).
  */
@@ -8,7 +8,7 @@ import { radius, space, Text, useTheme } from "@sotto/ui";
 import { usePathname, useRouter } from "expo-router";
 import { type ReactNode, useMemo } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { bannerFor, type Plan, samplePlan } from "../features/admin/plan";
+import { bannerFor, bannerShown, type Plan, samplePlan } from "../features/admin/plan";
 import type { StringKey } from "../lib/i18n";
 import { useI18n } from "../lib/locale";
 import { useRole } from "../lib/role";
@@ -63,7 +63,7 @@ export function usePlanBanner(): { kind: "paused" | "plan"; node: ReactNode } | 
       ),
     };
   }
-  if (!banner || role === "agent" || onCall) return null;
+  if (!banner || !bannerShown(banner, plan) || role === "agent" || onCall) return null;
   const blocked = banner.kind === "blocked";
   const notice = blocked || banner.urgent;
   const text = blocked
