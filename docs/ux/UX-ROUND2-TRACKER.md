@@ -14,7 +14,7 @@ Spec: `docs/prompts/client-ux-round2.md` · Evidence and reasons: `docs/ux/DESKT
 | UX2-02 | Mini window shows the live card instead of the full app (crash-recovery bug) | Owner | Done | P0 | this commit |
 | UX2-03 | Context button and Context panel on the same (start) side | Owner | Done | P0 | this commit |
 | UX2-04 | Context panel = chat; first message asks for the call context | Owner | Open | P0 | |
-| UX2-05 | Chat input is evaluated (prompt `context_intake` + router stage + heuristic fallback) before it updates the call context | Owner | Open | P0 | |
+| UX2-05 | Chat input is evaluated (prompt `context_intake` + router stage + heuristic fallback) before it updates the call context | Owner | Done | P0 | this commit |
 | UX2-06 | History filters and 10 calls per page | Owner | Open | P0 | |
 | UX2-07 | Sidebar ≤ 6 items; Settings and Account in the profile menu; old routes redirect | Owner | Open | P0 | |
 | UX2-08 | Insights page = Reports + Coaching + Company Intelligence as tabs | Owner + Audit A-05/A-06 | Open | P1 | |

@@ -20,6 +20,7 @@ Stage = Literal[
     "memory_merge",
     "call_state",
     "context_merge",
+    "context_intake",
     "quality_judge",
     "coach_stt",
     "coach_llm",
@@ -27,8 +28,8 @@ Stage = Literal[
 ]
 STAGES: tuple[Stage, ...] = (
     "stt", "stt_backup", "turn", "trigger", "suggest", "suggest_backup", "summary", "embed",
-    "judge", "memory_merge", "call_state", "context_merge", "quality_judge", "coach_stt",
-    "coach_llm", "coach_tts",
+    "judge", "memory_merge", "call_state", "context_merge", "context_intake", "quality_judge",
+    "coach_stt", "coach_llm", "coach_tts",
 )  # fmt: skip
 LIVE_STAGES: frozenset[Stage] = frozenset({"trigger", "suggest", "suggest_backup"})
 Speaker = Literal["customer", "agent"]

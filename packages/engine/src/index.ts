@@ -3,6 +3,7 @@ export * from "./adapters/stt.ts";
 export * from "./call.ts";
 export * from "./call_state.ts";
 export * from "./context.ts";
+export * from "./context_intake.ts";
 export * from "./echo_gate.ts";
 export * from "./playbook.ts";
 export * from "./policy_watch.ts";

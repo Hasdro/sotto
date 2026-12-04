@@ -1094,7 +1094,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         routing = apply_overrides(
             cseed.routing, cseed.catalog, platform.effective_routes(store, who.company)
         )
-        stages = ["suggest", "suggest_backup", "context_merge"]
+        stages = ["suggest", "suggest_backup", "context_merge", "context_intake"]
         if store.feature_state(who, "call_state").state == "available":
             stages.append("call_state")
         if any(store.feature_state(who, f).state == "available" for f in AFTER_CALL):

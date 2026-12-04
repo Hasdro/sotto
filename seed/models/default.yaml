@@ -106,6 +106,18 @@ stages:
       max_tokens: 320
       temperature: 0.1
       reasoning_effort: low
+  context_intake:
+    # UX2-05: classifies one Context chat message into facts / after-call note / noise, strict
+    # JSON. Same fast, cheap class as the trigger classifier; off the live card path (3 s cap,
+    # heuristic fallback in packages/engine/src/context_intake.ts).
+    provider: openai_compatible
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: openai/gpt-oss-20b
+    settings:
+      max_tokens: 300
+      temperature: 0
+      reasoning_effort: low
   quality_judge:
     # C7: grades card length, banned phrases, casualness, and coherence (different family from suggest).
     provider: openai_compatible
