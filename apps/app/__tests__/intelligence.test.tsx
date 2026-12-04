@@ -68,8 +68,8 @@ jest.mock("../components/FeatureGate", () => {
   };
 });
 
-import IntelligenceScreen from "../app/intelligence";
 import { type IntelligenceResponse, intelligenceApi } from "../features/intelligence/api";
+import { IntelligenceScreen } from "../features/intelligence/IntelligenceScreen";
 import { CloudError } from "../lib/cloud";
 
 function renderEl(el: ReactElement) {

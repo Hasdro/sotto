@@ -1,5 +1,5 @@
-/** UI-002: the profile popup gives quick status and shortcuts instead of repeating the sidebar's
- * Account and Settings rows; Sign out sits apart, under a divider. */
+/** UI-002: the profile popup gives quick status and shortcuts; Sign out sits apart, under a
+ * divider. UX2-07 (D-144): it is also the menu for Settings, Account and the Setup guide. */
 import { themes, UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import * as RN from "react-native";
@@ -9,7 +9,11 @@ import { LocaleProvider } from "../lib/locale";
 const mockPush = jest.fn();
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: (h: string) => mockPush(h) }) }));
 const mockSignOut = jest.fn(async () => {});
-jest.mock("../lib/cloud", () => ({ signOut: () => mockSignOut() }));
+let mockOrigin: string | null = "https://shield.example";
+jest.mock("../lib/cloud", () => ({
+  signOut: () => mockSignOut(),
+  cloudOrigin: () => mockOrigin,
+}));
 jest.mock("../lib/useCloud", () => ({
   useCloud: () => ({
     status: "signed_in",
@@ -50,11 +54,25 @@ beforeEach(() => {
 });
 
 describe("profile popup (UI-002)", () => {
-  it("no longer repeats the sidebar's Account and Settings rows", async () => {
+  it("is the menu for Settings, Account and the Setup guide (UX2-07)", async () => {
+    mockOrigin = "https://shield.example";
     await wrap();
-    expect(screen.queryByRole("button", { name: "Account" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
     expect(screen.getByText("hana@acme.test")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("link", { name: /^Settings/ }));
+    expect(mockPush).toHaveBeenLastCalledWith("/settings");
+    await fireEvent.press(screen.getByTestId("profile-account"));
+    expect(mockPush).toHaveBeenLastCalledWith("/account");
+    await fireEvent.press(screen.getByTestId("profile-setup"));
+    expect(mockPush).toHaveBeenLastCalledWith("/setup");
+    expect(screen.getByTestId("profile-shortcuts")).toHaveTextContent(/Settings.*⌘,/);
+  });
+
+  it("has no Account item without a server", async () => {
+    mockOrigin = null;
+    await wrap();
+    expect(screen.getByTestId("profile-settings")).toBeOnTheScreen();
+    expect(screen.queryByTestId("profile-account")).toBeNull();
+    mockOrigin = "https://shield.example";
   });
 
   it("shows the theme and language and opens Settings › Appearance", async () => {

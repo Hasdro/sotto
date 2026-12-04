@@ -2,7 +2,7 @@
  * weekly email is opt-in with a preview (managers and admins only). */
 import { UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
-import CoachingScreen from "../app/coaching";
+import { CoachingScreen } from "../features/coaching/CoachingScreen";
 import { LocaleProvider } from "../lib/locale";
 
 const mockApi = jest.fn();

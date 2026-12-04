@@ -19,12 +19,13 @@ import { Modal, Platform, Pressable, StyleSheet, View } from "react-native";
 import { ADMIN_GROUPS, adminPageLabel } from "../features/admin/pages";
 import { callTitle } from "../features/history/title";
 import { scrollToAnchor } from "../lib/anchor";
+import { cloudOrigin } from "../lib/cloud";
 import { deviceCalls } from "../lib/deviceHistory";
 import { formatWhen } from "../lib/format";
 import { type Locale, type StringKey, t as translate } from "../lib/i18n";
 import { useI18n } from "../lib/locale";
 import { setPrefs } from "../lib/prefs";
-import { canOpen, useRole, type ViewRole } from "../lib/role";
+import { canOpen, ROLE_AREAS, useRole, type ViewRole } from "../lib/role";
 
 export type Command = {
   id: string;
@@ -109,7 +110,55 @@ export function deepCommands(
       href: `/settings#${s.id}` as Href,
     }),
   );
-  return [...pages, ...sections];
+  return [...places(role, t), ...pages, ...sections];
+}
+
+/**
+ * UX2-07 (D-144): places that left the sidebar: Settings (also ⌘,) and the Insights and Playbook
+ * tabs this role may open, each by its `?tab=` link. Old names stay searchable.
+ */
+function places(role: ViewRole, t: (key: StringKey) => string): Command[] {
+  const areas = ROLE_AREAS[role];
+  const out: Command[] = [
+    {
+      id: "go-settings",
+      icon: "settings",
+      label: t("nav.settings"),
+      terms: "preferences الإعدادات",
+      href: "/settings",
+    },
+  ];
+  if (areas.includes("/reports")) {
+    out.push({
+      id: "insights-coaching",
+      icon: "spark",
+      label: t("insights.tab.coaching"),
+      hint: t("nav.insights"),
+      terms: "coaching practice التدريب",
+      href: "/reports?tab=coaching" as Href,
+    });
+  }
+  if (areas.includes("/intelligence")) {
+    out.push({
+      id: "insights-patterns",
+      icon: "spark",
+      label: t("insights.tab.patterns"),
+      hint: t("nav.insights"),
+      terms: "company intelligence objections trends ذكاء الشركة",
+      href: "/reports?tab=patterns" as Href,
+    });
+  }
+  if (areas.includes("/inbox")) {
+    out.push({
+      id: "playbook-questions",
+      icon: "inbox",
+      label: t("playbook.tab.questions"),
+      hint: t("nav.playbook"),
+      terms: "inbox escalations unanswered الوارد",
+      href: "/playbook?tab=questions" as Href,
+    });
+  }
+  return out;
 }
 
 /** The mounted palette's opener (one palette per app). */
@@ -169,6 +218,16 @@ export function CommandPalette({
           href: s.href,
         }),
       ),
+      ...(cloudOrigin()
+        ? [
+            {
+              id: "go-account",
+              icon: "account",
+              label: t("nav.account"),
+              href: "/account",
+            } as Command,
+          ]
+        : []),
       { id: "act-call", icon: "headphones", label: t("palette.listen"), href: "/call" },
       {
         id: "act-knowledge",

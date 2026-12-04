@@ -24,6 +24,8 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { AppLink } from "../components/AppLink";
 import { FeatureGate, useFeature } from "../components/FeatureGate";
 import { PageHeader } from "../components/PageHeader";
+import { CoachingScreen } from "../features/coaching/CoachingScreen";
+import { IntelligenceScreen } from "../features/intelligence/IntelligenceScreen";
 import { buildReport, dayAxis, type Report, type UsageRow } from "../features/reports/data";
 import { topObjections } from "../features/reports/objections";
 import { SOURCE_META } from "../lib/callSource";
@@ -32,15 +34,30 @@ import { allDeviceCalls } from "../lib/deviceHistory";
 import { formatDay } from "../lib/format";
 import { countKey } from "../lib/i18n";
 import { useI18n } from "../lib/locale";
+import { ROLE_AREAS, useRole } from "../lib/role";
 import { useCloud } from "../lib/useCloud";
+import { useTabParam } from "../lib/useTabParam";
 
 type Span = "7" | "30" | "90";
 
-export default () => (
-  <FeatureGate feature="reports">
-    <ReportsScreen />
-  </FeatureGate>
-);
+type InsightsTab = "overview" | "coaching" | "patterns";
+
+/** UX2-07: Insights holds the reports, Coaching (`?tab=coaching`) and Patterns (`?tab=patterns`,
+ * Company Intelligence, for roles that may open it). */
+export default function InsightsRoute() {
+  const { role } = useRole();
+  const tabs: readonly InsightsTab[] = ROLE_AREAS[role].includes("/intelligence")
+    ? ["overview", "coaching", "patterns"]
+    : ["overview", "coaching"];
+  const [tab] = useTabParam(tabs, "overview");
+  if (tab === "coaching") return <CoachingScreen />;
+  if (tab === "patterns") return <IntelligenceScreen />;
+  return (
+    <FeatureGate feature="reports">
+      <ReportsScreen />
+    </FeatureGate>
+  );
+}
 function ReportsScreen() {
   const { t } = useI18n();
   const cloud = useCloud();

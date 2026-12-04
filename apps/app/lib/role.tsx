@@ -16,26 +16,28 @@ export type Area =
   | "/home"
   | "/call"
   | "/history"
-  | "/reports"
-  | "/coaching"
-  | "/intelligence"
   | "/playbook"
+  | "/reports"
+  | "/intelligence"
   | "/inbox"
   | "/admin"
   | "/settings";
 
-/** draft D-050 (backlog): agents never see the Inbox or the playbook editor (R3 table: "Edit playbook: no"). */
-/** INT-05: everyone has Coaching; the server decides whose data each role sees. */
+/**
+ * UX2-07 (D-144): the sidebar shows Home, Call, History and Playbook to agents (the playbook
+ * read-only), adds Insights (`/reports`) for managers and Admin for admins. `/inbox` (Playbook ›
+ * Open questions) and `/intelligence` (Insights › Patterns) are tabs now, kept here as areas so
+ * the same table gates them; agents still never see escalations (draft D-050).
+ */
 export const ROLE_AREAS: Record<ViewRole, readonly Area[]> = {
-  agent: ["/home", "/call", "/history", "/reports", "/coaching", "/settings"],
+  agent: ["/home", "/call", "/history", "/playbook", "/settings"],
   manager: [
     "/home",
     "/call",
     "/history",
-    "/reports",
-    "/coaching",
-    "/intelligence",
     "/playbook",
+    "/reports",
+    "/intelligence",
     "/inbox",
     "/settings",
   ],
@@ -43,10 +45,9 @@ export const ROLE_AREAS: Record<ViewRole, readonly Area[]> = {
     "/home",
     "/call",
     "/history",
-    "/reports",
-    "/coaching",
-    "/intelligence",
     "/playbook",
+    "/reports",
+    "/intelligence",
     "/inbox",
     "/admin",
     "/settings",

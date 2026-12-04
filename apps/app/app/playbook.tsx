@@ -38,6 +38,7 @@ const PLAYBOOK_GUIDE: readonly Step[] = [
 import { BootstrapPanel } from "../features/bootstrap/BootstrapPanel";
 import { MAX_ANSWER_WORDS, wordCount } from "../features/escalations/flow";
 import { useEscalations } from "../features/escalations/store";
+import { InboxScreen } from "../features/inbox/InboxScreen";
 import { type PlaybookEntry, searchPlaybook } from "../features/playbook/mock";
 import { Suggestions } from "../features/playbook/Suggestions";
 import { type EntryInput, parseTags, useServerPlaybook } from "../features/playbook/server";
@@ -45,8 +46,9 @@ import { cloudActive, cloudState, sampleDataAllowed } from "../lib/cloud";
 import { formatDate } from "../lib/format";
 import type { StringKey } from "../lib/i18n";
 import { useI18n } from "../lib/locale";
-import { useRole } from "../lib/role";
+import { ROLE_AREAS, useRole } from "../lib/role";
 import { ApiError } from "../lib/server";
+import { useTabParam } from "../lib/useTabParam";
 
 function signedInBundle() {
   const s = cloudState();
@@ -59,7 +61,19 @@ const SOURCE_LABEL: Record<NonNullable<PlaybookEntry["source"]>, StringKey> = {
   custom: "playbook.source.custom",
 };
 
-export default function PlaybookScreen() {
+type PlaybookTab = "answers" | "questions";
+
+/** UX2-07: `?tab=questions` (the old Inbox) for roles that see escalations; Answers otherwise. */
+export default function PlaybookRoute() {
+  const { role } = useRole();
+  const tabs: readonly PlaybookTab[] = ROLE_AREAS[role].includes("/inbox")
+    ? ["answers", "questions"]
+    : ["answers"];
+  const [tab] = useTabParam(tabs, "answers");
+  return tab === "questions" ? <InboxScreen /> : <PlaybookScreen />;
+}
+
+function PlaybookScreen() {
   const { t, locale } = useI18n();
   const { color } = useTheme();
   const { role } = useRole();
