@@ -2,6 +2,7 @@
  * Page-level tabs (UX2-13): Insights, Playbook and Admin groups. `role="tablist"`, ←/→ move
  * between tabs (mirrored in RTL), an optional count badge per tab. The value is controlled so
  * the app can keep it in the URL (`?tab=`); `SegmentedControl` stays for 2–4 inline choices.
+ * A tab is named by its visible label and count (no override label: axe label-content-name-mismatch).
  */
 import { Pressable, StyleSheet, View } from "react-native";
 import { useDirection, useTheme } from "../theme.tsx";
@@ -67,7 +68,6 @@ export function Tabs<V extends string>({
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             aria-selected={selected}
-            accessibilityLabel={t.count ? `${t.label} (${t.count})` : t.label}
             onPress={() => onChange(t.value)}
             testID={t.testID ?? (testID ? `${testID}-${t.value}` : undefined)}
             style={[styles.tab, { borderBottomColor: selected ? color.primary : "transparent" }]}

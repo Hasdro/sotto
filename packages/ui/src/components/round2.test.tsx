@@ -57,6 +57,7 @@ describe("Tabs", () => {
     expect(screen.getByTestId("t")).toHaveProp("role", "tablist");
     expect(screen.getByTestId("t-b")).toBeSelected();
     expect(screen.getByText("3")).toBeOnTheScreen();
+    expect(screen.getByTestId("t-b")).toHaveAccessibleName(/Open questions\s*3/);
     expect(screen.getByTestId("t-c")).toBeOnTheScreen();
   });
 
@@ -130,6 +131,8 @@ describe("FilterBar", () => {
     const { rerender } = await render(<FilterBar filters={filters("all")} {...props} />);
     expect(screen.queryByTestId("f-clear")).toBeNull();
     expect(screen.getByText("Date: All time")).toBeOnTheScreen();
+    // The chip's name contains its visible text (axe label-content-name-mismatch).
+    expect(screen.getByLabelText("Date: All time")).toBeOnTheScreen();
     await rerender(<FilterBar filters={filters("7d")} {...props} />);
     await fireEvent.press(screen.getByTestId("f-clear"));
     expect(onClear).toHaveBeenCalled();

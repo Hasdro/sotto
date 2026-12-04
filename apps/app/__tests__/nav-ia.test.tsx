@@ -169,7 +169,8 @@ describe("Playbook with Open questions (UX2-09)", () => {
     expect(screen.getByTestId("playbook-search")).toBeOnTheScreen();
     const questions = screen.getByTestId("playbook-tab-questions");
     expect(questions).toHaveTextContent(/Open questions\s*2/);
-    expect(questions).toHaveProp("accessibilityLabel", "Open questions (2)");
+    // Named by its visible text, so the count is in the name without a mismatched override label.
+    expect(questions).toHaveAccessibleName(/Open questions\s*2/);
     await fireEvent.press(questions);
     expect(r.getSearchParams()).toEqual({ tab: "questions" });
     expect(screen.getByTestId("inbox-filter")).toBeOnTheScreen();

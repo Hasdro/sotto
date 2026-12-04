@@ -95,10 +95,15 @@ export function Dropdown<V extends string>({
   };
   const chip = variant === "chip";
   const label = chosen ? chosen.label : (placeholder ?? accessibilityLabel);
+  // A filter chip shows "Date: All time"; when its label is just the prefix, the name must
+  // carry that visible text (axe label-content-name-mismatch, WCAG 2.5.3).
+  const triggerText = prefix ? `${prefix}: ${label}` : label;
   const trigger = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityLabel={
+        prefix && prefix === accessibilityLabel ? triggerText : accessibilityLabel
+      }
       accessibilityState={{ disabled, expanded: open }}
       aria-disabled={disabled}
       aria-expanded={open}
@@ -121,7 +126,7 @@ export function Dropdown<V extends string>({
         numberOfLines={1}
         style={chip ? null : styles.grow}
       >
-        {prefix ? `${prefix}: ${label}` : label}
+        {triggerText}
       </Text>
       <Icon name="chevron" size={chip ? 14 : 18} color={color.textMuted} />
     </Pressable>
