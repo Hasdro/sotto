@@ -24,6 +24,7 @@
     "gen": "pnpm --filter @sotto/shared gen && cd apps/agent-worker && uv run --frozen python scripts/gen_card_model.py && uv run --frozen python scripts/gen_engine_fixture.py",
     "demo": "node scripts/demo.mjs",
     "a11y": "node scripts/a11y.mjs",
+    "verify:ux2": "node scripts/verify-ux-round2.mjs",
     "test:db": "bash scripts/db-test.sh"
   },
   "devDependencies": {
