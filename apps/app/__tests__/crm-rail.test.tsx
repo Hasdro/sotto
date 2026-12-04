@@ -329,6 +329,9 @@ describe("CrmRail stages (UX-01, UX-03r, UX-16, UX-17, UX-19)", () => {
     await waitFor(() => expect(perform).toHaveBeenCalledTimes(1));
     expect(perform.mock.calls[0]?.[0]).toBe("lead");
     expect(perform.mock.calls[0]?.[1]).toEqual({ last_name: "Caller", email: "new@caller.test" });
+    // The saved Lead is attached once the (300 ms) save resolves. Waiting for it also keeps
+    // the late attach from landing in a later test's fresh call state on a slow CI runner.
+    await waitFor(() => expect(attachedBriefText()).toContain("Jane Doe"));
   });
 
   it("turns the searched text into Lead fields", () => {
@@ -422,8 +425,9 @@ describe("start screen: Who is this call with? (UX2-04, R10)", () => {
     );
     expect(screen.getByText("Who is this call with?")).toBeOnTheScreen();
     expect(screen.queryByTestId("crm-query")).toBeNull(); // a compact row until opened
+    expect(attachedBriefText()).toBe(""); // starts with nothing attached
     await fireEvent.press(screen.getByTestId("start-who-toggle"));
-    expect(screen.getByTestId("crm-skip")).toBeOnTheScreen();
+    expect(await screen.findByTestId("crm-skip")).toBeOnTheScreen();
     await fireEvent.changeText(screen.getByTestId("crm-query"), "Jane");
     await fireEvent.press(screen.getByTestId("crm-find"));
     await waitFor(() => expect(screen.getByTestId(`crm-candidate-${ONE.id}`)).toBeOnTheScreen());
