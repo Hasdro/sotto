@@ -412,6 +412,10 @@ Things only the owner can do, so the agent never waits silently.
 
 ## Session log
 
+### 2026-12-04 · Mac · `main` (repo cleanup)
+- **Done:** removed finished agent prompts (`docs/prompts/`, all merged), `docs/AGENT-BRIEF-2026-10-21.md`, `docs/owner-hub.html`, `docs/design/READY`, `docs/design/generated/`, and three duplicate files in `docs/design/reference/muse-ai/`; the Zero-Nonsense plan moved to `tasks/archive/zero-nonsense/`; `.gitignore` covers coverage files, `.ruff_cache/` and `.claude/worktrees/`. Local only: 3 merged worktrees (1.6 GB), 60 merged local branches, `temp/` round-4 zips, `.DS_Store` files deleted; the two private audits (`SalesShield_Audit/`, `PANEL-REVIEW-BY-MUSE.md`, which hold personal data) moved out of the public repo to `~/Documents/sotto-private/`. `pnpm lint` and `check-boundaries` pass.
+- **Next:** owner decides on 45 merged remote branches and the old `docs/evidence/` screenshots (92 MB).
+
 ### 2026-12-04 · Mac · `main` (0.7.1 release)
 - **Done:** bumped to `0.7.1` (`927eef5`); built the Mac `arm64` DMG + Windows exe; installed on the Mac (0.7.0 app moved to the Trash, `launch.mac.mjs` PASS); backed up the us3 DB (`cloud.db.pre-2026-12-04-0.7.1`, integrity ok); `deploy/push.sh` (`sotto-cloud` active, no journal errors); `publish-landing.sh --apply` (`downloads.json` 0.7.1, both downloads `200`, SHA-256 match); GitHub Release `v0.7.1`.
 - **Next:** owner runs the Windows launch test; 0.7.0 installers deleted from us3 (owner go).

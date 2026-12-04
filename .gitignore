@@ -40,3 +40,11 @@ apps/mobile-builds/
 
 # Round 4 agent archives (local staging only)
 temp/
+
+# test coverage and tool caches
+.coverage
+coverage.json
+.ruff_cache/
+
+# Claude Code worktrees (local only)
+.claude/worktrees/

@@ -73,7 +73,7 @@ If two documents disagree, stop, say which ones, and propose the fix as a decisi
 - **Subagents** do research, focused implementation, test runs and reviews. Use the cheapest adequate model; keep the strongest model for the master and for design or security judgement.
 - **Child sessions** run independent workstreams, at most 3 in parallel. Each gets:
   - its own branch (`phase9/<stream>`) and git worktree;
-  - a ready-to-paste prompt in `docs/prompts/` with scope, owned files, acceptance criteria, required evidence and handoff steps.
+  - a ready-to-paste prompt in `docs/prompts/` with scope, owned files, acceptance criteria, required evidence and handoff steps. Delete the prompt once its branch is merged (git history keeps it).
 - **No two sessions touch the same files.** A file outside a child's owned list needs the master's OK. The master owns the merge order.
 - **Children** update only their own section of the tracker (their task lines and a session-log entry). The master writes Now.
 - Hand off at 60–70 % context. Never duplicate work. Commit and push WIP before risky steps and about every 45 minutes. Never end with uncommitted work or a stale tracker.

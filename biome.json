@@ -12,7 +12,6 @@
       "!**/supabase/.temp",
       "!packages/shared/schema",
       "!scripts/tests/fixtures",
-      "!docs/owner-hub.html",
       "!packages/engine/src/__tests__/bundle.json",
       "!packages/ui/tokens.css",
       "!apps/agent-worker/sotto_worker/cloud/owner/tokens.css",
