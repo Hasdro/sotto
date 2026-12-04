@@ -1,13 +1,14 @@
-/** Unanswered-questions inbox (R2 steps 4–5): open / answered / added to playbook. Mock data. */
+/**
+ * Unanswered-questions inbox (R2 steps 4–5): open / answered / added to playbook. Since UX2-09
+ * it is the Playbook › Open questions tab (D-144): every escalation, the same actions.
+ */
 import {
   Badge,
   type BadgeTone,
   Button,
   EmptyState,
-  layout,
   Panel,
   radius,
-  Screen,
   SegmentedControl,
   space,
   Text,
@@ -16,7 +17,6 @@ import {
 } from "@sotto/ui";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { PageHeader } from "../../components/PageHeader";
 import { RoleGate } from "../../components/RoleGate";
 import { formatDateTime } from "../../lib/format";
 import { useI18n } from "../../lib/locale";
@@ -32,15 +32,15 @@ const TONE: Record<InboxStatus, BadgeTone> = {
   added: "answer",
 };
 
-export function InboxScreen() {
+export function OpenQuestions() {
   return (
     <RoleGate area="/inbox">
-      <InboxPage />
+      <OpenQuestionsList />
     </RoleGate>
   );
 }
 
-function InboxPage() {
+function OpenQuestionsList() {
   const { t, locale } = useI18n();
   const { color } = useTheme();
   const { inbox, reload } = useEscalations();
@@ -50,8 +50,10 @@ function InboxPage() {
   const counts = countByStatus(inbox);
   const items = byStatus(inbox, status);
   return (
-    <Screen scroll maxWidth={layout.readableMaxWidth + 160} testID="inbox" style={styles.page}>
-      <PageHeader icon="inbox" title={t("inbox.title")} subtitle={t("inbox.subtitle")} />
+    <View testID="inbox">
+      <Text variant="secondary" tone="muted" style={styles.intro}>
+        {t("inbox.subtitle")}
+      </Text>
       {added ? (
         <Text
           variant="body"
@@ -119,7 +121,7 @@ function InboxPage() {
           ))}
         </Panel>
       )}
-    </Screen>
+    </View>
   );
 }
 
@@ -232,7 +234,7 @@ const styles = StyleSheet.create({
   actions: { flexDirection: "row", flexWrap: "wrap", gap: space.sm, marginTop: space.xs },
   counter: { flexDirection: "row", flexWrap: "wrap", columnGap: space.sm, rowGap: 2 },
   toggle: { alignItems: "flex-start", marginStart: -space.lg, marginTop: -space.xs },
-  page: { paddingTop: space.xl },
+  intro: { marginBottom: space.md },
   filterWrap: { marginBottom: space.lg },
   row: { padding: space.lg, gap: space.xs },
   top: { flexDirection: "row", alignItems: "flex-start", gap: space.md },

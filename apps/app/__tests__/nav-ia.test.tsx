@@ -9,6 +9,7 @@ import CoachingRedirect from "../app/coaching";
 import HistoryScreen from "../app/history/index";
 import InboxRedirect from "../app/inbox";
 import IntelligenceRedirect from "../app/intelligence";
+import PlaybookScreen from "../app/playbook";
 import InsightsScreen from "../app/reports";
 import { isSettingsShortcut } from "../components/AppShell";
 import { deepCommands } from "../components/CommandPalette";
@@ -156,5 +157,57 @@ describe("Insights (UX2-08)", () => {
     await fireEvent.press(screen.getByTestId("app-language-ar"));
     await fireEvent.press(screen.getByTestId("menu-button"));
     expect(screen.getByRole("link", { name: /^الرؤى/ })).toBeOnTheScreen();
+  });
+});
+
+describe("Playbook with Open questions (UX2-09)", () => {
+  const routes = { _layout: RootLayout, playbook: PlaybookScreen, inbox: InboxRedirect };
+
+  it("has Answers and Open questions tabs; the questions tab shows the open count", async () => {
+    const r = await renderRouter(routes, { initialUrl: "/playbook" });
+    expect(screen.getByTestId("playbook-tab-answers")).toBeSelected();
+    expect(screen.getByTestId("playbook-search")).toBeOnTheScreen();
+    const questions = screen.getByTestId("playbook-tab-questions");
+    expect(questions).toHaveTextContent(/Open questions\s*2/);
+    expect(questions).toHaveProp("accessibilityLabel", "Open questions (2)");
+    await fireEvent.press(questions);
+    expect(r.getSearchParams()).toEqual({ tab: "questions" });
+    expect(screen.getByTestId("inbox-filter")).toBeOnTheScreen();
+    expect(screen.queryByTestId("playbook-search")).toBeNull();
+  });
+
+  it("the old Inbox keeps every escalation and its actions: filter, answer, add (R2)", async () => {
+    await renderRouter(routes, { initialUrl: "/inbox" });
+    expect(await screen.findByTestId("playbook-tab-questions")).toBeSelected();
+    expect(screen.getByText("Can I pay the deposit in bitcoin?")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId("inbox-filter-answered"));
+    expect(screen.getByText("Is there a discount for buying two units?")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId("inbox-filter-added"));
+    expect(screen.getByText("Are pets allowed in the Marina tower?")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId("inbox-filter-open"));
+    expect(screen.getByTestId("add-q-31")).toBeOnTheScreen();
+    expect(screen.getByTestId("save-q-31")).toBeOnTheScreen();
+  });
+
+  it("the open-question badge is on the Playbook item, and an agent gets no questions tab", async () => {
+    await renderRouter(routes, { initialUrl: "/playbook" });
+    await fireEvent.press(screen.getByTestId("menu-button"));
+    expect(screen.getByTestId("nav-playbook")).toHaveTextContent(/Playbook\s*2/);
+    expect(screen.queryByTestId("nav-inbox")).toBeNull();
+    await fireEvent.press(screen.getByTestId("role-switch-agent"));
+    expect(screen.getByTestId("nav-playbook")).not.toHaveTextContent(/2/);
+    expect(screen.queryByTestId("playbook-tab-questions")).toBeNull();
+    expect(screen.queryByTestId("playbook-tab-answers")).toBeNull();
+  });
+
+  it("reads right to left in Arabic", async () => {
+    await renderRouter(
+      { ...routes, "admin/settings": AdminSettingsScreen },
+      { initialUrl: "/admin/settings" },
+    );
+    await fireEvent.press(screen.getByTestId("app-language-ar"));
+    await fireEvent.press(screen.getByTestId("menu-button"));
+    await fireEvent.press(screen.getByRole("link", { name: /^الدليل/ }));
+    expect(await screen.findByTestId("playbook-tab-questions")).toHaveTextContent(/أسئلة مفتوحة/);
   });
 });
