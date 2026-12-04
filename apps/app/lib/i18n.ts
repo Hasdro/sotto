@@ -507,7 +507,6 @@ const en = {
   "palette.search": "Search sections, actions and calls",
   "palette.open": "Search",
   "palette.listen": "Start listening to a call",
-  "palette.knowledge": "Edit the AI knowledge",
   "palette.tutorial": "Replay the tutorial",
   "palette.bug": "Report a bug",
   "palette.none": "Nothing matches.",
@@ -652,6 +651,8 @@ const en = {
   "history.unnamed.evening": "Evening call",
   "history.unnamed.night": "Night call",
   "settings.knowledge": "AI knowledge",
+  "settings.loading": "Loading your settings…",
+  "settings.index": "On this page",
   "settings.knowledge.body":
     "What should the AI always know about your company? Products, who you sell to, prices you are happy to quote, rules and words to avoid. Every card and every call review uses it from the next call.",
   "settings.knowledge.placeholder":
@@ -1671,7 +1672,6 @@ const ar: Record<StringKey, string> = {
   "palette.search": "ابحث في الأقسام والإجراءات والمكالمات",
   "palette.open": "بحث",
   "palette.listen": "ابدأ الاستماع إلى مكالمة",
-  "palette.knowledge": "عدّل معرفة الذكاء الاصطناعي",
   "palette.tutorial": "أعد تشغيل الشرح",
   "palette.bug": "الإبلاغ عن مشكلة",
   "palette.none": "لا توجد نتائج.",
@@ -1811,6 +1811,8 @@ const ar: Record<StringKey, string> = {
   "history.unnamed.evening": "مكالمة مسائية",
   "history.unnamed.night": "مكالمة ليلية",
   "settings.knowledge": "معرفة الذكاء الاصطناعي",
+  "settings.loading": "جارٍ تحميل إعداداتك…",
+  "settings.index": "في هذه الصفحة",
   "settings.knowledge.body":
     "ما الذي يجب أن يعرفه الذكاء الاصطناعي دائمًا عن شركتك؟ المنتجات، والعملاء المستهدفون، والأسعار التي يمكن ذكرها، والقواعد والكلمات التي يجب تجنبها. تستخدمها كل بطاقة وكل مراجعة مكالمة بدءًا من المكالمة التالية.",
   "settings.knowledge.placeholder":

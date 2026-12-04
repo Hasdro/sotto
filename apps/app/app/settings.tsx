@@ -1,8 +1,10 @@
 /**
  * Settings for every person (owner, 21 Oct; ZC app map, ZC A1/A3/A5): language and theme, Audio
- * (re-run the check, microphone), the person's own Zoho connection, Advanced (mini window,
- * sounds, auto pick-up, recording, tutorial) and About. Admins also get company knowledge and the
- * health check. Choices live on this device (lib/prefs); company-wide policy stays in Admin.
+ * (re-run the check, microphone), live card tone, the person's own Zoho connection, During a
+ * call (mini window), Advanced (sounds, auto pick-up, recording, tutorial) and About. Admins
+ * also get the health check. Choices live on this device (lib/prefs); company-wide policy,
+ * including the company's AI knowledge (Admin › AI › AI knowledge, UX2-12), stays in Admin.
+ * UX2-12: a loading state instead of a blank first paint, and an in-page index on wide windows.
  */
 import {
   BrandSymbol,
@@ -10,8 +12,10 @@ import {
   Disclosure,
   Icon,
   type IconName,
+  layout,
   radius,
   SegmentedControl,
+  Spinner,
   space,
   Text,
   ToggleRow,
@@ -19,7 +23,14 @@ import {
 } from "@sotto/ui";
 import { useRouter } from "expo-router";
 import { type ReactNode, useEffect, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { FeatureGate, useFeature } from "../components/FeatureGate";
 import { PageHeader } from "../components/PageHeader";
 import { SafeBoundary } from "../components/SafeBoundary";
@@ -29,10 +40,10 @@ import { computerAudioAvailable } from "../features/call/mic";
 import { useZoho } from "../features/crm/useZoho";
 import { ZohoConnect } from "../features/crm/ZohoConnect";
 import { Health } from "../features/settings/Health";
-import { Knowledge } from "../features/settings/Knowledge";
 import { LocalModelsSettings } from "../features/settings/LocalModelsSettings";
 import { BugReportSheet } from "../features/support/BugReport";
 import { APP_VERSION, cloudOrigin, refreshCloud } from "../lib/cloud";
+import type { StringKey } from "../lib/i18n";
 import { useI18n } from "../lib/locale";
 import {
   fetchLocalModels,
@@ -65,7 +76,62 @@ function useMicrophones(): Mic[] {
   return mics;
 }
 
+/** UX2-12: the in-page index on wide windows: each group's anchor and title. */
+type Anchor = { id: string; label: StringKey };
+
+/** Bring a group into view (web): the index links and `/settings#…` deep links. */
+function scrollToGroup(id: string) {
+  (globalThis as { document?: Document }).document
+    ?.getElementById(id)
+    ?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+}
+
 export default function SettingsScreen() {
+  const cloud = useCloud();
+  // UX2-12: while the session is still loading, show the page's shape, never an empty page.
+  if (cloud.status === "loading") return <SettingsLoading />;
+  return <SettingsPage />;
+}
+
+function SettingsLoading() {
+  const { t } = useI18n();
+  const { color } = useTheme();
+  return (
+    <ScrollView
+      style={{ backgroundColor: color.background }}
+      contentContainerStyle={styles.page}
+      testID="settings"
+    >
+      <PageHeader icon="settings" title={t("settings.title")} subtitle={t("settings.subtitle")} />
+      <View
+        testID="settings-loading"
+        accessibilityRole="progressbar"
+        accessibilityLabel={t("settings.loading")}
+        aria-busy
+        style={styles.stack}
+      >
+        <View style={styles.row}>
+          <Spinner />
+          <Text variant="label" tone="muted">
+            {t("settings.loading")}
+          </Text>
+        </View>
+        {[0, 1, 2].map((i) => (
+          <View
+            key={i}
+            style={[
+              styles.group,
+              styles.skeleton,
+              { backgroundColor: color.surfaceSunken, borderColor: color.border },
+            ]}
+          />
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
+function SettingsPage() {
   const { t, locale, setLocale } = useI18n();
   const { color } = useTheme();
   const router = useRouter();
@@ -87,6 +153,19 @@ export default function SettingsScreen() {
   }, [p.bugReportRequested]);
   const toggle = (key: keyof Prefs) => (v: boolean) => setPrefs({ [key]: v });
   const recordPolicy = useCompanyDefaults().defaults.record_calls;
+  const wide = useWindowDimensions().width >= layout.wideBreakpoint;
+  const zohoShown = useZohoShown();
+  const anchors: Anchor[] = [
+    { id: "appearance", label: "settings.appearance" },
+    { id: "audio", label: "settings.audio" },
+    ...(signedIn && zohoShown ? [{ id: "zoho", label: "settings.zoho" } as Anchor] : []),
+    ...(computerAudioAvailable()
+      ? [{ id: "during-call", label: "settings.duringCall" } as Anchor]
+      : []),
+    { id: "advanced", label: "settings.advanced" },
+    ...(admin ? [{ id: "health", label: "settings.health" } as Anchor] : []),
+    { id: "about", label: "settings.about" },
+  ];
 
   return (
     <ScrollView
@@ -95,6 +174,25 @@ export default function SettingsScreen() {
       testID="settings"
     >
       <PageHeader icon="settings" title={t("settings.title")} subtitle={t("settings.subtitle")} />
+
+      {wide && Platform.OS === "web" ? (
+        <View
+          role="navigation"
+          accessibilityLabel={t("settings.index")}
+          style={styles.index}
+          testID="settings-index"
+        >
+          {anchors.map((a) => (
+            <Button
+              key={a.id}
+              variant="ghost"
+              label={t(a.label)}
+              onPress={() => scrollToGroup(a.id)}
+              testID={`settings-index-${a.id}`}
+            />
+          ))}
+        </View>
+      ) : null}
 
       <Group icon="palette" title={t("settings.appearance")} nativeID="appearance">
         <Text variant="label" tone="muted">
@@ -179,7 +277,12 @@ export default function SettingsScreen() {
 
       {/* UX2-01: the mini window is opt-in, so its switch is visible, not folded in Advanced. */}
       {computerAudioAvailable() ? (
-        <Group icon="screen" title={t("settings.duringCall")} testID="settings-during-call">
+        <Group
+          icon="screen"
+          title={t("settings.duringCall")}
+          testID="settings-during-call"
+          nativeID="during-call"
+        >
           <ToggleRow
             label={t("settings.mini")}
             description={t("settings.mini.body", shortcutKeys())}
@@ -192,6 +295,7 @@ export default function SettingsScreen() {
 
       <View
         testID="settings-advanced"
+        nativeID="advanced"
         style={[styles.group, { backgroundColor: color.surface, borderColor: color.border }]}
       >
         <Disclosure title={t("settings.advanced")} testID="settings-advanced-toggle">
@@ -273,20 +377,17 @@ export default function SettingsScreen() {
       <LocalModelsGroup />
 
       {admin ? (
-        <Group icon="spark" title={t("settings.knowledge")} nativeID="knowledge">
-          <FeatureGate feature="ai_knowledge">
-            <Knowledge />
-          </FeatureGate>
-        </Group>
-      ) : null}
-
-      {admin ? (
-        <Group icon="shield" title={t("settings.health")} testID="settings-health">
+        <Group
+          icon="shield"
+          title={t("settings.health")}
+          testID="settings-health"
+          nativeID="health"
+        >
           <Health />
         </Group>
       ) : null}
 
-      <Group icon="info" title={t("settings.about")}>
+      <Group icon="info" title={t("settings.about")} nativeID="about">
         <View style={styles.about}>
           <BrandSymbol size={44} />
           <View style={styles.flex}>
@@ -318,11 +419,15 @@ export default function SettingsScreen() {
   );
 }
 
+function useZohoShown(): boolean {
+  const state = useFeature("zoho").state;
+  return state === "available" || state === "needs_connection";
+}
+
 /** The person's own Zoho connection (R10); the health banner and the first-run step link here. */
 function ZohoGroup() {
   const { t } = useI18n();
-  const feature = useFeature("zoho");
-  if (feature.state !== "available" && feature.state !== "needs_connection") return null;
+  if (!useZohoShown()) return null;
   return <ZohoPanel title={t("settings.zoho")} />;
 }
 
@@ -424,11 +529,7 @@ function useScrollToHash() {
     if (Platform.OS !== "web") return;
     const id = globalThis.location?.hash?.slice(1);
     if (!id) return;
-    const timer = setTimeout(() => {
-      (globalThis as { document?: Document }).document
-        ?.getElementById(id)
-        ?.scrollIntoView?.({ block: "start" });
-    }, 300);
+    const timer = setTimeout(() => scrollToGroup(id), 300);
     return () => clearTimeout(timer);
   }, []);
 }
@@ -491,6 +592,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: space.md, flexWrap: "wrap" },
   flex: { flex: 1, minWidth: 0 },
   stack: { gap: space.md },
+  index: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
+  skeleton: { minHeight: 120 },
   choice: {
     flexDirection: "row",
     alignItems: "center",

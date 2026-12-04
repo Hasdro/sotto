@@ -229,13 +229,8 @@ export function CommandPalette({
           ]
         : []),
       { id: "act-call", icon: "headphones", label: t("palette.listen"), href: "/call" },
-      {
-        id: "act-knowledge",
-        icon: "spark",
-        label: t("palette.knowledge"),
-        href: "/settings#knowledge",
-        terms: "sales dna company offer icp pricing boundaries ماذا نبيع",
-      },
+      // UX2-12: "AI knowledge" is the Admin › AI page now, indexed with the admin pages above
+      // (admins only), so there is no separate action for it.
       {
         id: "act-tutorial",
         icon: "playbook",
