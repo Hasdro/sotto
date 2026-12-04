@@ -77,6 +77,8 @@ export function DesktopBridge({
   const router = useRouter();
   const source = useCallSource();
   const { miniWindow } = usePrefs();
+  const miniRef = useRef(miniWindow);
+  miniRef.current = miniWindow;
   const latest = useRef(session);
   latest.current = session;
   // A shortcut can arrive before the call screen ever opened: start once the session is ready.
@@ -94,7 +96,12 @@ export function DesktopBridge({
     desktop()?.sendMini?.(JSON.parse(key) as MiniState);
   }, [key]);
 
-  // The mini window opens by itself when a call starts (Settings can turn that off).
+  // UX2-01: the desktop app hides the tray item and ignores ⌃⌥M while the pref is off.
+  useEffect(() => {
+    desktop()?.setMiniEnabled?.(miniWindow);
+  }, [miniWindow]);
+
+  // The mini window opens by itself when a call starts, only when Settings turned it on.
   const live = state.live;
   useEffect(() => {
     if (live && miniWindow) desktop()?.showMini?.(true);
@@ -120,7 +127,7 @@ export function DesktopBridge({
         const text = newestCardText(now);
         if (text) void globalThis.navigator?.clipboard?.writeText(text).catch(() => {});
       } else if (s === "mini") {
-        d.showMini?.(true);
+        if (miniRef.current) d.showMini?.(true);
       } else if (s === "open") {
         router.navigate("/call");
       }

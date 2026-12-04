@@ -73,12 +73,12 @@ describe("personal Settings", () => {
     expect(mockPush).toHaveBeenCalledWith("/call?check=audio");
   });
 
-  it("Advanced folds the mini window, sounds and auto pick-up", async () => {
+  it("Advanced folds sounds and auto pick-up; the mini window switch stays visible (UX2-01)", async () => {
     signedIn("agent");
     await wrap("agent");
-    expect(screen.queryByTestId("settings-mini")).toBeNull();
-    await fireEvent.press(screen.getByText("Advanced"));
     expect(screen.getByTestId("settings-mini")).toBeOnTheScreen();
+    expect(screen.queryByTestId("settings-autopickup")).toBeNull();
+    await fireEvent.press(screen.getByText("Advanced"));
     expect(screen.getByTestId("settings-autopickup")).toBeOnTheScreen();
     expect(screen.getByText("Sounds")).toBeOnTheScreen();
   });

@@ -42,7 +42,7 @@ import { mockLookup, mockPerform } from "../features/crm/mock";
 import { useEscalations } from "../features/escalations/store";
 import { desktop } from "../lib/desktop";
 import { useI18n } from "../lib/locale";
-import { prefs, setPrefs } from "../lib/prefs";
+import { prefs, setPrefs, usePrefs } from "../lib/prefs";
 import { useIsWide } from "../lib/responsive";
 import { useCloud } from "../lib/useCloud";
 
@@ -182,6 +182,8 @@ export function CallView({
     const id = setTimeout(() => dismissNotice(notice.id), motion.toastMs);
     return () => clearTimeout(id);
   }, [notice, dismissNotice]);
+  // UX2-01: opt-in; the header Mini window button shows only when Settings has it on.
+  const { miniWindow } = usePrefs();
 
   if (state.connection === "offline" && session.pipeline?.status !== "reconnecting") {
     return (
@@ -233,7 +235,7 @@ export function CallView({
     />
   );
   // PROD-002: the desktop app's floating card, one click from the call (also ⌃⌥M from any app).
-  const showMini = desktop()?.showMini;
+  const showMini = miniWindow ? desktop()?.showMini : undefined;
   // UI-005: the header names the call — the practice, the linked meeting or contact — not the
   // company, which stays beside the status.
   const linkedTitle =

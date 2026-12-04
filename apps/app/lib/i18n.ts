@@ -520,8 +520,9 @@ const en = {
   "settings.health.computer": "Computer sound is available",
   "settings.health.micOnly": "Microphone only on this device",
   "settings.mini": "Mini window during calls",
+  "settings.duringCall": "During a call",
   "settings.mini.body":
-    "A small card window that stays on top of Zoom or your softphone. Shortcuts from any app: {listen} start or end listening · {copy} copy the card · {mini} show the mini window.",
+    "Show a small always-on-top window with the newest card during calls. Shortcuts from any app: {listen} start or end listening · {copy} copy the card · {mini} show the mini window.",
   "mini.waiting": "Waiting for the customer…",
   "mini.idle": "No call right now",
   "mini.open": "Open Sales Shield",
@@ -1627,8 +1628,9 @@ const ar: Record<StringKey, string> = {
   "settings.health.computer": "صوت الكمبيوتر متاح",
   "settings.health.micOnly": "الميكروفون فقط على هذا الجهاز",
   "settings.mini": "نافذة صغيرة أثناء المكالمات",
+  "settings.duringCall": "أثناء المكالمة",
   "settings.mini.body":
-    "نافذة بطاقات صغيرة تبقى فوق Zoom أو هاتفك البرمجي. اختصارات من أي تطبيق: {listen} بدء الاستماع أو إنهاؤه · {copy} نسخ البطاقة · {mini} إظهار النافذة الصغيرة.",
+    "إظهار نافذة صغيرة تبقى فوق كل النوافذ وفيها أحدث بطاقة أثناء المكالمات. اختصارات من أي تطبيق: {listen} بدء الاستماع أو إنهاؤه · {copy} نسخ البطاقة · {mini} إظهار النافذة الصغيرة.",
   "mini.waiting": "بانتظار العميل…",
   "mini.idle": "لا توجد مكالمة الآن",
   "mini.open": "افتح Sales Shield",

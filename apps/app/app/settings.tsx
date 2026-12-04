@@ -177,21 +177,25 @@ export default function SettingsScreen() {
       ) : null}
       {signedIn ? <ZohoGroup /> : null}
 
+      {/* UX2-01: the mini window is opt-in, so its switch is visible, not folded in Advanced. */}
+      {computerAudioAvailable() ? (
+        <Group icon="screen" title={t("settings.duringCall")} testID="settings-during-call">
+          <ToggleRow
+            label={t("settings.mini")}
+            description={t("settings.mini.body", shortcutKeys())}
+            value={p.miniWindow}
+            onValueChange={toggle("miniWindow")}
+            testID="settings-mini"
+          />
+        </Group>
+      ) : null}
+
       <View
         testID="settings-advanced"
         style={[styles.group, { backgroundColor: color.surface, borderColor: color.border }]}
       >
         <Disclosure title={t("settings.advanced")} testID="settings-advanced-toggle">
           <View style={styles.stack}>
-            {computerAudioAvailable() ? (
-              <ToggleRow
-                label={t("settings.mini")}
-                description={t("settings.mini.body", shortcutKeys())}
-                value={p.miniWindow}
-                onValueChange={toggle("miniWindow")}
-                testID="settings-mini"
-              />
-            ) : null}
             <ToggleRow
               label={t("settings.sounds")}
               description={t("settings.sounds.body")}

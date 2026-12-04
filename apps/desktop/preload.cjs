@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld("sottoDesktop", {
     return () => ipcRenderer.removeListener("mini-state", listener);
   },
   showMini: (show) => ipcRenderer.send("mini-show", Boolean(show)),
+  // UX2-01: the Settings switch; off hides the tray item and ignores the mini shortcut.
+  setMiniEnabled: (enabled) => ipcRenderer.send("mini-enabled", Boolean(enabled)),
   miniAction: (action) => ipcRenderer.send("mini-action", String(action)),
   // agn-sales-shield:// links (draft D-054 (backlog)), e.g. { kind: "zoho", status: "connected" }; no tokens.
   onDeepLink: (cb) => {

@@ -33,6 +33,8 @@ export type Desktop = {
   sendMini?: (s: MiniState) => void;
   onMini?: (cb: (s: MiniState) => void) => () => void;
   showMini?: (show: boolean) => void;
+  /** UX2-01: the Settings switch; off hides the tray item and ignores ⌃⌥M. */
+  setMiniEnabled?: (enabled: boolean) => void;
   /** From the mini window: ask the main window to do something. */
   miniAction?: (a: Shortcut | "open") => void;
   /** W1-DESK: the app's own deep links (zoho/connected, zoho/cancelled). */

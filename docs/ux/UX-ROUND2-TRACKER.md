@@ -10,7 +10,7 @@ Spec: `docs/prompts/client-ux-round2.md` · Evidence and reasons: `docs/ux/DESKT
 
 | ID | Item | Source | Status | Priority | Commit / note |
 |---|---|---|---|---|---|
-| UX2-01 | Mini window off by default, opt-in in Settings (above Advanced), button/tray/shortcut hidden when off | Owner | Open | P0 | |
+| UX2-01 | Mini window off by default, opt-in in Settings (above Advanced), button/tray/shortcut hidden when off | Owner | Done | P0 | this commit |
 | UX2-02 | Mini window shows the live card instead of the full app (crash-recovery bug) | Owner | Done | P0 | this commit |
 | UX2-03 | Context button and Context panel on the same (start) side | Owner | Open | P0 | |
 | UX2-04 | Context panel = chat; first message asks for the call context | Owner | Open | P0 | |
