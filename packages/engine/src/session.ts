@@ -355,6 +355,11 @@ export class CallSession {
     this.echoGate.agentVoice(segment.startMs, segment.endMs, segment.text ?? "");
   }
 
+  /** UX2-15: an agent line that is the customer's words heard again through the speakers. */
+  isAgentEcho(segment: { startMs: number; endMs: number; text: string }): boolean {
+    return this.echoGate.isAgentEcho(segment);
+  }
+
   languageFor(customerText: string): string {
     return this.languageDetector.detect(customerText, this.deps.company.card_language);
   }
@@ -395,6 +400,16 @@ export class CallSession {
       return null;
     }
     if (event.speaker === "agent" && !this.deps.company.agent_context) return null;
+    // UX2-15: the customer's words picked up by the agent's microphone stay out of the context.
+    if (
+      event.speaker === "agent" &&
+      this.echoGate.isAgentEcho({ startMs: event.start_ms, endMs: event.end_ms, text: event.text })
+    ) {
+      return null;
+    }
+    if (event.speaker === "customer") {
+      this.echoGate.customerVoice(event.start_ms, event.end_ms, event.text);
+    }
     const previous = this.events.at(-1);
     this.events.push(event);
     if (this.events.length > 500) {
