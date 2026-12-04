@@ -1,6 +1,7 @@
 import {
   Button,
   Disclosure,
+  Dropdown,
   Mascot,
   Panel,
   radius,
@@ -9,12 +10,13 @@ import {
   ToggleRow,
   useTheme,
 } from "@sotto/ui";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { ExternalLinkButton } from "../../../components/ExternalLinkButton";
 import { useFeature } from "../../../components/FeatureGate";
 import { cloudOrigin } from "../../../lib/cloud";
 import { allDeviceCalls } from "../../../lib/deviceHistory";
+import { countKey } from "../../../lib/i18n";
 import { useI18n } from "../../../lib/locale";
 import { usePrefs } from "../../../lib/prefs";
 import { useIsWide } from "../../../lib/responsive";
@@ -59,10 +61,12 @@ export function startPlan(
 }
 
 /**
- * Before a real call (owner, 21 Oct; UX-20): one start screen, one verb ("Start listening").
- * A detected call app makes the computer's sound the primary start (exact, R4: the customer is
- * the call's sound, the agent the microphone, never one mixed track); otherwise the microphone
- * is primary and the computer's sound is one tap away. Auto pick-up still starts by itself.
+ * Before a real call (owner, 21 Oct; UX-20, UX2-14): one start screen, one primary button
+ * ("Start listening"). A detected call app makes the computer's sound the source (exact, R4: the
+ * customer is the call's sound, the agent the microphone, never one mixed track); otherwise the
+ * microphone. The source shows as a chip beside the button ("Listening to: Zoom") that opens a
+ * Dropdown to change it. Test audio and practice sit in a quieter row below. Auto pick-up still
+ * starts by itself. Every string comes from i18n (no inline language ternaries).
  *
  * Practice (D-073, owner Q15): a quiet link to the neutral practice call, never typed lines.
  */
@@ -76,7 +80,7 @@ export function ListenStart({
   perform,
 }: Props) {
   const tc = useCallText();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const zoho = useFeature("zoho");
   const { card } = useTheme();
   const wide = useIsWide();
@@ -106,23 +110,17 @@ export function ListenStart({
     [quick.priorCalls, matchName, matchCompany, matchPhone, matchTitle],
   );
   const plan = startPlan(computer, callApp);
-  const ar = locale === "ar";
-  const priorLabel = ar ? "ربط المكالمات السابقة محلياً" : "Include matching prior calls";
+  // UX2-14: the source follows what the app sees until the person picks one themselves.
+  const [picked, setPicked] = useState<AudioSource | null>(null);
+  useEffect(() => {
+    if (!plan.secondary) setPicked(null);
+  }, [plan.secondary]);
+  const source: AudioSource = picked ?? plan.primary;
   const priorDesc = quick.priorCalls
-    ? ar
-      ? matchedCount === 1
-        ? "تم العثور على مكالمة سابقة مطابقة (1)"
-        : matchedCount > 1
-          ? `تم العثور على ${matchedCount} مكالمات سابقة مطابقة`
-          : "لا توجد مكالمات مطابقة لهذا العميل بعد"
-      : matchedCount === 1
-        ? "Matched 1 local call by contact/company"
-        : matchedCount > 1
-          ? `Matched ${matchedCount} local calls by contact/company`
-          : "No prior local matches for this contact yet"
-    : ar
-      ? "استخدم ملخصات المكالمات المحفوظة على هذا الجهاز عند وجود تطابق"
-      : "Pull takeaways from saved device calls matching this contact or company";
+    ? matchedCount > 0
+      ? t(countKey("start.prior.matched", matchedCount), { n: matchedCount })
+      : t("start.prior.none")
+    : t("start.prior.off");
   const watching = computer && autoPickup && !plan.detected;
   const name = callAppName(callApp);
   const title = plan.detected
@@ -135,11 +133,11 @@ export function ListenStart({
     : computer
       ? tc("start.micBody")
       : tc("start.webBody");
-  // UI-006: one primary start; everything else is an outline button, so nothing reads as a
-  // run of blue words beside it.
+  // UI-006: one primary start; the tools are quieter outline buttons in their own row.
   const other = (label: string, onPress: () => void, testID: string) => (
     <Button variant="outline" label={label} onPress={onPress} testID={testID} />
   );
+  const computerLabel = name ?? t("start.source.computer");
   return (
     <Panel style={[styles.panel, wide ? null : styles.panelNarrow]} testID="listen-start">
       <View style={styles.head}>
@@ -174,7 +172,7 @@ export function ListenStart({
       <View style={styles.prepWrap}>
         <ToggleRow
           testID="prior-calls-toggle"
-          label={priorLabel}
+          label={t("start.prior")}
           description={priorDesc}
           value={quick.priorCalls}
           onValueChange={setPriorCallsEnabled}
@@ -184,15 +182,35 @@ export function ListenStart({
         <Button
           size="lg"
           label={tc("start.listen")}
-          onPress={() => onStart(plan.primary)}
+          onPress={() => onStart(source)}
           testID="start-call"
         />
-        {plan.secondary === "mic"
-          ? other(tc("start.useMic"), () => onStart("mic"), "source-mic")
-          : null}
-        {plan.secondary === "computer"
-          ? other(tc("start.useComputer"), () => onStart("computer"), "source-computer")
-          : null}
+        {plan.secondary ? (
+          <Dropdown<AudioSource>
+            variant="chip"
+            prefix={t("start.source")}
+            accessibilityLabel={t("start.source.change")}
+            value={source}
+            onChange={setPicked}
+            options={[
+              {
+                value: "computer",
+                label: computerLabel,
+                description: t("start.source.computerBody"),
+              },
+              {
+                value: "mic",
+                label: t("start.source.mic"),
+                description: t("start.source.micBody"),
+              },
+            ]}
+            testID="start-source"
+          />
+        ) : (
+          <Text variant="label" tone="muted" testID="start-source-fixed">
+            {`${t("start.source")}: ${t("start.source.mic")}`}
+          </Text>
+        )}
       </View>
       {onCheck || onPractice ? (
         <View testID="start-tools" style={[styles.actions, wide ? null : styles.actionsNarrow]}>
