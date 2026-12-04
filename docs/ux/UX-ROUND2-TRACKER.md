@@ -22,7 +22,7 @@ Spec: `docs/prompts/client-ux-round2.md` · Evidence and reasons: `docs/ux/DESKT
 | UX2-10 | Quiet Home (≤ 4 blocks, no raw call ids, ≤ 5 recent calls) | Owner + Audit A-01 | Open | P0 | |
 | UX2-11 | Admin tour stays closed across admin tabs | Audit A-08 | Open | P0 | |
 | UX2-12 | Settings personal only; company AI knowledge in Admin › AI; no blank first paint | Audit A-09/A-10 | Open | P1 | |
-| UX2-13 | Shared components first: Popover, Tabs, Pagination, FilterBar, ChatThread; Dropdown = popover on wide windows | Audit A-14 | Open | P0 (do first) | |
+| UX2-13 | Shared components first: Popover, Tabs, Pagination, FilterBar, ChatThread; Dropdown = popover on wide windows | Audit A-14 | Done | P0 (do first) | this commit |
 | UX2-14 | Call start screen: one primary action; all copy in i18n | Audit A-11/A-12 | Open | P1 | |
 | UX2-15 | Transcript does not show the customer's words twice (speaker echo) | Audit A-13 | Open | P1 | |
 | UX2-16 | History rows: real titles; badge only on practice calls | Audit A-07 | Open | P2 | |
