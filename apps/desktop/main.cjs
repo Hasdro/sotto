@@ -308,7 +308,12 @@ app.whenReady().then(() => {
   const { safeStorage } = require("electron");
   const secure = createSecureStore({ safeStorage, dir: app.getPath("userData") });
   registerSecureStore({ ipcMain, store: secure, origin: ORIGIN });
-  safetyIpc = registerSafetyIpc({ ipcMain, logger: safetyLogger, origin: ORIGIN });
+  safetyIpc = registerSafetyIpc({
+    ipcMain,
+    logger: safetyLogger,
+    origin: ORIGIN,
+    isMainSender: (e) => e.sender === mainWin?.webContents,
+  });
   // UX-21: open the OS privacy pane for the microphone or the computer's sound (fixed list).
   registerPrivacy({ ipcMain, shell, platform: process.platform, origin: ORIGIN });
   // INT-08: due follow-up steps; a click focuses the window and opens the step (never sends).

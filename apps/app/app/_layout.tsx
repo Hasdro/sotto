@@ -19,6 +19,7 @@ import { desktop } from "../lib/desktop";
 import { LocaleProvider, useI18n } from "../lib/locale";
 import { usePrefs } from "../lib/prefs";
 import { RoleProvider } from "../lib/role";
+import { isBareRoute } from "../lib/routes";
 
 export default function RootLayout() {
   // Font keys must match packages/ui fontFamily + arabicFontFamily (DESIGN-SYSTEM §3.3, D-041).
@@ -62,7 +63,10 @@ function Themed({ dir }: { dir: "ltr" | "rtl" }) {
   pathnameRef.current = pathname;
   const routerRef = useRef(router);
   routerRef.current = router;
+  const bare = isBareRoute(pathname);
   useEffect(() => {
+    // UX2-02: the mini window must never take the main window's recovery route (/call).
+    if (isBareRoute(pathnameRef.current)) return;
     const take = desktop()?.takeRecoveryState;
     if (!take) return;
     let cancelled = false;
@@ -77,7 +81,6 @@ function Themed({ dir }: { dir: "ltr" | "rtl" }) {
       cancelled = true;
     };
   }, []);
-  const bare = pathname === "/mini" || pathname === "/reset-password";
   return (
     <View
       // react-native-web reads `dir` to resolve start/end in inline styles; native uses `direction`.
