@@ -26,7 +26,7 @@ Spec: `docs/prompts/client-ux-round2.md` · Evidence and reasons: `docs/ux/DESKT
 | UX2-14 | Call start screen: one primary action; all copy in i18n | Audit A-11/A-12 | Done | P1 | this commit |
 | UX2-15 | Transcript does not show the customer's words twice (speaker echo) | Audit A-13 | Done | P1 | this commit |
 | UX2-16 | History rows: real titles; badge only on practice calls | Audit A-07 | Done | P2 | this commit |
-| UX2-17 | Evidence: gates, replay p95, a11y, macOS launch test, 16+ screenshots | Process | Open | P0 (last) | |
+| UX2-17 | Evidence: gates, replay p95, a11y, macOS launch test, 16+ screenshots | Process | Done | P0 (last) | this commit |
 
 ## Session log
 
