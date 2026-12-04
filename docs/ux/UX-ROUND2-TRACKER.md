@@ -20,7 +20,7 @@ Spec: `docs/prompts/client-ux-round2.md` · Evidence and reasons: `docs/ux/DESKT
 | UX2-08 | Insights page = Reports + Coaching + Company Intelligence as tabs | Owner + Audit A-05/A-06 | Done | P1 | this commit |
 | UX2-09 | Playbook page = Answers + Open questions (old Inbox) as tabs; badge on Playbook | Owner + Audit | Done | P1 | this commit |
 | UX2-10 | Quiet Home (≤ 4 blocks, no raw call ids, ≤ 5 recent calls) | Owner + Audit A-01 | Done | P0 | this commit |
-| UX2-11 | Admin tour stays closed across admin tabs | Audit A-08 | Open | P0 | |
+| UX2-11 | Admin tour stays closed across admin tabs | Audit A-08 | Done | P0 | this commit |
 | UX2-12 | Settings personal only; company AI knowledge in Admin › AI; no blank first paint | Audit A-09/A-10 | Open | P1 | |
 | UX2-13 | Shared components first: Popover, Tabs, Pagination, FilterBar, ChatThread; Dropdown = popover on wide windows | Audit A-14 | Done | P0 (do first) | this commit |
 | UX2-14 | Call start screen: one primary action; all copy in i18n | Audit A-11/A-12 | Open | P1 | |
