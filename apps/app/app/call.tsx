@@ -8,10 +8,20 @@
  * `/call?practice=1` (D-073) offers the neutral practice script in any account: labelled
  * "Practice", never saved, rated or uploaded (features/call/practice.ts).
  */
-import { EmptyState, layout, motion, Screen, Sheet, space, Toast, useTheme } from "@sotto/ui";
+import {
+  EmptyState,
+  layout,
+  motion,
+  Screen,
+  Sheet,
+  space,
+  Toast,
+  useReduceMotion,
+  useTheme,
+} from "@sotto/ui";
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
-import { Platform, ScrollView, StyleSheet, View } from "react-native";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Animated, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useFeature } from "../components/FeatureGate";
 import { SafeBoundary } from "../components/SafeBoundary";
 import { useSharedCall } from "../features/call/CallSessionProvider";
@@ -403,8 +413,43 @@ export function CallView({
   ) : null;
 
   if (wide) {
+    // UX2-03: the panel opens on the start side, beside its toggle (left in LTR, right in RTL);
+    // the row follows the layout direction, so rendering it first puts it at the start edge.
     return (
       <View testID="call-live" style={styles.row}>
+        {showRail ? (
+          <View
+            testID="call-rail"
+            accessibilityLabel={t("call.rail.title")}
+            role="complementary"
+            style={[styles.side, { backgroundColor: color.surface, borderEndColor: color.border }]}
+          >
+            <FadeIn>
+              <ScrollView
+                style={idle ? styles.grow : styles.sideCrm}
+                contentContainerStyle={styles.sideCrmBody}
+              >
+                {crm}
+              </ScrollView>
+              {idle ? null : (
+                <View style={styles.sideScroll}>
+                  <SafeBoundary name="call.rail">
+                    <TranscriptPane
+                      lines={state.transcript}
+                      scroll
+                      hideTalkMeter={live && talkMeterGate.state === "available"}
+                    />
+                  </SafeBoundary>
+                </View>
+              )}
+              {notes ? (
+                <View style={styles.sideNotes}>
+                  <SafeBoundary name="call.rail">{notes}</SafeBoundary>
+                </View>
+              ) : null}
+            </FadeIn>
+          </View>
+        ) : null}
         <View style={styles.grow}>
           {header}
           {/* The toast sits at the top-end of the content, under the header's controls. */}
@@ -415,40 +460,6 @@ export function CallView({
           {confirm}
           {controls}
         </View>
-        {showRail ? (
-          <View
-            testID="call-rail"
-            accessibilityLabel={t("call.rail.title")}
-            role="complementary"
-            style={[
-              styles.side,
-              { backgroundColor: color.surface, borderStartColor: color.border },
-            ]}
-          >
-            <ScrollView
-              style={idle ? styles.grow : styles.sideCrm}
-              contentContainerStyle={styles.sideCrmBody}
-            >
-              {crm}
-            </ScrollView>
-            {idle ? null : (
-              <View style={styles.sideScroll}>
-                <SafeBoundary name="call.rail">
-                  <TranscriptPane
-                    lines={state.transcript}
-                    scroll
-                    hideTalkMeter={live && talkMeterGate.state === "available"}
-                  />
-                </SafeBoundary>
-              </View>
-            )}
-            {notes ? (
-              <View style={styles.sideNotes}>
-                <SafeBoundary name="call.rail">{notes}</SafeBoundary>
-              </View>
-            ) : null}
-          </View>
-        ) : null}
       </View>
     );
   }
@@ -489,6 +500,27 @@ export function CallView({
   );
 }
 
+/** UX2-03: on the desktop (web) the panel fades in over 150 ms; at once when the OS asks for
+ * reduced motion, and on native, where the panel is a bottom sheet anyway. */
+function FadeIn({ children }: { children: ReactNode }) {
+  const reduce = useReduceMotion() || Platform.OS !== "web";
+  const opacity = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  useEffect(() => {
+    if (reduce) {
+      opacity.setValue(1);
+      return;
+    }
+    const anim = Animated.timing(opacity, {
+      toValue: 1,
+      duration: motion.base,
+      useNativeDriver: false,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [reduce, opacity]);
+  return <Animated.View style={[styles.grow, { opacity }]}>{children}</Animated.View>;
+}
+
 const styles = StyleSheet.create({
   center: { justifyContent: "center" },
   grow: { flex: 1 },
@@ -502,7 +534,12 @@ const styles = StyleSheet.create({
   },
   mainNarrow: { padding: space.lg, gap: space.xl },
   railNarrow: { gap: space.xl },
-  side: { width: layout.transcriptWidth, borderStartWidth: 1 },
+  side: {
+    width: layout.contextPanelWidth,
+    minWidth: 320,
+    maxWidth: 420,
+    borderEndWidth: 1,
+  },
   sideScroll: { flex: 1, padding: space.lg },
   sideCrm: { flexGrow: 0, maxHeight: "55%" },
   sideCrmBody: { padding: space.lg, paddingBottom: 0 },

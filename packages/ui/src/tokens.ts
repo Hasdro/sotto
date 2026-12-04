@@ -496,6 +496,8 @@ export const layout = {
   /** Top bar with the menu button below the wide breakpoint. */
   topBarHeight: 56,
   transcriptWidth: 380,
+  /** Call screen Context panel (UX2-03): opens on the start side, beside its toggle. */
+  contextPanelWidth: 360,
   contentMaxWidth: 1180,
   /** Readable measure for prose and admin forms (reference content column: 768). */
   readableMaxWidth: 768,
