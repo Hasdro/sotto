@@ -126,7 +126,7 @@ function serve(calls: Summary[]) {
 }
 
 const routes = { _layout: RootLayout, "history/index": HistoryScreen };
-const rows = () => screen.queryAllByTestId(/^history-row-/);
+const rows = () => screen.queryAllByTestId(/^history-row-c-/);
 
 describe("history screen (UX2-06)", () => {
   it("shows 10 calls per page", async () => {
@@ -167,5 +167,31 @@ describe("history screen (UX2-06)", () => {
     await fireEvent.press(within(screen.getByTestId("history-empty")).getByText("Clear filters"));
     expect(rows()).toHaveLength(5);
     expect(r.getSearchParams()).toEqual({});
+  });
+});
+
+describe("history rows (UX2-16)", () => {
+  it("row title uses the contact or company when known", async () => {
+    serve([
+      summary(1, { title: "Desmond Lee", company: "Acme Trading" }),
+      summary(2, { title: "", company: "Gulf Ports" }),
+      summary(3, { title: "Call 11/14/2026, 9:46:45 AM" }),
+    ]);
+    await renderRouter(routes, { initialUrl: "/history" });
+    expect(await screen.findByTestId("history-row-title-c-1")).toHaveTextContent("Desmond Lee");
+    expect(screen.getByTestId("history-row-title-c-2")).toHaveTextContent("Gulf Ports");
+    // No contact and no company: the time-of-day title (09:00 UTC is 13:00 in Dubai).
+    expect(screen.getByTestId("history-row-title-c-3")).toHaveTextContent("Afternoon call");
+  });
+
+  it("only practice calls carry a badge", async () => {
+    serve([summary(1), summary(2, { mode: "fake", source: "practice" })]);
+    await renderRouter(routes, { initialUrl: "/history" });
+    const live = await screen.findByTestId("history-row-c-1");
+    expect(within(live).queryByText("Live call")).toBeNull();
+    expect(screen.queryByTestId("history-badge-c-1")).toBeNull();
+    expect(screen.getByTestId("history-badge-c-2")).toHaveTextContent("Practice call");
+    // The source icon and the chance meter stay.
+    expect(within(live).getByLabelText("Computer sound")).toBeOnTheScreen();
   });
 });

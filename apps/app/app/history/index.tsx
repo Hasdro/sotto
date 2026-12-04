@@ -41,7 +41,7 @@ import {
 import { PAST_CALLS, type PastCall } from "../../features/history/mock";
 import { OUTCOME_TONE } from "../../features/history/outcome";
 import { useServerCalls } from "../../features/history/server";
-import { callTitle } from "../../features/history/title";
+import { rowTitle } from "../../features/history/title";
 import { searchCalls } from "../../features/reports/objections";
 import { SOURCE_META, sourceName } from "../../lib/callSource";
 import { sampleDataAllowed } from "../../lib/cloud";
@@ -247,6 +247,7 @@ function CallList({
       {calls.map((call, i) => {
         const meta = SOURCE_META[call.source ?? "computer"];
         const cards = call.cardCount ?? call.cards.length;
+        const title = rowTitle(call, t);
         return (
           <AppLink
             key={call.id}
@@ -279,11 +280,18 @@ function CallList({
               <Icon name={meta.icon} size={22} color={color.textMuted} />
             </View>
             <View style={styles.main}>
-              <Text variant="body" weight="semibold" numberOfLines={1}>
-                {callTitle(call.customer, call.startedAt, t)}
+              <Text
+                variant="body"
+                weight="semibold"
+                numberOfLines={1}
+                testID={`history-row-title-${call.id}`}
+              >
+                {title}
               </Text>
               <View style={styles.facts}>
-                {call.company ? <Fact icon="home" text={call.company} /> : null}
+                {call.company && call.company !== title ? (
+                  <Fact icon="home" text={call.company} />
+                ) : null}
                 <Fact icon="calendar" text={formatDate(call.startedAt, locale)} />
                 <Fact icon="clock" text={formatTime(call.startedAt, locale)} />
                 <Fact icon="timer" text={t("history.minutes", { count: call.minutes })} />
@@ -304,12 +312,15 @@ function CallList({
                 </Text>
               ) : null}
             </View>
-            <View style={styles.meta}>
-              <Badge
-                tone={OUTCOME_TONE[call.outcome]}
-                label={t(`history.outcome.${call.outcome}`)}
-              />
-            </View>
+            {call.outcome === "practice" ? (
+              <View style={styles.meta}>
+                <Badge
+                  tone={OUTCOME_TONE.practice}
+                  label={t("history.outcome.practice")}
+                  testID={`history-badge-${call.id}`}
+                />
+              </View>
+            ) : null}
             {peek?.id === call.id ? (
               <View
                 testID={`call-peek-wrap-${call.id}`}

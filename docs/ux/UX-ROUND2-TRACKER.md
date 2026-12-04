@@ -25,7 +25,7 @@ Spec: `docs/prompts/client-ux-round2.md` · Evidence and reasons: `docs/ux/DESKT
 | UX2-13 | Shared components first: Popover, Tabs, Pagination, FilterBar, ChatThread; Dropdown = popover on wide windows | Audit A-14 | Done | P0 (do first) | this commit |
 | UX2-14 | Call start screen: one primary action; all copy in i18n | Audit A-11/A-12 | Open | P1 | |
 | UX2-15 | Transcript does not show the customer's words twice (speaker echo) | Audit A-13 | Open | P1 | |
-| UX2-16 | History rows: real titles; badge only on practice calls | Audit A-07 | Open | P2 | |
+| UX2-16 | History rows: real titles; badge only on practice calls | Audit A-07 | Done | P2 | this commit |
 | UX2-17 | Evidence: gates, replay p95, a11y, macOS launch test, 16+ screenshots | Process | Open | P0 (last) | |
 
 ## Session log
