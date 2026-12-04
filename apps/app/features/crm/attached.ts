@@ -58,7 +58,8 @@ let state: State = NONE;
 let lastBound: string | null = null;
 let gamePlanText = "";
 let quickSnapshot: { note: string; priorCalls: boolean } = { note: "", priorCalls: false };
-const AGENT_NOTE_MAX = 500;
+/** UX2-04: holds the Context chat's learned facts (bullet lines), not one typed line. */
+const AGENT_NOTE_MAX = 1200;
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -161,7 +162,7 @@ export function agentNoteSource(now = Date.now()): ContextSource | null {
   return {
     source_id: "agent_note",
     kind: "agent_note",
-    label: "Quick call context",
+    label: "Agent context (chat)",
     content: note,
     priority: 90,
     updated_at: now,
@@ -413,7 +414,7 @@ export function buildContextSources(opts?: {
     raw.push({
       source_id: "agent_note",
       kind: "agent_note",
-      label: "Quick call context",
+      label: "Agent context (chat)",
       content: note,
       priority: 90,
       updated_at: now,

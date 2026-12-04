@@ -230,7 +230,15 @@ function LiveBrief({ onEdit }: { onEdit: () => void }) {
 // ---------------------------------------------------------------------------------------------
 // Before the call: Zoho pick and the brief editor
 
-function ZohoPart({ lookup, perform }: { lookup?: Lookup | undefined; perform?: Perform }) {
+/** UX2-04: the start screen's "Who is this call with?" row reuses this (R10: candidates with
+ * evidence, Skip, manual search; nothing attaches without the agent's pick). */
+export function ZohoPart({
+  lookup,
+  perform,
+}: {
+  lookup?: Lookup | undefined;
+  perform?: Perform | undefined;
+}) {
   const effective = useFeature("zoho");
   const connectable = effective.state === "needs_connection" && effective.cause === "zoho";
   if (effective.state === "no_permission") return null;

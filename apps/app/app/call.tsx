@@ -15,6 +15,7 @@ import {
   Screen,
   Sheet,
   space,
+  Tabs,
   Toast,
   useReduceMotion,
   useTheme,
@@ -28,11 +29,10 @@ import { useSharedCall } from "../features/call/CallSessionProvider";
 import { useCallApp } from "../features/call/callApp";
 import { AudioCheck } from "../features/call/components/AudioCheck";
 import { CallHeader } from "../features/call/components/CallHeader";
-import { CallNotes } from "../features/call/components/CallNotes";
 import { CardStack } from "../features/call/components/CardStack";
 import { Composer, type MicControl } from "../features/call/components/Composer";
 import { ConfirmEnd } from "../features/call/components/ConfirmEnd";
-import { CrmRail } from "../features/call/components/CrmRail";
+import { ContextChat } from "../features/call/components/ContextChat";
 import { EndedView } from "../features/call/components/EndedView";
 import { ListenBar } from "../features/call/components/ListenBar";
 import { ListenStart, PhoneCallsLater } from "../features/call/components/ListenStart";
@@ -41,6 +41,7 @@ import { PreparedNote } from "../features/call/components/PreparedNote";
 import { ScenarioPicker } from "../features/call/components/ScenarioPicker";
 import { TalkMeter } from "../features/call/components/TalkMeter";
 import { TranscriptPane } from "../features/call/components/TranscriptPane";
+import { bindContextChat } from "../features/call/contextChat";
 import { demoEnabled } from "../features/call/devGate";
 import { computerAudioAvailable } from "../features/call/mic";
 import { practiceScenario, usePracticeRun } from "../features/call/practice";
@@ -183,6 +184,9 @@ export function CallView({
   }, [prepare, wide, idle]);
   // A new call starts with a clean brief, unless a meeting was picked for it on Home.
   useEffect(() => bindCall(state.callId), [state.callId]);
+  // UX2-04: the Context chat is per call; one typed before the call carries into it.
+  useEffect(() => bindContextChat(state.callId), [state.callId]);
+  const [panelTab, setPanelTab] = useState<"chat" | "transcript">("chat");
   useEffect(() => {
     if (!live) setConfirming(false);
   }, [live]);
@@ -273,20 +277,43 @@ export function CallView({
     />
   );
   const showRail = railOpen;
-  // R10: Zoho lookup in the rail; the dev mock call uses canned records (never in a release).
-  // Before the call: the full brief editor; live: a quiet read-only brief (UX-01).
-  const crm = (
-    <SafeBoundary name="call.rail">
-      <CrmRail
-        stage={idle ? "prepare" : "live"}
-        lookup={mock ? mockLookup : undefined}
-        perform={mock ? mockPerform : undefined}
-        callId={state.callId ?? undefined}
-        callState={state.callState}
-      />
-    </SafeBoundary>
+  // UX2-04 (D-143): the Context panel is a chat (default) with the transcript one tab away. The
+  // Zoho "Who is this call with?" row lives on the start screen; after-call notes come from the
+  // chat (lib/callNotes.ts).
+  const transcriptPane = (
+    <TranscriptPane
+      lines={state.transcript}
+      scroll={wide}
+      {...(wide ? {} : { limit: 6 })}
+      hideTalkMeter={live && talkMeterGate.state === "available"}
+    />
   );
-  const notes = !practice && !idle ? <CallNotes /> : null;
+  const panel = (
+    <View style={styles.panel}>
+      <View style={styles.panelTabs}>
+        <Tabs
+          tabs={[
+            { value: "chat", label: t("context.chat.tabChat"), testID: "context-tab-chat" },
+            {
+              value: "transcript",
+              label: t("context.chat.tabTranscript"),
+              testID: "context-tab-transcript",
+            },
+          ]}
+          value={panelTab}
+          onChange={setPanelTab}
+          accessibilityLabel={t("context.chat.tabs")}
+        />
+      </View>
+      <SafeBoundary name="call.rail">
+        {panelTab === "chat" ? (
+          <ContextChat />
+        ) : (
+          <View style={wide ? styles.sideScroll : styles.transcriptNarrow}>{transcriptPane}</View>
+        )}
+      </SafeBoundary>
+    </View>
+  );
   const controls = scripted ? (
     live ? (
       <Composer
@@ -336,6 +363,8 @@ export function CallView({
               onStart={session.startListening}
               onCheck={() => setChecking(true)}
               onPractice={script ? () => setPracticing(true) : undefined}
+              lookup={mock ? mockLookup : undefined}
+              perform={mock ? mockPerform : undefined}
             />
           )
         ) : (
@@ -424,30 +453,7 @@ export function CallView({
             role="complementary"
             style={[styles.side, { backgroundColor: color.surface, borderEndColor: color.border }]}
           >
-            <FadeIn>
-              <ScrollView
-                style={idle ? styles.grow : styles.sideCrm}
-                contentContainerStyle={styles.sideCrmBody}
-              >
-                {crm}
-              </ScrollView>
-              {idle ? null : (
-                <View style={styles.sideScroll}>
-                  <SafeBoundary name="call.rail">
-                    <TranscriptPane
-                      lines={state.transcript}
-                      scroll
-                      hideTalkMeter={live && talkMeterGate.state === "available"}
-                    />
-                  </SafeBoundary>
-                </View>
-              )}
-              {notes ? (
-                <View style={styles.sideNotes}>
-                  <SafeBoundary name="call.rail">{notes}</SafeBoundary>
-                </View>
-              ) : null}
-            </FadeIn>
+            <FadeIn>{panel}</FadeIn>
           </View>
         ) : null}
         <View style={styles.grow}>
@@ -478,18 +484,7 @@ export function CallView({
           testID="call-rail-sheet"
         >
           <View testID="call-rail" style={styles.railNarrow}>
-            {crm}
-            {idle ? null : (
-              <SafeBoundary name="call.rail">
-                <TranscriptPane
-                  lines={state.transcript}
-                  limit={6}
-                  scroll={false}
-                  hideTalkMeter={live && talkMeterGate.state === "available"}
-                />
-              </SafeBoundary>
-            )}
-            {notes ? <SafeBoundary name="call.rail">{notes}</SafeBoundary> : null}
+            {panel}
           </View>
         </Sheet>
         {toast}
@@ -533,7 +528,10 @@ const styles = StyleSheet.create({
     alignSelf: "center",
   },
   mainNarrow: { padding: space.lg, gap: space.xl },
-  railNarrow: { gap: space.xl },
+  railNarrow: { minHeight: 420 },
+  panel: { flex: 1 },
+  panelTabs: { paddingHorizontal: space.md, paddingTop: space.sm },
+  transcriptNarrow: { padding: space.md },
   side: {
     width: layout.contextPanelWidth,
     minWidth: 320,
@@ -541,9 +539,6 @@ const styles = StyleSheet.create({
     borderEndWidth: 1,
   },
   sideScroll: { flex: 1, padding: space.lg },
-  sideCrm: { flexGrow: 0, maxHeight: "55%" },
-  sideCrmBody: { padding: space.lg, paddingBottom: 0 },
-  sideNotes: { paddingHorizontal: space.lg, paddingBottom: space.md },
   toast: { position: "absolute", pointerEvents: "none" },
   toastNarrow: { bottom: space.md, start: space.md, end: space.md },
   toastWide: { top: space.lg, end: space.xxl, maxWidth: layout.toastMaxWidth, width: "100%" },

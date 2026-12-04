@@ -4,6 +4,7 @@ import { formatCardContent } from "@sotto/shared";
 import {
   Badge,
   Button,
+  ChatBubble,
   Disclosure,
   EmptyState,
   Icon,
@@ -32,6 +33,7 @@ import { callTitle } from "../../features/history/title";
 import { RatingControls } from "../../features/rating/RatingControls";
 import { CallReviewPanel } from "../../features/review/CallReviewPanel";
 import { FollowUp } from "../../features/review/FollowUp";
+import { deviceCall } from "../../lib/deviceHistory";
 import { formatDate, formatTime } from "../../lib/format";
 import { useI18n } from "../../lib/locale";
 import { useIsWide } from "../../lib/responsive";
@@ -45,6 +47,7 @@ export default function CallDetailScreen() {
   const sample = findCall(String(id));
   const fromServer = useServerCall(String(id), sample !== undefined);
   const call = sample ?? (typeof fromServer === "string" ? undefined : fromServer);
+  const chat = sample ? [] : (deviceCall(String(id))?.context_chat ?? []);
   const back = (
     <Button
       variant="ghost"
@@ -181,6 +184,18 @@ export default function CallDetailScreen() {
           <Text>{call.notes}</Text>
         </Panel>
       ) : null}
+      {/* UX2-04: the call's Context chat, read-only (kept on this device with the call). */}
+      {chat.length ? (
+        <Disclosure title={t("context.chat.history")} testID="call-detail-chat">
+          <View style={styles.chat}>
+            {chat.map((m) => (
+              <ChatBubble key={m.id} role={m.role}>
+                {m.text}
+              </ChatBubble>
+            ))}
+          </View>
+        </Disclosure>
+      ) : null}
       <View style={[styles.body, wide ? styles.bodyWide : null]}>
         {wide ? transcript : cards}
         {wide ? cards : transcript}
@@ -219,6 +234,7 @@ const styles = StyleSheet.create({
   body: { gap: space.xl },
   review: { marginBottom: space.xl, gap: space.md },
   notes: { gap: space.xs, marginBottom: space.xl },
+  chat: { gap: space.sm, marginBottom: space.xl },
   bodyWide: { flexDirection: "row", alignItems: "flex-start" },
   col: { flex: 1, gap: space.md },
   cardRow: { flexDirection: "row", alignItems: "flex-start", gap: space.md },

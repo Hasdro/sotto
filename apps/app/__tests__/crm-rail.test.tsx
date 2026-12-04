@@ -4,6 +4,7 @@
 import { UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { CrmRail, dealLine, leadFromQuery } from "../features/call/components/CrmRail";
+import { ListenStart } from "../features/call/components/ListenStart";
 import type { Candidate } from "../features/crm/api";
 import {
   attachBrief,
@@ -405,5 +406,37 @@ describe("brief prefill from Zoho (UX-006)", () => {
     attachForNextCall((await mockLookup.meetingBrief(MEETING)).brief);
     await wrap(<CrmRail lookup={mockLookup} stage="prepare" />, "ar");
     expect(screen.getAllByText("من Zoho · يمكنك تعديله")).toHaveLength(3);
+  });
+});
+
+describe("start screen: Who is this call with? (UX2-04, R10)", () => {
+  it("finds candidates, attaches only the one the agent picks, and offers Skip", async () => {
+    signedIn({ state: "available" });
+    const brief = jest.fn(mockLookup.brief);
+    await wrap(
+      <ListenStart
+        computer
+        onStart={jest.fn()}
+        lookup={{ ...mockLookup, search: async () => ({ candidates: [ONE] }), brief }}
+      />,
+    );
+    expect(screen.getByText("Who is this call with?")).toBeOnTheScreen();
+    expect(screen.queryByTestId("crm-query")).toBeNull(); // a compact row until opened
+    await fireEvent.press(screen.getByTestId("start-who-toggle"));
+    expect(screen.getByTestId("crm-skip")).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByTestId("crm-query"), "Jane");
+    await fireEvent.press(screen.getByTestId("crm-find"));
+    await waitFor(() => expect(screen.getByTestId(`crm-candidate-${ONE.id}`)).toBeOnTheScreen());
+    expect(brief).not.toHaveBeenCalled();
+    expect(attachedBriefText()).toBe("");
+    await fireEvent.press(screen.getByTestId(`crm-pick-${ONE.id}`));
+    await waitFor(() => expect(brief).toHaveBeenCalledTimes(1));
+    expect(attachedBriefText()).not.toBe("");
+  });
+
+  it("hides the row for a role without Zoho", async () => {
+    signedIn({ state: "no_permission" });
+    await wrap(<ListenStart computer onStart={jest.fn()} lookup={mockLookup} />);
+    expect(screen.queryByTestId("start-who")).toBeNull();
   });
 });

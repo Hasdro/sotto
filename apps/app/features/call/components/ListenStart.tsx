@@ -1,25 +1,26 @@
 import {
   Button,
+  Disclosure,
   Mascot,
   Panel,
   radius,
   space,
   Text,
-  TextField,
   ToggleRow,
   useTheme,
 } from "@sotto/ui";
 import { useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 import { ExternalLinkButton } from "../../../components/ExternalLinkButton";
+import { useFeature } from "../../../components/FeatureGate";
 import { cloudOrigin } from "../../../lib/cloud";
 import { allDeviceCalls } from "../../../lib/deviceHistory";
 import { useI18n } from "../../../lib/locale";
 import { usePrefs } from "../../../lib/prefs";
 import { useIsWide } from "../../../lib/responsive";
+import type { Perform } from "../../actions/ActionCard";
 import {
   matchPriorCalls,
-  setAgentNote,
   setPriorCallsEnabled,
   useAttachedState,
   useQuickContext,
@@ -27,6 +28,7 @@ import {
 import { callAppName } from "../callApp";
 import type { AudioSource } from "../mic";
 import { useCallText } from "../strings";
+import { type Lookup, ZohoPart } from "./CrmRail";
 
 type Props = {
   /** The desktop app can hear the computer's sound (Zoom, Google Meet, softphones). */
@@ -38,6 +40,9 @@ type Props = {
   onCheck?: () => void;
   /** D-073: open the practice call (only when the bundle has the script). */
   onPractice?: (() => void) | undefined;
+  /** Dev mock call only: canned Zoho records (never in a release). */
+  lookup?: Lookup | undefined;
+  perform?: Perform | undefined;
 };
 
 /** What the start screen offers, given what the app can hear and sees. Pure (UX-20). */
@@ -61,9 +66,18 @@ export function startPlan(
  *
  * Practice (D-073, owner Q15): a quiet link to the neutral practice call, never typed lines.
  */
-export function ListenStart({ computer, callApp = null, onStart, onCheck, onPractice }: Props) {
+export function ListenStart({
+  computer,
+  callApp = null,
+  onStart,
+  onCheck,
+  onPractice,
+  lookup,
+  perform,
+}: Props) {
   const tc = useCallText();
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
+  const zoho = useFeature("zoho");
   const { card } = useTheme();
   const wide = useIsWide();
   const { autoPickup } = usePrefs();
@@ -72,6 +86,10 @@ export function ListenStart({ computer, callApp = null, onStart, onCheck, onPrac
   const crmPerson = attached.crm.kind === "attached" ? attached.crm.brief.person : null;
   const crmAccount = attached.crm.kind === "attached" ? attached.crm.brief.account : null;
   const matchName = crmPerson?.name ?? null;
+  const linkedName =
+    attached.crm.kind === "attached"
+      ? (crmPerson?.name || attached.crm.brief.meeting?.title || "").trim()
+      : "";
   const matchCompany = crmAccount?.name ?? null;
   const matchPhone = crmPerson?.phone ?? null;
   const matchTitle = crmPerson?.title ?? null;
@@ -89,10 +107,6 @@ export function ListenStart({ computer, callApp = null, onStart, onCheck, onPrac
   );
   const plan = startPlan(computer, callApp);
   const ar = locale === "ar";
-  const quickLabel = ar ? "سياق سريع للمكالمة (اختياري)" : "Quick call context (optional)";
-  const quickPlaceholder = ar
-    ? "مثال: سقف خصم التجديد 10% أو متابعة عرض Q3"
-    : "e.g. Renewal discount cap 10%, follow up on Q3 rollout";
   const priorLabel = ar ? "ربط المكالمات السابقة محلياً" : "Include matching prior calls";
   const priorDesc = quick.priorCalls
     ? ar
@@ -147,14 +161,17 @@ export function ListenStart({ computer, callApp = null, onStart, onCheck, onPrac
           </Text>
         </View>
       ) : null}
+      {/* UX2-04: who the call is with (R10). Call context itself goes in the Context chat. */}
+      {zoho.state === "no_permission" ? null : (
+        <Disclosure
+          title={t("context.chat.who")}
+          {...(linkedName ? { summary: linkedName } : {})}
+          testID="start-who"
+        >
+          <ZohoPart lookup={lookup} perform={perform} />
+        </Disclosure>
+      )}
       <View style={styles.prepWrap}>
-        <TextField
-          testID="quick-context-input"
-          label={quickLabel}
-          placeholder={quickPlaceholder}
-          value={quick.note}
-          onChangeText={setAgentNote}
-        />
         <ToggleRow
           testID="prior-calls-toggle"
           label={priorLabel}
