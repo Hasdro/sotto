@@ -1,5 +1,5 @@
 /**
- * Coaching (INT-05): what the team already does, turned into practice points — AI cards marked
+ * Coaching (INT-05), the Insights › Coaching tab (UX2-08): what the team already does, turned into practice points — AI cards marked
  * "not helpful", objections that keep coming up, the weakest of the six review skills and what
  * AGN learned from the ratings. An agent sees only themselves; a manager their team; an admin the
  * company. People are listed by name (yourself first), never ranked. Managers and admins can opt
@@ -9,10 +9,9 @@ import {
   Badge,
   Button,
   EmptyState,
-  layout,
   Panel,
   radius,
-  Screen,
+  Spinner,
   Stack,
   space,
   Text,
@@ -22,8 +21,6 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { AppLink } from "../../components/AppLink";
-import { useFeature } from "../../components/FeatureGate";
-import { PageHeader } from "../../components/PageHeader";
 import { countKey, type StringKey } from "../../lib/i18n";
 import { useI18n } from "../../lib/locale";
 import { useCloud } from "../../lib/useCloud";
@@ -65,10 +62,10 @@ const SCOPE_KEY: Record<Coaching["scope"], StringKey> = {
   company: "coaching.scope.company",
 };
 
-export function CoachingScreen() {
+/** UX2-08: the Insights › Coaching tab; the Insights page owns the screen and its header. */
+export function CoachingView() {
   const { t } = useI18n();
   const cloud = useCloud();
-  const intel = useFeature("company_intelligence");
   const signedIn = cloud.status === "signed_in" && !cloud.offline;
   const role = cloud.status === "signed_in" ? cloud.me.user.role : "agent";
   const [data, setData] = useState<Coaching | null>(null);
@@ -78,77 +75,80 @@ export function CoachingScreen() {
     coachingApi.view(30).then(setData, () => setFailed(true));
   }, [signedIn]);
 
+  if (!signedIn) {
+    return (
+      <EmptyState
+        testID="coaching-none"
+        title={t("coaching.none.title")}
+        body={t("coaching.none.body")}
+      />
+    );
+  }
+  if (failed) return <Text tone="danger">{t("coaching.error")}</Text>;
+  if (!data) {
+    return (
+      <View style={styles.head} testID="coaching-loading" accessibilityLiveRegion="polite">
+        <Spinner />
+        <Text tone="muted">{t("coaching.loading")}</Text>
+      </View>
+    );
+  }
   return (
-    <Screen scroll maxWidth={layout.contentMaxWidth} testID="coaching" style={styles.page}>
-      <PageHeader
-        icon="spark"
-        title={t("coaching.title")}
-        subtitle={data ? t(SCOPE_KEY[data.scope], { days: data.days }) : t("coaching.subtitle")}
-        actions={
-          intel.state === "available" ? (
-            <AppLink href="/intelligence" testID="coaching-intelligence-link">
+    <Stack gap="lg" testID="coaching">
+      <Text variant="secondary" tone="muted" testID="coaching-scope">
+        {t(SCOPE_KEY[data.scope], { days: data.days })}
+      </Text>
+      {data.people.length === 0 ? (
+        // UX2-08: the tab was blank before anyone had reviewed calls; say when it fills in.
+        <EmptyState
+          testID="coaching-empty"
+          title={t("coaching.empty.title")}
+          body={t("coaching.empty.body")}
+        />
+      ) : null}
+      {data.scope !== "self" && data.people.length > 0 ? (
+        <Text variant="label" tone="muted" testID="coaching-no-ranking">
+          {t("coaching.noRanking")}
+        </Text>
+      ) : null}
+      {data.scope !== "self" && Object.keys(data.objections).length > 0 ? (
+        <Section title={t("coaching.teamObjections")}>
+          <View style={styles.chips} testID="coaching-objections">
+            {Object.entries(data.objections).map(([theme, n]) => (
+              <Badge
+                key={theme}
+                tone="neutral"
+                label={`${THEME_KEY[theme] ? t(THEME_KEY[theme]) : theme} · ${n}`}
+              />
+            ))}
+          </View>
+        </Section>
+      ) : null}
+      {data.people.map((p) => (
+        <PersonCard key={p.user_id} person={p} />
+      ))}
+      {data.scope !== "self" && data.people.length > 0 ? (
+        <Section title={t("coaching.learned")}>
+          {data.learned.length === 0 ? (
+            <Text tone="muted">{t("coaching.learnedNone")}</Text>
+          ) : (
+            <View accessibilityRole="list" testID="coaching-learned">
+              {data.learned.map((l) => (
+                <Text key={l}>{`• ${l}`}</Text>
+              ))}
+            </View>
+          )}
+          {role === "admin" ? (
+            <AppLink href="/admin/instructions" testID="coaching-edit-learned">
               <Text tone="primary" weight="medium">
-                {t("intelligence.link")}
+                {t("coaching.learnedEdit")}
               </Text>
             </AppLink>
-          ) : undefined
-        }
-      />
-      {!signedIn ? (
-        <EmptyState
-          testID="coaching-none"
-          title={t("coaching.none.title")}
-          body={t("coaching.none.body")}
-        />
-      ) : failed ? (
-        <Text tone="danger">{t("coaching.error")}</Text>
-      ) : !data ? null : (
-        <Stack gap="lg">
-          {data.scope !== "self" ? (
-            <Text variant="label" tone="muted" testID="coaching-no-ranking">
-              {t("coaching.noRanking")}
-            </Text>
           ) : null}
-          {data.scope !== "self" && Object.keys(data.objections).length > 0 ? (
-            <Section title={t("coaching.teamObjections")}>
-              <View style={styles.chips} testID="coaching-objections">
-                {Object.entries(data.objections).map(([theme, n]) => (
-                  <Badge
-                    key={theme}
-                    tone="neutral"
-                    label={`${THEME_KEY[theme] ? t(THEME_KEY[theme]) : theme} · ${n}`}
-                  />
-                ))}
-              </View>
-            </Section>
-          ) : null}
-          {data.people.map((p) => (
-            <PersonCard key={p.user_id} person={p} />
-          ))}
-          {data.scope !== "self" ? (
-            <Section title={t("coaching.learned")}>
-              {data.learned.length === 0 ? (
-                <Text tone="muted">{t("coaching.learnedNone")}</Text>
-              ) : (
-                <View accessibilityRole="list" testID="coaching-learned">
-                  {data.learned.map((l) => (
-                    <Text key={l}>{`• ${l}`}</Text>
-                  ))}
-                </View>
-              )}
-              {role === "admin" ? (
-                <AppLink href="/admin/instructions" testID="coaching-edit-learned">
-                  <Text tone="primary" weight="medium">
-                    {t("coaching.learnedEdit")}
-                  </Text>
-                </AppLink>
-              ) : null}
-            </Section>
-          ) : null}
-          {role !== "agent" ? <WeeklyEmail /> : null}
-        </Stack>
-      )}
-    </Screen>
+        </Section>
+      ) : null}
+      {role !== "agent" ? <WeeklyEmail /> : null}
+    </Stack>
   );
 }
 
@@ -314,7 +314,6 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 const styles = StyleSheet.create({
-  page: { paddingTop: space.xl },
   head: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm },
   grow: { flex: 1, minWidth: 0 },
   num: { fontVariant: ["tabular-nums"] },

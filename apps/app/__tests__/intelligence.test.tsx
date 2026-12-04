@@ -69,7 +69,7 @@ jest.mock("../components/FeatureGate", () => {
 });
 
 import { type IntelligenceResponse, intelligenceApi } from "../features/intelligence/api";
-import { IntelligenceScreen } from "../features/intelligence/IntelligenceScreen";
+import { PatternsTab as IntelligenceScreen } from "../features/intelligence/PatternsTab";
 import { CloudError } from "../lib/cloud";
 
 function renderEl(el: ReactElement) {
@@ -396,7 +396,8 @@ describe("Company Intelligence Dashboard (/intelligence)", () => {
 
     const ar = await renderEl(<IntelligenceScreen />);
     await waitFor(() => {
-      expect(ar.getByText(/ذكاء الشركة/)).toBeTruthy();
+      // UX2-08: the page title is Insights' now; the tab opens with its Arabic summary line.
+      expect(ar.getByText(/^ملخص موحّد/)).toBeTruthy();
       expect(ar.getByText(/أكثر الاعتراضات شيوعاً/)).toBeTruthy();
     });
   });

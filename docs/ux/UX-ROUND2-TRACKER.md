@@ -17,7 +17,7 @@ Spec: `docs/prompts/client-ux-round2.md` · Evidence and reasons: `docs/ux/DESKT
 | UX2-05 | Chat input is evaluated (prompt `context_intake` + router stage + heuristic fallback) before it updates the call context | Owner | Done | P0 | this commit |
 | UX2-06 | History filters and 10 calls per page | Owner | Done | P0 | this commit |
 | UX2-07 | Sidebar ≤ 6 items; Settings and Account in the profile menu; old routes redirect | Owner | Done | P0 | this commit |
-| UX2-08 | Insights page = Reports + Coaching + Company Intelligence as tabs | Owner + Audit A-05/A-06 | Open | P1 | |
+| UX2-08 | Insights page = Reports + Coaching + Company Intelligence as tabs | Owner + Audit A-05/A-06 | Done | P1 | this commit |
 | UX2-09 | Playbook page = Answers + Open questions (old Inbox) as tabs; badge on Playbook | Owner + Audit | Open | P1 | |
 | UX2-10 | Quiet Home (≤ 4 blocks, no raw call ids, ≤ 5 recent calls) | Owner + Audit A-01 | Open | P0 | |
 | UX2-11 | Admin tour stays closed across admin tabs | Audit A-08 | Open | P0 | |

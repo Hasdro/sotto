@@ -1118,7 +1118,6 @@ const en = {
   "playbook.tab.questions": "Open questions",
   "profile.menu": "Your menu",
   "profile.setup": "Setup guide",
-  "intelligence.link": "Company Intelligence",
   "dna.section.title": "Company Sales DNA",
   "dna.section.desc":
     "Manage structured offer, buyer ICP, verified proof, pricing limits, and never-promise rules.",
@@ -1131,6 +1130,10 @@ const en = {
   "coaching.none.title": "Coaching needs an account",
   "coaching.none.body": "Sign in to your company account to see coaching from your calls.",
   "coaching.error": "Could not load coaching. Check the connection and try again.",
+  "coaching.loading": "Loading coaching…",
+  "coaching.empty.title": "Coaching appears after 3 reviewed calls",
+  "coaching.empty.body":
+    "Each call is reviewed when it ends. After three, this tab shows what to practice next.",
   "coaching.noRanking": "People are listed by name. AGN does not rank your team.",
   "coaching.teamObjections": "Objections that came up most",
   "coaching.learned": "What AGN learned from your ratings",
@@ -2267,7 +2270,6 @@ const ar: Record<StringKey, string> = {
   "playbook.tab.questions": "أسئلة مفتوحة",
   "profile.menu": "قائمتك",
   "profile.setup": "دليل الإعداد",
-  "intelligence.link": "ذكاء الشركة",
   "dna.section.title": "هوية المبيعات للشركة",
   "dna.section.desc":
     "إدارة وصف المنتج، العميل المثالي، الإثباتات الموثّقة، حدود الأسعار، وما يُمنع الوعد به.",
@@ -2280,6 +2282,10 @@ const ar: Record<StringKey, string> = {
   "coaching.none.title": "التدريب يحتاج إلى حساب",
   "coaching.none.body": "سجّل الدخول إلى حساب شركتك لترى التدريب من مكالماتك.",
   "coaching.error": "تعذّر تحميل التدريب. تحقق من الاتصال وحاول مرة أخرى.",
+  "coaching.loading": "جارٍ تحميل التدريب…",
+  "coaching.empty.title": "يظهر التدريب بعد 3 مكالمات تمت مراجعتها",
+  "coaching.empty.body":
+    "تُراجَع كل مكالمة عند انتهائها. بعد ثلاث مكالمات يعرض هذا القسم ما تتدرّب عليه بعد ذلك.",
   "coaching.noRanking": "يظهر الأشخاص حسب الاسم. لا ترتّب AGN فريقك.",
   "coaching.teamObjections": "أكثر الاعتراضات تكرارًا",
   "coaching.learned": "ما تعلّمته AGN من تقييماتكم",

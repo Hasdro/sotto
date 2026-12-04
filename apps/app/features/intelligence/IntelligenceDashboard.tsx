@@ -2,10 +2,8 @@ import {
   Badge,
   Button,
   EmptyState,
-  layout,
   Panel,
   radius,
-  Screen,
   Sheet,
   Spinner,
   Stack,
@@ -17,7 +15,6 @@ import {
 } from "@sotto/ui";
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
-import { PageHeader } from "../../components/PageHeader";
 import { CloudError, cloudActive, sampleDataAllowed } from "../../lib/cloud";
 import type { Locale } from "../../lib/i18n";
 import { useI18n } from "../../lib/locale";
@@ -152,12 +149,11 @@ export function IntelligenceDashboard() {
       0;
 
   return (
-    <Screen scroll maxWidth={layout.contentMaxWidth} testID="intelligence" style={styles.page}>
-      <PageHeader
-        icon="spark"
-        title={INTEL_UI.title[locale]}
-        subtitle={INTEL_UI.subtitle[locale]}
-      />
+    // UX2-08: the Insights › Patterns tab; the Insights page owns the screen and its header.
+    <View testID="intelligence" style={styles.page}>
+      <Text variant="secondary" tone="muted" style={{ textAlign }}>
+        {INTEL_UI.subtitle[locale]}
+      </Text>
 
       <Panel sunken testID="intel-controls">
         <Stack gap="sm">
@@ -343,7 +339,7 @@ export function IntelligenceDashboard() {
           ) : null}
         </Stack>
       </Sheet>
-    </Screen>
+    </View>
   );
 }
 
