@@ -36,6 +36,8 @@ Tags:
 - **Zero-Nonsense Intelligence (`phase9/zero-nonsense-intelligence`, [PR #5](https://github.com/Hasdro/sotto/pull/5)):** **Waves 0–3 complete (`ec7a162` + `cross-spawn: 7.1.2` override)** — Full offline monorepo gate exit `0` + CI run `46713779691` verified (`pgTAP` **393** assertions on Postgres 18.7, `typecheck · lint · test` Python 3.12 & 3.13 + Playwright `a11y`, `desktop`, `gitleaks`). Live bake-off locked `groq/openai/gpt-oss-20b` (`p50=353 ms / p95=829 ms`, `69%–80%` cache hits on `suggest.md` v7 / `call_state.md` v3). Note: owner waived full post-edit `pnpm replay:live` confirmation run (`free-tier` daily reset not needed); ready to merge via PR #5 once CI turns 100% green after `cross-spawn: 7.1.2`.
 - **Client UX round 2 (owner requests 4 Dec 2026 + desktop UX audit):** spec ready, not started. Audit `docs/ux/DESKTOP_APP_UX_AUDIT.md`, prompt `docs/prompts/client-ux-round2.md`, tracker `docs/ux/UX-ROUND2-TRACKER.md` (17 items), proof `pnpm verify:ux2 --run-tests` (baseline 0/17). Next: an implementation session on `ux/round2`.
 
+- **Client UX round 2 (`ux/round2`):** all 17 items done (owner's six requests + 11 audit items), verifier 17/17, replay p50 717 / p95 1115 ms, R4 0, a11y 0 serious, `launch.mac.mjs` PASS on the 0.7.1-based build. Next: owner reviews and merges the PR; open questions in `docs/handoffs/ux-round2.md`.
+
 ## Phase board
 
 | Phase | Status | Branch / PR | Exit gate evidence |
@@ -412,6 +414,8 @@ Things only the owner can do, so the agent never waits silently.
 - Zoho brief: read `agent_note` and `risks` fields (wave-2 follow-up, left for later).
 
 ## Session log
+
+- 2026-12-04 — Client UX round 2 implemented on `ux/round2` (UX2-01…17, D-142–D-144), PR to `main` opened; nothing deployed or published.
 
 - 2026-12-04 — Client UX round 2 spec: verified the owner's six requests in code and the installed 0.7.1 app (mini window root cause: crash-recovery state taken by the mini window; Context panel opens on the opposite side; Admin tour reopens on every tab because the screen boundary is keyed on the path). Wrote the audit, implementation prompt, tracker and verifier. No app code changed.
 
