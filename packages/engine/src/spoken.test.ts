@@ -255,3 +255,20 @@ describe("StickyLanguageDetector in auto mode", () => {
     expect(enDet.detect("نريد تفاصيل خطة الدفع الكاملة اليوم من فضلك")).toBe("ar");
   });
 });
+
+describe("CustomerAudio odd-length PCM chunks", () => {
+  it("carries a trailing odd byte into the next chunk instead of throwing", () => {
+    const audio = new CustomerAudio({
+      routes: [{ provider: "assemblyai", model: "m" }],
+      tokens: async () => ({ token: "t", param: "token" }),
+      clock: realClock,
+      onTurn: () => {},
+      onPartial: () => {},
+      onNotice: () => {},
+    });
+    expect(() => audio.push(new ArrayBuffer(3))).not.toThrow();
+    expect(() => audio.push(new ArrayBuffer(5))).not.toThrow();
+    const carry = (audio as unknown as { carry: Int16Array }).carry;
+    expect(carry.length).toBe(4);
+  });
+});
