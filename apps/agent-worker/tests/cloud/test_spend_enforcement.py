@@ -8,6 +8,7 @@ import asyncio
 import time
 from typing import Any
 
+import pytest
 from starlette.testclient import TestClient
 
 from sotto_worker.cloud.app import CloudConfig, create_cloud_app
@@ -17,6 +18,7 @@ from sotto_worker.cloud.store import CloudStore
 from sotto_worker.outbox import EmailMessage
 from tests.cloud.byo import allow_byo, own_key
 from tests.cloud.conftest import ORIGIN, OWNER_EMAIL, SignUp, fake_minter
+from tests.cloud.llm_mock import TINY_BODY, Upstream, proxy_client, stream_intake
 
 H = {"origin": ORIGIN}
 GROQ = "gsk_" + "p" * 30
@@ -49,34 +51,61 @@ def _cap(owner: TestClient, s: dict[str, Any], usd: float | None) -> None:
     assert r.status_code == 200, r.text
 
 
-def _keys(client: TestClient, s: dict[str, Any]) -> dict[str, str]:
-    return client.get("/api/v1/bundle", headers=s["auth"]).json()["keys"] or {}
+@pytest.fixture
+def upstream() -> Upstream:
+    up = Upstream()
+    up.body = TINY_BODY  # a request costs next to nothing, so it never moves a cap by itself
+    return up
+
+
+@pytest.fixture
+def client(store: CloudStore, seed: Seed, upstream: Upstream) -> TestClient:
+    return proxy_client(store, seed, upstream)
+
+
+class _Key:
+    """What the proxy does for a company right now: the vendor key it used, or None when the
+    request was refused as over budget (SEC-01: the bundle never carries keys)."""
+
+    def __init__(self, client: TestClient, upstream: Upstream) -> None:
+        self.client, self.upstream = client, upstream
+
+    def __call__(self, s: dict[str, Any]) -> str | None:
+        assert self.client.get("/api/v1/bundle", headers=s["auth"]).json()["keys"] == {}
+        r = stream_intake(self.client, s["auth"])
+        if r.status_code == 402:
+            assert r.json()["code"] == "plan_blocked"
+            return None
+        assert r.status_code == 200, r.text
+        return self.upstream.last_auth().removeprefix("Bearer ")
 
 
 def test_reaching_the_cap_withholds_platform_keys_and_stt_tokens(
-    owner: TestClient, sign_up: SignUp
+    owner: TestClient, sign_up: SignUp, upstream: Upstream
 ) -> None:
+    key = _Key(owner, upstream)
     s = sign_up()
     owner.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ}, headers=H)
     owner.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": AAI}, headers=H)
     _cap(owner, s, 1_000.0)
-    assert _keys(owner, s) == {"GROQ_API_KEY": GROQ}
+    assert key(s) == GROQ
     assert owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 200
 
     _report(owner, s, "c1")
     _cap(owner, s, 0.000001)  # already over: 100 %
-    assert _keys(owner, s) == {}
+    assert key(s) is None
     r = owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"])
     assert r.status_code == 402
     assert r.json()["code"] == "plan_blocked"
 
     _cap(owner, s, None)  # no cap: nothing enforced again
-    assert _keys(owner, s) == {"GROQ_API_KEY": GROQ}
+    assert key(s) == GROQ
 
 
 def test_byo_keys_keep_working_at_the_cap(
-    owner: TestClient, sign_up: SignUp, store: CloudStore
+    owner: TestClient, sign_up: SignUp, store: CloudStore, upstream: Upstream
 ) -> None:
+    key = _Key(owner, upstream)
     s = sign_up()
     allow_byo(store, s)
     owner.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": AAI}, headers=H)
@@ -85,7 +114,7 @@ def test_byo_keys_keep_working_at_the_cap(
     own_key(store, s, "GROQ_API_KEY", own_groq)
     _report(owner, s, "c1")
     _cap(owner, s, 0.000001)
-    assert _keys(owner, s) == {"GROQ_API_KEY": own_groq}
+    assert key(s) == own_groq
     # No own STT key: the platform one is withheld.
     assert owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 402
     own_key(store, s, "ASSEMBLYAI_API_KEY", own_aai)
@@ -93,8 +122,9 @@ def test_byo_keys_keep_working_at_the_cap(
 
 
 def test_llm_ledger_enforces_cap_despite_zero_ai_cards_usage_report(
-    owner: TestClient, sign_up: SignUp, store: CloudStore, seed: Seed
+    owner: TestClient, sign_up: SignUp, store: CloudStore, seed: Seed, upstream: Upstream
 ) -> None:
+    key = _Key(owner, upstream)
     s = sign_up()
     owner.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ}, headers=H)
     owner.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": AAI}, headers=H)
@@ -112,7 +142,7 @@ def test_llm_ledger_enforces_cap_despite_zero_ai_cards_usage_report(
         500_000,
         500_000,
     )
-    assert _keys(owner, s) == {"GROQ_API_KEY": GROQ}
+    assert key(s) == GROQ
     assert owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 200
 
     # Platform ledger spend crosses $0.01; spoofed usage with ai_cards=0 cannot clear it.
@@ -128,7 +158,7 @@ def test_llm_ledger_enforces_cap_despite_zero_ai_cards_usage_report(
         call_id="c-llm",
     )
     _report(owner, s, "c-llm", duration_s=0, ai_cards=0)
-    assert _keys(owner, s) == {}
+    assert key(s) is None
     r = owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"])
     assert r.status_code == 402
     assert r.json()["code"] == "plan_blocked"

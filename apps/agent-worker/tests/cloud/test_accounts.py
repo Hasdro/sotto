@@ -116,14 +116,15 @@ def test_bundle_has_routes_prompts_playbook_and_keys_only_while_calls_are_allowe
     assert not [e for e in b["playbook"] if e["sample"]]
     assert b["scenarios"] == []
     assert "viewing" not in b["company"]["call_goal"]
-    assert b["keys"] == {"GROQ_API_KEY": fake_key}
+    assert b["keys"] == {}  # SEC-01: the bundle never carries a vendor key
+    assert b["llm_proxy"] is True
     assert "GROQ_API_KEY" in b["key_status"]
     # Suspended: no keys, and starting a call is refused.
     company_id = s["company"]["id"]
     with store._tx() as db:  # the owner-only switch, set directly
         db.execute("UPDATE companies SET suspended = 1 WHERE id = ?", (company_id,))
     b = client.get("/api/v1/bundle", headers=s["auth"]).json()
-    assert b["keys"] is None
+    assert b["keys"] == {}
     assert b["plan"]["status"] == "suspended"
     assert client.post("/api/v1/calls/start", headers=s["auth"]).status_code == 402
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
 import ipaddress
 import json
@@ -22,17 +23,25 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
+import httpx2
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+    StreamingResponse,
+)
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sotto_worker.adapters.email.smtp import Outgoing, send_mail
+from sotto_worker.adapters.factory import ENDPOINT_KEY, make_coach_tts, make_llm
 from sotto_worker.adapters.factory import key_env as route_key_env
-from sotto_worker.adapters.factory import make_coach_tts, make_llm
 from sotto_worker.clock import RealClock
 from sotto_worker.cloud import bugreports
 from sotto_worker.cloud import github as github_mod
@@ -82,9 +91,10 @@ from sotto_worker.cloud.zoho import lookup as zoho_lookup
 from sotto_worker.cloud.zoho import routes as zoho_routes
 from sotto_worker.cloud.zoho import webhooks as zoho_webhooks
 from sotto_worker.company import empty_dna, format_company_dna
-from sotto_worker.contracts import LLMAdapter, LLMRequest, Message
+from sotto_worker.contracts import LLMAdapter, LLMRequest, LLMUsage, Message
 from sotto_worker.outbox import EmailMessage, EmailSender
-from sotto_worker.server.catalog import apply_overrides
+from sotto_worker.router import StageRoute
+from sotto_worker.server.catalog import apply_overrides, endpoint_key_env
 
 MAX_BODY = 16 * 1024
 LARGE_BODY = 64 * 1024
@@ -112,6 +122,34 @@ COMMON_HEADERS = {
 RECORDING_FIELDS = ("id", "started_at", "duration_s", "recording_bytes", "source", "email", "name")
 AFTER_CALL = ("call_review", "follow_up")  # features that use the after-call (summary) model
 MODEL_KEY = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+# SEC-01: the stages the LLM proxy serves, and what each needs besides a signed-in person.
+LLM_STAGES = frozenset(
+    {
+        "suggest",
+        "suggest_backup",
+        "call_state",
+        "context_merge",
+        "context_intake",
+        "summary",
+        "quality_judge",
+    }
+)
+LLM_OWN_CALL_STAGES = frozenset({"suggest", "suggest_backup"})  # need a call this person started
+LLM_MINUTES_STAGES = LLM_OWN_CALL_STAGES | {"call_state"}  # blocked when calls are blocked
+LLM_SUMMARY_FEATURES = (
+    "call_review",
+    "follow_up",
+    "learned_instructions",
+    "style_memory",
+    "playbook_bootstrap",
+    "ai_knowledge",
+)
+LLM_SETTINGS = ("thinking", "reasoning_effort")  # the only route settings a client may set
+LLM_MAX_BODY = 256 * 1024
+LLM_MAX_MESSAGES = 50
+LLM_MAX_CHARS = 200_000
+LLM_MAX_TOKENS = 4096
+LLM_MAX_TEMPERATURE = 1.5
 FIRST_PASSWORD_PATHS = {"/api/v1/me", "/api/v1/auth/password", "/api/v1/auth/logout"}
 OWNER_FIRST_PASSWORD_PATHS = {"/api/owner/me", "/api/owner/password", "/api/owner/logout"}
 CORS_HEADERS = {
@@ -180,10 +218,35 @@ class CloudConfig:
     smtp_sender: email_routes.Sender | None = None  # tests: a local fake SMTP server
     gallabox_transport: httpx.AsyncBaseTransport | None = None  # tests: a mocked Gallabox
     github_transport: httpx.AsyncBaseTransport | None = None  # tests: a mocked GitHub API
+    llm_transport: httpx2.AsyncBaseTransport | None = None  # tests: the mocked LLM vendors
     merge_runner: MergeRunner | None = None  # tests: fake style-memory merger
     run_scheduler: bool = False  # T-081: `serve` starts the in-process runner; tests tick by hand
     clock: Callable[[], int] = field(default=now_ms)  # ms; tests inject a fake clock
     trusted_proxies: tuple[str, ...] = ("127.0.0.1", "::1")
+
+
+def route_is_server_safe(route: StageRoute) -> bool:
+    """A route the proxy may call with a vendor key: a real provider on a public https host. Fake,
+    keyless OpenAI-compatible, local, private or link-local addresses are refused, so the proxy can
+    never be pointed at the server's own network (SEC-01)."""
+    if route.provider == "fake":
+        return False
+    if route.provider == "openai_compatible" and (not route.api_key_env or not route.base_url):
+        return False
+    if route.base_url is None:
+        return True
+    parts = urlsplit(route.base_url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host or parts.username is not None:
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        addr = None
+    if addr is not None:
+        return addr.is_global
+    local_suffixes = (".local", ".localhost", ".internal", ".lan", ".home.arpa")
+    return not (host == "localhost" or "." not in host or host.endswith(local_suffixes))
 
 
 async def mint_stt_token(vendor: str, key: str) -> dict[str, Any]:
@@ -244,6 +307,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     zoho_limit = RateLimit(per_key=60, total=6000, window_s=60)  # org's daily Zoho credits
     send_limit = RateLimit(per_key=10, total=600, window_s=60)  # email + WhatsApp sends
     coach_llm_limit = RateLimit(per_key=30, total=2000, window_s=600)
+    llm_stream_limit = RateLimit(per_key=120, total=100_000, window_s=60)
     intel_limit = RateLimit(per_key=35, total=2000, window_s=60)
     # UX-39 (draft D-053 (backlog)): reset requests, per address and per client (counted on every
     # request).
@@ -357,6 +421,15 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     # ZC-12 (T-083 hub lines 1-4): spend caps are enforced on key and STT-token delivery, and
     # the owner gets one email per company, month and level (80 %, 100 %).
     metering = Metering(store, seed)
+    # SEC-01: one pooled connection set to the LLM vendors, shared by every proxied request and
+    # closed when the app stops; tests swap the transport for a mock.
+    llm_client = httpx2.AsyncClient(
+        transport=config.llm_transport,
+        limits=httpx2.Limits(
+            max_connections=500, max_keepalive_connections=100, keepalive_expiry=120.0
+        ),
+    )
+    llm_tasks: set[asyncio.Task[Any]] = set()
 
     async def notify_owner(subject: str, text: str) -> None:
         if config.mailer is None:
@@ -1174,32 +1247,6 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             headers={"Cache-Control": "public, max-age=31536000, immutable"},
         )
 
-    def needed_keys(who: Principal) -> set[str]:
-        """The model keys the company's current routes use. Speech keys never leave the server:
-        devices get short-lived tokens for them instead (security review H1). Feature-gated
-        live/after-call stage keys go only to people whose org/role may use them (D-036, D-140)."""
-        cseed = platform.company_seed(store, seed, who.company)
-        routing = apply_overrides(
-            cseed.routing, cseed.catalog, platform.effective_routes(store, who.company)
-        )
-        stages = ["suggest", "suggest_backup", "context_merge", "context_intake"]
-        if store.feature_state(who, "call_state").state == "available":
-            stages.append("call_state")
-        if any(store.feature_state(who, f).state == "available" for f in AFTER_CALL):
-            stages.append("summary")
-        if store.feature_state(who, "call_review").state == "available":
-            stages.append("quality_judge")
-        names: set[str] = set()
-        for stage in stages:
-            route = routing.stages.get(stage)
-            if route is None:
-                continue
-            if route.provider == "openai_compatible" and route.api_key_env:
-                names.add(route.api_key_env)
-            elif route.provider in MODEL_KEY:
-                names.add(MODEL_KEY[route.provider])
-        return names - set(stt_key_env.values())
-
     @app_route
     async def bundle(_request: Request, who: Principal) -> Response:
         company = store.company_row(who.company)
@@ -1238,16 +1285,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             dna=store.dna_row(who.company) if ai_knowledge_on else None,
             engine_config=store.effective_engine_config(who.company, routing=eff_routing),
             company_addendum=store.effective_company_addenda(who.company),
-            keys=(
-                store.keys_for_call(
-                    who,
-                    needed_keys(who),
-                    ip=ip_of(_request),
-                    platform_withheld=cap_withheld(who.company),
-                )
-                if state["can_call"]
-                else None
-            ),
+            keys={},  # SEC-01: no vendor key ever reaches a device; LLM calls use the proxy
+            llm_proxy=True,
         )
         out["plan"] = state
         out["key_status"] = store.key_status(who)
@@ -1297,7 +1336,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
                 raise CloudError("plan_blocked", "this month's AI budget is used up")
             raise CloudError("no_key", f"no {vendor} key is set up; ask AGN support")
         try:
-            return JSONResponse(await minter(vendor, key), headers={"Cache-Control": "no-store"})
+            token = await minter(vendor, key)
+            store.record_stt_mint(who)
+            return JSONResponse(token, headers={"Cache-Control": "no-store"})
         except httpx.HTTPError as e:
             config.log(f"stt token {vendor}: {type(e).__name__}")
             return fail(HTTPStatus.BAD_GATEWAY, "vendor", f"{vendor} refused the key; test it")
@@ -1313,6 +1354,211 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if call_id:
             store.start_call(who, str(call_id))
         return JSONResponse({"ok": True, "plan": state})
+
+    def parse_llm_request(data: dict[str, Any]) -> dict[str, Any]:
+        stage = data.get("stage")
+        if not isinstance(stage, str) or stage not in LLM_STAGES:
+            raise CloudError("invalid", "unknown stage")
+        system = data.get("system", "")
+        prefix = data.get("cacheable_prefix", "")
+        if not isinstance(system, str) or not isinstance(prefix, str):
+            raise CloudError("invalid", "system and cacheable_prefix must be text")
+        raw_messages = data.get("messages")
+        if (
+            not isinstance(raw_messages, list)
+            or not raw_messages
+            or len(raw_messages) > LLM_MAX_MESSAGES
+        ):
+            raise CloudError("invalid", f"send 1 to {LLM_MAX_MESSAGES} messages")
+        messages: list[Message] = []
+        chars = len(system) + len(prefix)
+        for m in raw_messages:
+            if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+                raise CloudError("invalid", "each message needs a role of user or assistant")
+            content = m.get("content")
+            if not isinstance(content, str):
+                raise CloudError("invalid", "each message needs text content")
+            chars += len(content)
+            messages.append(Message(role=m["role"], content=content))
+        if chars > LLM_MAX_CHARS:
+            raise CloudError("invalid", "the prompt is too long")
+
+        def number(key: str, default: float) -> float:
+            v = data.get(key, default)
+            if isinstance(v, bool) or not isinstance(v, int | float):
+                raise CloudError("invalid", f"{key} must be a number")
+            return float(v)
+
+        max_tokens = min(max(int(number("max_tokens", 300)), 1), LLM_MAX_TOKENS)
+        temperature = min(max(number("temperature", 0.2), 0.0), LLM_MAX_TEMPERATURE)
+        raw_settings = data.get("settings", {})
+        if raw_settings is None:
+            raw_settings = {}
+        if not isinstance(raw_settings, dict) or set(raw_settings) - set(LLM_SETTINGS):
+            raise CloudError("invalid", f"settings may only carry {', '.join(LLM_SETTINGS)}")
+        if len(json.dumps(raw_settings)) > 1000:
+            raise CloudError("invalid", "settings are too large")
+        call_id = data.get("call_id")
+        if call_id is not None and (not isinstance(call_id, str) or not 0 < len(call_id) <= 64):
+            raise CloudError("invalid", "call_id must be text of 1 to 64 characters")
+        return {
+            "stage": stage,
+            "call_id": call_id,
+            "settings": dict(raw_settings),
+            "chars": chars,
+            "request": LLMRequest(
+                system=system,
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                cacheable_prefix=prefix,
+            ),
+        }
+
+    @app_route
+    async def llm_stream(request: Request, who: Principal) -> Response:
+        """SEC-01: every cloud LLM call. All checks run before the vendor is contacted; the vendor
+        key never leaves this process; the server writes the spend ledger itself."""
+        parsed = parse_llm_request(await body(request, max_bytes=LLM_MAX_BODY))
+        stage: str = parsed["stage"]
+        call_id: str | None = parsed["call_id"]
+        if platform.pending_signup(store, who.company):
+            raise CloudError("plan_blocked", "account pending approval")
+        state = plan_state(
+            store.company_row(who.company), store.minutes_used(who.company), int(time.time() * 1000)
+        )
+        if state["status"] == "suspended" or (
+            stage in LLM_MINUTES_STAGES and not state["can_call"]
+        ):
+            raise CloudError("plan_blocked", state["blocked_reason"] or "calls are blocked")
+        if stage == "call_state":
+            store.require_feature(who, "call_state")
+        elif stage == "quality_judge":
+            store.require_feature(who, "call_review")
+        elif stage == "summary":
+            states = [store.feature_state(who, f) for f in LLM_SUMMARY_FEATURES]
+            if not any(st.state == "available" for st in states):
+                raise FeatureUnavailable(LLM_SUMMARY_FEATURES[0], states[0])
+        if stage in LLM_OWN_CALL_STAGES:
+            if call_id is None or call_id.startswith("practice-"):
+                raise CloudError("invalid", "a live stage needs the id of a real call")
+            if not store.call_started_by(who, call_id):
+                raise CloudError("not_found", "no such call")
+        if not llm_stream_limit.hit(who.user_id):
+            raise CloudError("rate_limited", "too many requests; wait a moment")
+
+        cseed = platform.company_seed(store, seed, who.company)
+        try:
+            routing = apply_overrides(
+                cseed.routing, cseed.catalog, platform.effective_routes(store, who.company)
+            )
+        except ValueError:  # a stored route names a provider this company does not have
+            raise CloudError("invalid", f"no server-side model route for {stage}") from None
+        route = routing.stages.get(stage)
+        key_env = route_key_env(route) if route is not None else None
+        if route is None or not route_is_server_safe(route) or key_env is None:
+            raise CloudError("invalid", f"no server-side model route for {stage}")
+        extra_env: dict[str, str] = {}
+        if ENDPOINT_KEY.match(key_env):
+            # D-081/D-084: a custom provider of THIS company; its key is bound to its own host.
+            row = next(
+                (
+                    r
+                    for r in store._q(
+                        "SELECT id, base_url, format, auth_mode FROM custom_providers"
+                        " WHERE company_id = ?",
+                        (who.company,),
+                    )
+                    if endpoint_key_env(str(r["id"])) == key_env
+                ),
+                None,
+            )
+            if row is None or row["format"] != "chat-completions" or row["auth_mode"] != "bearer":
+                raise CloudError("invalid", f"no server-side model route for {stage}")
+            extra_env[f"{key_env}_HOST"] = urlsplit(str(row["base_url"])).hostname or ""
+        withheld = cap_withheld(who.company)
+        found = store.effective_key_source(who, key_env, platform_withheld=withheld)
+        if found is None:
+            if withheld:
+                raise CloudError("plan_blocked", "this month's AI budget is used up")
+            raise CloudError("no_key", "no key is set up for this model; ask AGN support")
+        key, key_source = found
+        try:
+            adapter = make_llm(
+                route, clock=RealClock(), env={key_env: key, **extra_env}, http_client=llm_client
+            )
+        except ValueError:
+            raise CloudError("invalid", f"no server-side model route for {stage}") from None
+        req: LLMRequest = parsed["request"]
+        settings = {**route.settings, **parsed["settings"]}
+        req = dataclasses.replace(req, settings=settings)
+
+        def sse(payload: dict[str, Any]) -> str:
+            return f"data: {json.dumps(payload)}\n\n"
+
+        async def events() -> AsyncIterator[str]:
+            usage: LLMUsage | None = None
+            emitted = 0
+            failed = False
+            try:
+                async for chunk in adapter.stream(req):
+                    if chunk.usage is not None:
+                        usage = chunk.usage
+                    if chunk.text:
+                        emitted += len(chunk.text)
+                        yield sse({"text": chunk.text})
+                if usage is not None:
+                    yield sse(
+                        {
+                            "usage": {
+                                "input_tokens": usage.prompt_tokens,
+                                "output_tokens": usage.completion_tokens,
+                            }
+                        }
+                    )
+                yield "data: [DONE]\n\n"
+            except Exception as err:  # the vendor failed; its message may quote the request
+                failed = True
+                config.log(f"llm stream {stage}: {type(err).__name__}")
+                yield sse({"error": "upstream_failed"})
+                yield "data: [DONE]\n\n"
+            finally:
+                settle(usage, emitted, failed)
+
+        def settle(usage: LLMUsage | None, emitted: int, failed: bool) -> None:
+            """Books what the vendor served, also when the client left mid-stream (a character
+            estimate stands in for the vendor's count)."""
+            if usage is not None and (usage.prompt_tokens or usage.completion_tokens):
+                tokens_in, tokens_out = usage.prompt_tokens, usage.completion_tokens
+            elif emitted or not failed:
+                tokens_in = max(1, parsed["chars"] // 4)
+                tokens_out = -(-emitted // 4)
+            else:
+                return  # the vendor served nothing
+            try:
+                metering.record_llm_usage(
+                    who.company,
+                    who.user_id,
+                    stage,
+                    route.provider,
+                    route.model,
+                    key_source,
+                    tokens_in,
+                    tokens_out,
+                    call_id=call_id,
+                )
+            except Exception as err:
+                config.log(f"llm ledger write failed: {type(err).__name__}")
+                return
+            task = asyncio.ensure_future(metering.check(who.company, notify_owner))
+            llm_tasks.add(task)
+            task.add_done_callback(llm_tasks.discard)
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     pending_obs: set[asyncio.Task[Any]] = set()
 
@@ -2304,6 +2550,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         Route(f"{api}/bundle", bundle),
         Route(f"{api}/stt-token/{{vendor}}", stt_token, methods=["POST"]),
         Route(f"{api}/calls/start", call_start, methods=["POST"]),
+        Route(f"{api}/llm/stream", llm_stream, methods=["POST"]),
         Route(f"{api}/usage", usage, methods=["POST"]),
         Route(f"{api}/obs/call-logs", obs_call_log_post, methods=["POST"]),
         Route(f"{api}/local-models", local_models_get),
@@ -2602,6 +2849,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             stop.set()
             if task is not None:
                 await task
+            await llm_client.aclose()
 
     out = Headers(Starlette(routes=routes, lifespan=lifespan))
     out.scheduler = scheduler
