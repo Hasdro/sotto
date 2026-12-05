@@ -11,9 +11,10 @@ from starlette.testclient import TestClient
 
 from sotto_worker.cloud.app import CloudConfig, create_cloud_app
 from sotto_worker.cloud.bundle import Seed
+from sotto_worker.cloud.owner import platform
 from sotto_worker.cloud.store import CloudStore
 from sotto_worker.outbox import EmailMessage
-from tests.cloud.conftest import ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, PASSWORD
+from tests.cloud.conftest import ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, PASSWORD, SignUp
 
 H = {"origin": ORIGIN}
 HOOK = "/hooks/zoho-forms/signup"
@@ -188,3 +189,125 @@ def test_requests_without_the_secret_do_not_use_up_the_signup_budget(app: TestCl
     assert codes[10:] == [429, 429]
     r = app.post(HOOK, json=_form(), headers={"X-AGN-Signup-Secret": secret})
     assert r.status_code == 201
+
+
+def test_self_signup_withholds_platform_keys_and_stt_until_owner_approves(
+    store: CloudStore, seed: Seed, mailer: Mailer
+) -> None:
+    """SEC-01: self-signups enter the owner queue and get no keys or STT tokens until approved."""
+    mint_calls: list[tuple[str, str]] = []
+
+    async def record_minter(vendor: str, key: str) -> dict[str, Any]:
+        mint_calls.append((vendor, key))
+        return {"token": f"tmp-{vendor}", "param": "token", "ttl_s": 60}
+
+    config = CloudConfig(
+        public_origin=ORIGIN, static_dir=None, mailer=mailer, stt_minter=record_minter
+    )
+    c = TestClient(create_cloud_app(config, store, seed), base_url=ORIGIN)
+    store.create_owner(OWNER_EMAIL, "Owner", OWNER_PASSWORD)
+    c.post("/api/owner/login", json={"email": OWNER_EMAIL, "password": OWNER_PASSWORD}, headers=H)
+    c.post(
+        "/api/owner/password",
+        json={"current": OWNER_PASSWORD, "new": OWNER_PASSWORD + "-2"},
+        headers=H,
+    )
+
+    groq = "gsk_" + "k" * 30
+    aai = "aai-" + "k" * 20
+    assert c.put("/api/owner/keys/GROQ_API_KEY", json={"value": groq}, headers=H).status_code == 200
+    assert (
+        c.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": aai}, headers=H).status_code
+        == 200
+    )
+
+    signup_res = c.post(
+        "/api/v1/auth/signup",
+        json={
+            "company": "Self Co",
+            "name": "Sam Self",
+            "email": "sam@self.test",
+            "password": PASSWORD,
+            "device": {"id": "dev-1", "platform": "web", "label": "Chrome"},
+        },
+    )
+    assert signup_res.status_code == 201, signup_res.text
+    auth = {"authorization": f"Bearer {signup_res.json()['token']}"}
+
+    rows = c.get("/api/owner/signups").json()["signups"]
+    assert len(rows) == 1
+    item = rows[0]
+    assert item["email"] == "sam@self.test"
+    assert item["company"] == "Self Co"
+    assert item["approved_at"] is None
+
+    bundle_res = c.get("/api/v1/bundle", headers=auth)
+    assert bundle_res.status_code == 200
+    bundle = bundle_res.json()
+    assert bundle["keys"] == {}
+    assert bundle["key_status"] == {}
+    assert groq not in bundle_res.text
+
+    stt_blocked = c.post("/api/v1/stt-token/assemblyai", headers=auth)
+    assert stt_blocked.status_code == 400
+    assert stt_blocked.json()["code"] == "no_key"
+    assert mint_calls == []
+
+    approve_res = c.post(f"/api/owner/signups/{item['id']}/approve", json={}, headers=H)
+    assert approve_res.status_code == 200
+    assert approve_res.json()["signups"][0]["approved_at"] is not None
+
+    assert c.get("/api/v1/bundle", headers=auth).json()["keys"] == {"GROQ_API_KEY": groq}
+    stt_ok = c.post("/api/v1/stt-token/assemblyai", headers=auth)
+    assert stt_ok.status_code == 200
+    assert stt_ok.json()["token"] == "tmp-" + "assemblyai"
+    assert mint_calls == [("assemblyai", aai)]
+
+
+def test_store_signup_pending_vs_crm_immediate_approval(store: CloudStore) -> None:
+    """Direct store.signup enters pending queue; CRM billing companies stay approved."""
+    cid_self, _ = store.signup(
+        company="Self Store Co",
+        name="Sam",
+        email="sam@store.test",
+        password=PASSWORD,
+        phone="+971501112233",
+    )
+    assert platform.pending_signup(store, cid_self) is True
+    rows = store._q("SELECT * FROM signups WHERE company_id = ?", (cid_self,))
+    assert len(rows) == 1
+    assert rows[0]["approved_at"] is None
+    assert rows[0]["phone"] == "+971501112233"
+
+    crm = store.create_company_from_crm(
+        company="Paid CRM Co",
+        admin_name="Ada",
+        admin_email="ada@paid.test",
+        zoho_plan_code="SHIELD-STARTER",
+        trial=False,
+    )
+    assert crm is not None
+    cid_crm, _ = crm
+    assert platform.pending_signup(store, cid_crm) is False
+    assert store._q("SELECT * FROM signups WHERE company_id = ?", (cid_crm,)) == []
+
+
+def test_sign_up_fixture_supports_unapproved_flag(
+    owner: TestClient, client: TestClient, sign_up: SignUp
+) -> None:
+    """The conftest sign_up fixture approves by default, or leaves pending with approved=False."""
+    groq = "gsk_" + "m" * 30
+    assert (
+        owner.put("/api/owner/keys/GROQ_API_KEY", json={"value": groq}, headers=H).status_code
+        == 200
+    )
+
+    approved_co = sign_up("Approved Co", "ok@approved.test")
+    assert client.get("/api/v1/bundle", headers=approved_co["auth"]).json()["keys"] == {
+        "GROQ_API_KEY": groq
+    }
+
+    pending_co = sign_up("Pending Co", "wait@pending.test", approved=False)
+    b = client.get("/api/v1/bundle", headers=pending_co["auth"]).json()
+    assert b["keys"] == {}
+    assert b["key_status"] == {}

@@ -118,18 +118,13 @@ def test_reports_are_validated_and_unknown_vendors_ignored(
 
 
 def test_companies_without_calls_or_unapproved_signups_cannot_demote(
-    client: TestClient, store: CloudStore, sign_up: SignUp
+    client: TestClient, sign_up: SignUp
 ) -> None:
     """Security review M: two free sign-ups must not demote a vendor for everyone."""
-    a, b = sign_up("A", "a@a.test"), sign_up("B", "b@b.test")
+    a = sign_up("A", "a@a.test")
+    b = sign_up("B", "b@b.test", approved=False)  # self-signup, not approved yet
     _report(client, a, 50)
     assert _report(client, b, 50).json()["demoted"] == {}  # no calls yet: not counted
     _called(client, a, b)
-    with store._tx() as db:  # B came from the self-signup and is not approved yet
-        db.execute(
-            "INSERT INTO signups(id, email, company_id, company_name, name, created_at)"
-            " VALUES ('s', 'b@b.test', ?, 'B', 'B', 1)",
-            (b["company"]["id"],),
-        )
     assert _report(client, a, 5).json()["demoted"] == {}
     assert _report(client, b, 5).json()["demoted"] == {}
