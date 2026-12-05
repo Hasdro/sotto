@@ -35,7 +35,7 @@
     <section class="panel" aria-labelledby="company-heading">
       <h2 id="company-heading">Per-company switches</h2>
       <p class="note">Users inherit their company switch unless overridden below. Every change is audit-logged.</p>
-      <div id="logs-company-list"></div>
+      <div id="logs-company-list"><div class="skel" role="status" aria-busy="true"><span class="skel-text">Loading…</span><span class="skel-line"></span><span class="skel-line skel-line--short"></span></div></div>
     </section>
     <section class="panel narrow" aria-labelledby="override-heading">
       <h2 id="override-heading">Per-user override (D-095)</h2>
@@ -52,7 +52,7 @@
         </select>
         <p><button type="submit" class="primary">Save user override</button></p>
       </form>
-      <div id="logs-user-list"></div>
+      <div id="logs-user-list"><div class="skel" aria-hidden="true"><span class="skel-line"></span><span class="skel-line skel-line--short"></span></div></div>
     </section>
   </div></main>
 </div>

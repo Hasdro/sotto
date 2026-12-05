@@ -16,6 +16,22 @@
     return node;
   }
 
+  function errorState(message) {
+    const wrap = el("div", { class: "skel-error", role: "alert" });
+    wrap.appendChild(el("p", { class: "error" }, message));
+    const btn = el("button", { type: "button", class: "ghost" }, "Retry");
+    btn.addEventListener("click", () => {
+      const skel = el("div", { class: "skel", "aria-hidden": "true" });
+      skel.appendChild(el("span", { class: "skel-line" }));
+      skel.appendChild(el("span", { class: "skel-line skel-line--short" }));
+      listEl?.replaceChildren(skel);
+      if (statusEl) statusEl.textContent = "Loading style memory…";
+      void load();
+    });
+    wrap.appendChild(btn);
+    return wrap;
+  }
+
   function renderRules(rules) {
     if (!rules?.length) {
       return el("p", { class: "ss-muted" }, "No rules yet.");
@@ -73,6 +89,7 @@
       const res = await fetch("/api/owner/memory", { credentials: "same-origin" });
       if (!res.ok) {
         if (statusEl) statusEl.textContent = `Could not load style memory (HTTP ${res.status}).`;
+        listEl?.replaceChildren(errorState(`Could not load style memory (HTTP ${res.status}).`));
         return;
       }
       const data = await res.json();
@@ -83,6 +100,7 @@
       render();
     } catch (_err) {
       if (statusEl) statusEl.textContent = "Could not load style memory.";
+      listEl?.replaceChildren(errorState("Could not load style memory."));
     }
   }
 

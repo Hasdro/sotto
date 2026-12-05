@@ -1260,3 +1260,58 @@ ul.plain li label {
 .engine-audit-recent {
   margin-block-start: var(--ss-space-lg);
 }
+
+/* Loading and load-failure states (SS-108). One pattern for every page and view:
+ * static .skel markup sits inside the content container and is replaced by the page's
+ * own render; a failed fetch swaps it for .skel-error with a Retry button. */
+.skel {
+  display: grid;
+  gap: var(--ss-space-sm);
+  padding-block: var(--ss-space-sm);
+}
+.skel-text {
+  color: var(--ss-text-muted);
+  font-size: var(--ss-text-secondary);
+}
+.skel-line,
+.skel-block {
+  display: block;
+  background: var(--ss-surface-sunken);
+  border-radius: var(--ss-radius-lg);
+  animation: skel-pulse 1.4s ease-in-out infinite;
+}
+.skel-line {
+  block-size: var(--ss-space-lg);
+  inline-size: 100%;
+}
+.skel-line--short {
+  inline-size: 60%;
+}
+.skel-block {
+  block-size: calc(var(--ss-space-xl) * 3);
+}
+@keyframes skel-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel-line,
+  .skel-block {
+    animation: none;
+  }
+}
+.skel-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ss-space-md);
+  padding-block: var(--ss-space-sm);
+}
+.skel-error .error {
+  margin: 0;
+}
