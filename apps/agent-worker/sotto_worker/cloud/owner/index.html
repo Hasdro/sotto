@@ -275,7 +275,7 @@
           <li>Send JSON fields <code>company</code>, <code>name</code>, <code>email</code>, <code>phone</code>.</li>
           <li>Add custom header <code>X-AGN-Signup-Secret</code> with the secret generated below.</li>
         </ol>
-        <div id="hookSecretArea" class="hook-secret" role="group" aria-labelledby="hookSecretTitle" hidden>
+        <section id="hookSecretArea" class="hook-secret" aria-labelledby="hookSecretTitle" hidden>
           <h3 id="hookSecretTitle">New webhook secret</h3>
           <p class="note">Shown once. Copy all three into Zoho Forms now; the old secret has stopped working.</p>
           <dl>
@@ -284,7 +284,7 @@
             <dt>Header value</dt><dd><code id="hookSecretValue"></code><button type="button" id="hookCopyValue">Copy value</button></dd>
           </dl>
           <div class="row"><button type="button" id="hookSecretDone" class="primary">I have copied it</button></div>
-        </div>
+        </section>
         <div class="row"><button type="button" id="hookRotate">New secret</button> <button type="button" id="hookTest" class="ghost" disabled>Send test sign-up</button></div></div>
       <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Sign-ups table"><table id="signups">
