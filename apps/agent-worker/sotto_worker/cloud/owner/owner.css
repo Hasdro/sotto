@@ -1108,13 +1108,11 @@ ul.plain li label {
 .tour-dot.on {
   background: var(--ss-primary);
 }
-.tour-never {
+.tour-head {
   display: flex;
-  align-items: center;
-  gap: var(--ss-space-sm);
-  margin: var(--ss-space-md) 0 0;
-  color: var(--ss-text-muted);
-  font-size: var(--ss-text-label);
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ss-space-md);
 }
 .tour-foot {
   display: flex;

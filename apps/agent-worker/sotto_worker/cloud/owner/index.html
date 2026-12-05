@@ -410,7 +410,10 @@
 </dialog>
 
 <dialog id="tourDialog" class="ss-sheet ss-glass" aria-labelledby="tourTitle">
-  <h2 id="tourTitle">Take the tour</h2>
+  <div class="tour-head">
+    <h2 id="tourTitle">Take the tour</h2>
+    <button type="button" id="tourClose" class="ghost" aria-label="Close the tour">&times;</button>
+  </div>
   <p id="tourBody"></p>
   <div class="tour-foot">
     <div class="tour-dots" id="tourDots"></div>
@@ -420,7 +423,6 @@
       <button type="button" id="tourNext" class="primary">Next</button>
     </div>
   </div>
-  <label class="tour-never"><input type="checkbox" id="tourNever"> Do not show this again</label>
 </dialog>
 
 <dialog id="secretDialog" class="ss-sheet ss-glass" aria-labelledby="sTitle">
