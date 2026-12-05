@@ -352,6 +352,14 @@ export type RequestInitOpts = {
   retryDelaysMs?: readonly number[];
 };
 
+/** Auth headers for a direct streaming call to the server (the LLM proxy), renewed when due. */
+export async function authHeaders(fetcher: typeof fetch = fetch): Promise<Record<string, string>> {
+  await renewIfDue(fetcher);
+  const headers: Record<string, string> = { "x-sotto-platform": devicePlatform() };
+  if (tokens) headers.authorization = `Bearer ${tokens.access}`;
+  return headers;
+}
+
 export async function request<T>(
   path: string,
   init: RequestInitOpts = {},

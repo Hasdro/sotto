@@ -7,14 +7,21 @@ import { parsePairs } from "../features/bootstrap/draft";
 import { LocaleProvider } from "../lib/locale";
 
 const mockApi = jest.fn();
-jest.mock("../lib/cloud", () => ({ cloudApi: (...a: unknown[]) => mockApi(...a) }));
+jest.mock("../lib/cloud", () => ({
+  cloudApi: (...a: unknown[]) => mockApi(...a),
+  cloudOrigin: () => "https://srv.test",
+}));
 let mockCloud: Record<string, unknown> = { status: "signed_out" };
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 jest.mock("../lib/useCloud", () => ({ useCloud: () => mockCloud }));
 const mockStream = jest.fn();
+const mockBuildArgs: unknown[][] = [];
 jest.mock("@sotto/engine", () => ({
   ...jest.requireActual("@sotto/engine"),
-  buildRuntime: () => ({ router: { stream: (...a: unknown[]) => mockStream(...a) } }),
+  buildRuntime: (...a: unknown[]) => {
+    mockBuildArgs.push(a);
+    return { router: { stream: (...s: unknown[]) => mockStream(...s) } };
+  },
 }));
 
 const BUNDLE = {
@@ -61,6 +68,7 @@ beforeEach(() => {
   mockCloud = { status: "signed_out" };
   mockApi.mockReset();
   mockStream.mockReset();
+  mockBuildArgs.length = 0;
 });
 
 describe("playbook bootstrap", () => {
@@ -125,6 +133,7 @@ describe("playbook bootstrap", () => {
       body: { source: "website", url: "https://acme.test/faq" },
     });
     expect(mockStream.mock.calls[0][0]).toBe("summary");
+    expect(typeof mockBuildArgs[0]?.[3]).toBe("function"); // SEC-01: the server proxy factory
     expect(mockStream.mock.calls[0][1].messages[0].content).toContain("Installation: two days.");
     expect(mockApi).toHaveBeenCalledWith("/api/v1/playbook/bootstrap/drafts", {
       method: "POST",
