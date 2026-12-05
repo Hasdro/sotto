@@ -2,6 +2,7 @@
 import type { CardMessage } from "@sotto/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "./__tests__/bundle.json" with { type: "json" };
+import { OpenAIChat, ProxyLLMAdapter } from "./adapters/llm.ts";
 import {
   CONTEXT_INTAKE_TIMEOUT_MS,
   contextIntakeRouter,
@@ -74,6 +75,115 @@ describe("context_intake prompt and route", () => {
     expect(a?.hasRoute("context_intake")).toBe(true);
     expect(a?.hasRoute("suggest")).toBe(false);
     expect(contextIntakeRouter({ ...bundle, stages: {} })).toBeNull();
+  });
+
+  it("uses proxyFactory when key_status backs the stage, and returns null without credentials", async () => {
+    const proxyStages: string[] = [];
+    const proxyFetch = (async () => {
+      const payload = JSON.stringify({
+        kind: "context",
+        facts: ["Decision maker is the VP of Sales"],
+        note: null,
+        reply: "Added VP of Sales.",
+        follow_up: null,
+      });
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(
+              new TextEncoder().encode(
+                `data: ${JSON.stringify({ text: payload })}\n\ndata: [DONE]\n\n`,
+              ),
+            );
+            c.close();
+          },
+        }),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const proxyFactory = (stage: string) => {
+      proxyStages.push(stage);
+      return new ProxyLLMAdapter({
+        url: "https://api.sotto.test/api/v1/llm/stream",
+        stage,
+        fetchFn: proxyFetch,
+      });
+    };
+
+    const proxied = contextIntakeRouter(
+      { ...bundle, keys: {}, key_status: { GROQ_API_KEY: 1 }, llm_proxy: true },
+      undefined,
+      realClock,
+      proxyFactory,
+    );
+    expect(proxied).not.toBeNull();
+    const res = await evaluateContextInput(
+      { message: "Decision maker is the VP of Sales" },
+      { router: proxied, prompt },
+    );
+    expect(res).toMatchObject({
+      kind: "context",
+      facts: ["Decision maker is the VP of Sales"],
+      source: "model",
+    });
+    expect(proxyStages).toEqual(["context_intake"]);
+
+    // Missing credentials or llm_proxy=false -> returns null
+    expect(
+      contextIntakeRouter(
+        { ...bundle, keys: {}, key_status: {}, llm_proxy: true },
+        undefined,
+        realClock,
+        proxyFactory,
+      ),
+    ).toBeNull();
+    expect(
+      contextIntakeRouter({ ...bundle, keys: {}, key_status: { GROQ_API_KEY: 1 } }),
+    ).toBeNull();
+    expect(
+      contextIntakeRouter(
+        { ...bundle, keys: {}, key_status: { GROQ_API_KEY: 1 }, llm_proxy: false },
+        undefined,
+        realClock,
+        proxyFactory,
+      ),
+    ).toBeNull();
+
+    // Explicit inline key, local endpoint, and fake routes bypass proxyFactory and use makeLLM
+    proxyStages.length = 0;
+    const inlineRouter = contextIntakeRouter(
+      {
+        ...bundle,
+        keys: { GROQ_API_KEY: "inline" },
+        key_status: { GROQ_API_KEY: 1 },
+        llm_proxy: true,
+      },
+      undefined,
+      realClock,
+      proxyFactory,
+    );
+    expect(inlineRouter?.adapter("context_intake")).toBeInstanceOf(OpenAIChat);
+    expect(proxyStages).toEqual([]);
+
+    const localRouter = contextIntakeRouter(
+      {
+        stages: {
+          context_intake: {
+            provider: "openai_compatible",
+            model: "local",
+            base_url: "http://127.0.0.1:11434/v1",
+          },
+        },
+        keys: {},
+        llm_proxy: true,
+      },
+      undefined,
+      realClock,
+      proxyFactory,
+    );
+    expect(localRouter?.adapter("context_intake")).toBeInstanceOf(OpenAIChat);
+    expect(proxyStages).toEqual([]);
   });
 });
 

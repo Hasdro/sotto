@@ -4,7 +4,12 @@
  * Ported from sotto_worker/server/calls.py + runtime.py.
  */
 import type { ContextSource, DemoClientMessage, DemoServerMessage } from "@sotto/shared";
-import { hasCredentials, makeLLM } from "./adapters/llm.ts";
+import {
+  hasCredentials,
+  makeLLM,
+  type ProxyAdapterFactory,
+  shouldUseProxy,
+} from "./adapters/llm.ts";
 import {
   type SocketFactory,
   STT_VENDORS,
@@ -20,6 +25,7 @@ import {
   type CallBundle,
   type Clock,
   type CompanyProfile,
+  type LLMAdapter,
   newId,
   realClock,
   type Speaker,
@@ -49,22 +55,63 @@ export type Runtime = {
   excludeP95Alarm?: boolean | undefined;
 };
 
-/** Live models when the suggest route has a key; otherwise the offline demo model (as the
- * worker's build_demo_runtime). A backup without a key is switched off for this call. */
+/** Routes server-backed stages per-stage through `proxyFactory` so identical route configs do not collide. */
+class StageAwareModelRouter extends ModelRouter {
+  private readonly proxyAdapters = new Map<string, LLMAdapter>();
+  private readonly keys: Record<string, string>;
+  private readonly proxyFactory: ProxyAdapterFactory;
+  private readonly proxyEnabled: boolean;
+
+  constructor(
+    stages: Record<string, StageRoute>,
+    keys: Record<string, string>,
+    clock: Clock,
+    backupDisabled: ReadonlySet<string>,
+    fetchFn: typeof fetch | undefined,
+    proxyFactory: ProxyAdapterFactory,
+    proxyEnabled: boolean,
+  ) {
+    super(stages, (route) => makeLLM(route, keys, clock, fetchFn), clock, backupDisabled);
+    this.keys = keys;
+    this.proxyFactory = proxyFactory;
+    this.proxyEnabled = proxyEnabled;
+  }
+
+  override adapter(stage: string): LLMAdapter {
+    const route = this.route(stage);
+    if (shouldUseProxy(route, this.keys, this.proxyFactory, this.proxyEnabled)) {
+      let cached = this.proxyAdapters.get(stage);
+      if (!cached) {
+        cached = this.proxyFactory(stage, route);
+        this.proxyAdapters.set(stage, cached);
+      }
+      return cached;
+    }
+    return super.adapter(stage);
+  }
+}
+
+/** Live models when the suggest route has a key or server proxy; otherwise the offline demo model.
+ * A backup without a key or proxy status is switched off for this call. */
 export function buildRuntime(
   bundle: CallBundle,
   clock: Clock = realClock,
   fetchFn?: typeof fetch,
+  proxyFactory?: ProxyAdapterFactory,
 ): Runtime {
   const keys = bundle.keys ?? {};
+  const status = bundle.key_status ?? {};
+  const proxyEnabled = Boolean(proxyFactory) && bundle.llm_proxy !== false;
   const stages: Record<string, StageRoute> = { ...bundle.stages };
   const disabled = new Set(bundle.company.backup_disabled);
   const notes: string[] = [];
   let mode: "fake" | "live" = "live";
   const origPrimary =
-    stages.suggest && hasCredentials(stages.suggest, keys) ? stages.suggest : null;
+    stages.suggest && hasCredentials(stages.suggest, keys, status, proxyEnabled)
+      ? stages.suggest
+      : null;
   const origBackup =
-    stages.suggest_backup && hasCredentials(stages.suggest_backup, keys)
+    stages.suggest_backup && hasCredentials(stages.suggest_backup, keys, status, proxyEnabled)
       ? stages.suggest_backup
       : null;
   const lm = bundle.local_model ?? null;
@@ -89,7 +136,7 @@ export function buildRuntime(
   } else {
     const primary = stages.suggest;
     // Agents read these notes: plain words, no key names (the admin sees the vendor on Keys).
-    if (!primary || !hasCredentials(primary, keys)) {
+    if (!primary || !hasCredentials(primary, keys, status, proxyEnabled)) {
       stages.suggest = {
         provider: "fake",
         model: "demo",
@@ -100,13 +147,12 @@ export function buildRuntime(
       notes.push("Real AI answers are off — ask your admin to connect a model.");
     } else {
       const backup = stages.suggest_backup;
-      if (backup && !hasCredentials(backup, keys)) {
+      if (backup && !hasCredentials(backup, keys, status, proxyEnabled)) {
         disabled.add("suggest_backup");
         notes.push("The backup AI is off — ask your admin to connect a second model.");
       }
     }
   }
-  const status = bundle.key_status ?? {};
   const sttRoutes: SttRoute[] = (["stt", "stt_backup"] as const)
     .filter((s) => !disabled.has(s))
     .map((s) => stages[s])
@@ -121,12 +167,9 @@ export function buildRuntime(
       model: r.model,
       ...(r.base_url ? { base_url: r.base_url } : {}),
     }));
-  const router = new ModelRouter(
-    stages,
-    (route) => makeLLM(route, keys, clock, fetchFn),
-    clock,
-    disabled,
-  );
+  const router = proxyFactory
+    ? new StageAwareModelRouter(stages, keys, clock, disabled, fetchFn, proxyFactory, proxyEnabled)
+    : new ModelRouter(stages, (route) => makeLLM(route, keys, clock, fetchFn), clock, disabled);
   const company: CompanyProfile = {
     ...bundle.company,
     backup_disabled: [...disabled],

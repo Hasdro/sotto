@@ -2,10 +2,11 @@
 import { DemoServerMessage } from "@sotto/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "./__tests__/bundle.json" with { type: "json" };
+import { ProxyLLMAdapter } from "./adapters/llm.ts";
 import type { SocketLike } from "./adapters/stt.ts";
 import { buildRuntime, type CallSummary, LocalCall, LocalCallBridge } from "./call.ts";
 import { ContextEnvelope } from "./context.ts";
-import { type CallBundle, newId } from "./types.ts";
+import { type CallBundle, newId, type StageRoute } from "./types.ts";
 
 const bundle = fixture.bundle as unknown as CallBundle;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -319,5 +320,250 @@ describe("ids", () => {
     expect(newId()).toMatch(UUID);
     vi.stubGlobal("crypto", undefined);
     expect(newId()).toMatch(UUID);
+  });
+});
+
+function proxySse(chunks: string[], status = 200): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      const enc = new TextEncoder();
+      for (const ch of chunks) c.enqueue(enc.encode(ch));
+      c.close();
+    },
+  });
+  return new Response(body, { status });
+}
+
+describe("buildRuntime proxyFactory", () => {
+  it("runs in live mode via proxyFactory when keys={} and key_status + llm_proxy are set", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"],
+    });
+    const proxyCalls: Array<{ stage: string; route: StageRoute }> = [];
+    const seenStages: string[] = [];
+    const proxyFetch = (async (_url: string, init: RequestInit) => {
+      const req = JSON.parse(String(init.body)) as { stage: string; system: string };
+      seenStages.push(req.stage);
+      const text =
+        req.stage === "call_state"
+          ? "Stage: Discovery\nCustomer Need & Pain: [Confirmed] Evaluating pricing."
+          : "SAY: Annual plans start at $49 per seat.";
+      return proxySse([
+        `data: ${JSON.stringify({ text })}\n\n`,
+        'data: {"usage":{"input_tokens":80,"output_tokens":15}}\n\n',
+        "data: [DONE]\n\n",
+      ]);
+    }) as unknown as typeof fetch;
+
+    const runtime = buildRuntime(
+      {
+        ...bundle,
+        keys: {},
+        key_status: { GROQ_API_KEY: 1 },
+        llm_proxy: true,
+      },
+      undefined,
+      undefined,
+      (stage, route) => {
+        proxyCalls.push({ stage, route });
+        return new ProxyLLMAdapter({
+          url: "https://api.sotto.test/api/v1/llm/stream",
+          stage,
+          callId: "c-proxy",
+          fetchFn: proxyFetch,
+        });
+      },
+    );
+
+    expect(runtime.mode).toBe("live");
+    expect(runtime.company.backup_disabled).toContain("suggest_backup");
+    expect(runtime.notes).toEqual([
+      "The backup AI is off — ask your admin to connect a second model.",
+    ]);
+
+    // Stages sharing the same provider/model/base_url/api_key_env still get distinct per-stage proxy adapters
+    const suggestAdapter = runtime.router.adapter("suggest");
+    const callStateAdapter = runtime.router.adapter("call_state");
+    const summaryAdapter = runtime.router.adapter("summary");
+    expect(suggestAdapter).not.toBe(callStateAdapter);
+    expect(suggestAdapter).not.toBe(summaryAdapter);
+    expect(runtime.router.adapter("suggest")).toBe(suggestAdapter);
+    expect(proxyCalls.map((c) => c.stage)).toEqual(["suggest", "call_state", "summary"]);
+
+    const cards: Array<{ source: string; delta: string }> = [];
+    const call = new LocalCall({
+      runtime,
+      send: (m) => {
+        if (m.type === "card" && m.card.seq === 0) cards.push(m.card);
+      },
+    });
+    call.begin();
+    call.say("customer", "How much does an annual plan cost?");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(cards.some((c) => c.source === "ai" && c.delta.includes("$49"))).toBe(true);
+    expect(seenStages).toContain("suggest");
+    expect(seenStages).toContain("call_state");
+    await call.end();
+  });
+
+  it("enables backup via proxyFactory when key_status covers suggest_backup and falls back on error", async () => {
+    const proxyStages: string[] = [];
+    const runtime = buildRuntime(
+      {
+        ...bundle,
+        keys: {},
+        key_status: { GROQ_API_KEY: 1, GEMINI_API_KEY: 1 },
+        llm_proxy: true,
+      },
+      undefined,
+      undefined,
+      (stage) => {
+        proxyStages.push(stage);
+        return new ProxyLLMAdapter({
+          url: "https://api.sotto.test/api/v1/llm/stream",
+          stage,
+          fetchFn: (async () => {
+            if (stage === "suggest") {
+              return new Response(JSON.stringify({ error: "rate limit", code: "rate_limited" }), {
+                status: 429,
+              });
+            }
+            return proxySse(['data: {"text":"Backup answer"}\n\n', "data: [DONE]\n\n"]);
+          }) as unknown as typeof fetch,
+        });
+      },
+    );
+
+    expect(runtime.mode).toBe("live");
+    expect(runtime.company.backup_disabled).not.toContain("suggest_backup");
+    let out = "";
+    for await (const chunk of runtime.router.stream(
+      "suggest",
+      {
+        system: "s",
+        messages: [{ role: "user", content: "hi" }],
+        max_tokens: 50,
+        temperature: 0.2,
+        settings: {},
+      },
+      { t0: 0 },
+    )) {
+      out += chunk;
+    }
+    expect(out).toBe("Backup answer");
+    expect(proxyStages).toEqual(["suggest", "suggest_backup"]);
+  });
+
+  it("bypasses proxyFactory for fake routes, local endpoints, explicit inline keys, and llm_proxy=false", async () => {
+    const proxiedStages: string[] = [];
+    const directUrls: string[] = [];
+    const directFetch = (async (url: string) => {
+      directUrls.push(url);
+      return proxySse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "Direct response" } }] })}\n\n`,
+        "data: [DONE]\n\n",
+      ]);
+    }) as unknown as typeof fetch;
+    const proxyFactory = (stage: string) => {
+      proxiedStages.push(stage);
+      return new ProxyLLMAdapter({
+        url: "https://api.sotto.test/api/v1/llm/stream",
+        stage,
+      });
+    };
+
+    // Explicit inline key for suggest (GROQ_API_KEY) uses makeLLM; suggest_backup (GEMINI_API_KEY) uses proxyFactory
+    const mixed = buildRuntime(
+      {
+        ...bundle,
+        keys: { GROQ_API_KEY: "inline-groq" },
+        key_status: { GEMINI_API_KEY: 1 },
+        llm_proxy: true,
+      },
+      undefined,
+      directFetch,
+      proxyFactory,
+    );
+    expect(mixed.mode).toBe("live");
+    let directOut = "";
+    for await (const c of mixed.router.stream(
+      "suggest",
+      {
+        system: "s",
+        messages: [{ role: "user", content: "q" }],
+        max_tokens: 50,
+        temperature: 0.2,
+        settings: {},
+      },
+      { t0: 0 },
+    )) {
+      directOut += c;
+    }
+    expect(directOut).toBe("Direct response");
+    expect(directUrls).toEqual(["https://api.groq.com/openai/v1/chat/completions"]);
+    expect(proxiedStages).toEqual([]);
+    mixed.router.adapter("suggest_backup");
+    expect(proxiedStages).toEqual(["suggest_backup"]);
+
+    // Local endpoint uses makeLLM even when proxyFactory is provided, while cloud backup uses proxyFactory
+    proxiedStages.length = 0;
+    directUrls.length = 0;
+    const localRt = buildRuntime(
+      {
+        ...bundle,
+        keys: {},
+        key_status: { GROQ_API_KEY: 1, GEMINI_API_KEY: 1 },
+        llm_proxy: true,
+        local_model: {
+          mode: "local_live",
+          base_url: "http://127.0.0.1:11434/v1",
+          model: "qwen-local",
+          holding_at_ms: 1500,
+          badge: "local",
+          exclude_p95_alarm: false,
+          allow_cloud_backup: true,
+        },
+      },
+      undefined,
+      directFetch,
+      proxyFactory,
+    );
+    expect(localRt.mode).toBe("live");
+    localRt.router.adapter("suggest");
+    expect(proxiedStages).toEqual([]);
+    localRt.router.adapter("suggest_backup");
+    expect(proxiedStages).toEqual(["suggest_backup"]);
+
+    // Fake fallback when llm_proxy=false or key_status lacks the key
+    proxiedStages.length = 0;
+    const disabledProxy = buildRuntime(
+      {
+        ...bundle,
+        keys: {},
+        key_status: { GROQ_API_KEY: 1 },
+        llm_proxy: false,
+      },
+      undefined,
+      directFetch,
+      proxyFactory,
+    );
+    expect(disabledProxy.mode).toBe("fake");
+    expect(disabledProxy.router.adapter("suggest").provider).toBe("fake");
+    expect(proxiedStages).toEqual([]);
+
+    const missingStatus = buildRuntime(
+      {
+        ...bundle,
+        keys: {},
+        key_status: {},
+        llm_proxy: true,
+      },
+      undefined,
+      directFetch,
+      proxyFactory,
+    );
+    expect(missingStatus.mode).toBe("fake");
+    expect(missingStatus.router.adapter("suggest").provider).toBe("fake");
+    expect(proxiedStages).toEqual([]);
   });
 });
