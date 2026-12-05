@@ -12,6 +12,7 @@ from starlette.testclient import TestClient
 
 from sotto_worker.cloud.app import CloudConfig, create_cloud_app
 from sotto_worker.cloud.bundle import Seed
+from sotto_worker.cloud.metering.store import Metering
 from sotto_worker.cloud.store import CloudStore
 from sotto_worker.outbox import EmailMessage
 from tests.cloud.byo import allow_byo, own_key
@@ -22,16 +23,18 @@ GROQ = "gsk_" + "p" * 30
 AAI = "aai-" + "q" * 20
 
 
-def _report(client: TestClient, s: dict[str, Any], call_id: str) -> None:
+def _report(
+    client: TestClient, s: dict[str, Any], call_id: str, *, duration_s: int = 600, ai_cards: int = 4
+) -> None:
     r = client.post(
         "/api/v1/usage",
         json={
             "call_id": call_id,
-            "started_at": int(time.time() * 1000) - 600_000,
-            "duration_s": 600,
-            "cards": 4,
+            "started_at": int(time.time() * 1000) - duration_s * 1000,
+            "duration_s": duration_s,
+            "cards": ai_cards,
             "playbook_cards": 0,
-            "ai_cards": 4,
+            "ai_cards": ai_cards,
             "holding_lines": 0,
             "escalations": 0,
         },
@@ -87,6 +90,48 @@ def test_byo_keys_keep_working_at_the_cap(
     assert owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 402
     own_key(store, s, "ASSEMBLYAI_API_KEY", own_aai)
     assert owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 200
+
+
+def test_llm_ledger_enforces_cap_despite_zero_ai_cards_usage_report(
+    owner: TestClient, sign_up: SignUp, store: CloudStore, seed: Seed
+) -> None:
+    s = sign_up()
+    owner.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ}, headers=H)
+    owner.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": AAI}, headers=H)
+    _cap(owner, s, 0.01)
+
+    m = Metering(store, seed)
+    # Company (BYO) ledger rows must not consume the platform spend cap.
+    m.record_llm_usage(
+        s["company"]["id"],
+        s["user"]["id"],
+        "suggest",
+        "groq",
+        "openai/gpt-oss-20b",
+        "company",
+        500_000,
+        500_000,
+    )
+    assert _keys(owner, s) == {"GROQ_API_KEY": GROQ}
+    assert owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 200
+
+    # Platform ledger spend crosses $0.01; spoofed usage with ai_cards=0 cannot clear it.
+    m.record_llm_usage(
+        s["company"]["id"],
+        s["user"]["id"],
+        "suggest",
+        "groq",
+        "openai/gpt-oss-20b",
+        "platform",
+        100_000,
+        50_000,
+        call_id="c-llm",
+    )
+    _report(owner, s, "c-llm", duration_s=0, ai_cards=0)
+    assert _keys(owner, s) == {}
+    r = owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"])
+    assert r.status_code == 402
+    assert r.json()["code"] == "plan_blocked"
 
 
 class FakeMailer:
