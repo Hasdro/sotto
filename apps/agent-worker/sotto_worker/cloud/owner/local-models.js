@@ -32,6 +32,30 @@
     return data;
   }
 
+  function skeleton(withText) {
+    return h(
+      "div",
+      {
+        class: "skel",
+        role: withText ? "status" : null,
+        "aria-busy": withText ? "true" : null,
+        "aria-hidden": withText ? null : "true",
+      },
+      withText ? h("span", { class: "skel-text" }, "Loading…") : null,
+      h("span", { class: "skel-line" }),
+      h("span", { class: "skel-line skel-line--short" }),
+    );
+  }
+
+  function errorState(message, onRetry) {
+    return h(
+      "div",
+      { class: "skel-error", role: "alert" },
+      h("p", { class: "error" }, message),
+      h("button", { type: "button", class: "ghost", onclick: onRetry }, "Retry"),
+    );
+  }
+
   function policyCheckbox(c, field, labelText) {
     const cb = h("input", {
       type: "checkbox",
@@ -92,6 +116,14 @@
       }
     } catch {
       if (statusEl) statusEl.textContent = "Could not load local-model policies.";
+      listEl.replaceChildren(
+        errorState("Could not load local-model policies.", () => {
+          listEl.replaceChildren(skeleton(true));
+          if (usersEl) usersEl.replaceChildren(skeleton(false));
+          void refresh();
+        }),
+      );
+      if (usersEl) usersEl.replaceChildren();
     }
   }
 

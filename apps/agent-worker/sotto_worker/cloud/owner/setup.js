@@ -16,6 +16,30 @@
     return el;
   }
 
+  function skeleton(withText) {
+    return h(
+      "div",
+      {
+        class: "skel",
+        role: withText ? "status" : null,
+        "aria-busy": withText ? "true" : null,
+        "aria-hidden": withText ? null : "true",
+      },
+      withText ? h("span", { class: "skel-text" }, "Loading…") : null,
+      h("span", { class: "skel-line" }),
+      h("span", { class: "skel-line skel-line--short" }),
+    );
+  }
+
+  function errorState(message, onRetry) {
+    return h(
+      "div",
+      { class: "skel-error", role: "alert" },
+      h("p", { class: "error" }, message),
+      h("button", { type: "button", class: "ghost", onclick: onRetry }, "Retry"),
+    );
+  }
+
   function safeHref(href) {
     const raw = String(href || "");
     return raw.startsWith("/") ? raw : "/owner";
@@ -52,7 +76,12 @@
       });
       root.replaceChildren(...cards);
     } catch {
-      root.textContent = "Could not load setup steps.";
+      root.replaceChildren(
+        errorState("Could not load setup steps.", () => {
+          root.replaceChildren(skeleton(true));
+          void load(verifiedId);
+        }),
+      );
     }
   }
 

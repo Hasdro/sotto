@@ -97,6 +97,51 @@
     return tr;
   }
 
+  function skeletonRow() {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 8;
+    const skel = document.createElement("div");
+    skel.className = "skel";
+    skel.setAttribute("role", "status");
+    skel.setAttribute("aria-busy", "true");
+    const text = document.createElement("span");
+    text.className = "skel-text";
+    text.textContent = "Loading…";
+    const line = document.createElement("span");
+    line.className = "skel-line";
+    const short = document.createElement("span");
+    short.className = "skel-line skel-line--short";
+    skel.append(text, line, short);
+    td.appendChild(skel);
+    tr.appendChild(td);
+    return tr;
+  }
+
+  function errorRow(message) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 8;
+    const wrap = document.createElement("div");
+    wrap.className = "skel-error";
+    wrap.setAttribute("role", "alert");
+    const p = document.createElement("p");
+    p.className = "error";
+    p.textContent = message;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ghost";
+    btn.textContent = "Retry";
+    btn.addEventListener("click", () => {
+      rowsEl.replaceChildren(skeletonRow());
+      void load();
+    });
+    wrap.append(p, btn);
+    td.appendChild(wrap);
+    tr.appendChild(td);
+    return tr;
+  }
+
   async function load() {
     try {
       const data = await api("/api/owner/coach/companies");
@@ -107,6 +152,7 @@
       statusEl.textContent = `${(data.companies || []).length} companies loaded.`;
     } catch (err) {
       statusEl.textContent = `Could not load voice coach settings: ${err.message}`;
+      rowsEl.replaceChildren(errorRow("Could not load voice coach settings."));
     }
   }
 
