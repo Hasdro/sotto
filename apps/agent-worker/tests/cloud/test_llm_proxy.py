@@ -630,3 +630,92 @@ def test_no_floor_without_a_minted_token(
     _report(owner, s, call, duration_s=0)
     got = store._q("SELECT duration_s FROM usage WHERE id = ?", (f"{uid}:{call}",))[0]
     assert got["duration_s"] == 0
+
+
+# --- per-company custom providers (D-081, D-084) ----------------------------------------------
+CUSTOM_KEY = "custom-key-" + "k" * 20
+
+
+def _custom_route(
+    owner: TestClient, store: CloudStore, s: dict[str, Any], base_url: str, **kw: Any
+) -> str:
+    """A custom provider with one model, routed for context_intake; BYO on so its key applies."""
+    cid = s["company"]["id"]
+    allow_byo(store, s)
+    body = {"name": "Acme LLM", "base_url": base_url, "credential": CUSTOM_KEY, **kw}
+    r = owner.post(f"/api/owner/companies/{cid}/providers", json=body, headers=H)
+    assert r.status_code == 201, r.text
+    pid = str(r.json()["id"])
+    r = owner.post(
+        f"/api/owner/companies/{cid}/providers/{pid}/models", json={"id": "acme-large"}, headers=H
+    )
+    assert r.status_code in (200, 201), r.text
+    r = owner.put(
+        f"/api/owner/companies/{cid}/routes/context_intake",
+        json={"provider": pid, "model": "acme-large"},
+        headers=H,
+    )
+    assert r.status_code == 200, r.text
+    return pid
+
+
+def test_a_custom_provider_streams_with_its_own_key_to_its_own_host(
+    owner: TestClient, sign_up: SignUp, store: CloudStore, upstream: Upstream
+) -> None:
+    a = sign_up("Alpha", "admin@a.test")
+    _custom_route(owner, store, a, "https://llm.acme.test/v1")
+    r = owner.post(URL, json=_payload(), headers=a["auth"])
+    assert r.status_code == 200, r.text
+    assert upstream.requests[-1].url.host == "llm.acme.test"
+    assert upstream.last_auth() == f"Bearer {CUSTOM_KEY}"
+    assert CUSTOM_KEY not in r.text
+    row = _ledger(store, a["company"]["id"])[0]
+    assert (row["key_source"], row["cost_usd"]) == ("company", 0.0)
+
+
+def test_another_company_cannot_use_a_custom_providers_key_or_host(
+    owner: TestClient, sign_up: SignUp, store: CloudStore, upstream: Upstream
+) -> None:
+    a = sign_up("Alpha", "admin@a.test")
+    b = sign_up("Beta", "admin@b.test")
+    pid = _custom_route(owner, store, a, "https://llm.acme.test/v1")
+    # B is pointed at A's provider id (its route row, as a hostile or mistaken setting).
+    allow_byo(store, b)
+    with store._tx() as db:
+        db.execute(
+            "INSERT INTO company_routes(company_id, stage, provider_id, model, updated_at)"
+            " VALUES (?,?,?,?,?)",
+            (b["company"]["id"], "context_intake", pid, "acme-large", 1),
+        )
+    r = owner.post(URL, json=_payload(), headers=b["auth"])
+    assert r.status_code == 400
+    assert r.json()["code"] in ("invalid", "no_key")
+    assert upstream.requests == []
+
+
+@pytest.mark.parametrize(
+    "url", ["https://localhost/v1", "https://10.0.0.5/v1", "https://192.168.1.2/v1"]
+)
+def test_a_custom_provider_on_a_private_address_is_refused(
+    owner: TestClient, sign_up: SignUp, store: CloudStore, upstream: Upstream, url: str
+) -> None:
+    a = sign_up("Alpha", "admin@a.test")
+    _custom_route(owner, store, a, url)
+    r = owner.post(URL, json=_payload(), headers=a["auth"])
+    assert r.status_code == 400
+    assert r.json()["code"] == "invalid"
+    assert upstream.requests == []
+    assert _ledger(store, a["company"]["id"]) == []
+
+
+def test_a_custom_provider_without_a_key_of_its_own_company_is_refused(
+    owner: TestClient, sign_up: SignUp, store: CloudStore, upstream: Upstream
+) -> None:
+    a = sign_up("Alpha", "admin@a.test")
+    _custom_route(owner, store, a, "https://llm.acme.test/v1")
+    with store._tx() as db:  # BYO switched off again: the company key no longer applies
+        db.execute("DELETE FROM company_byo WHERE company_id = ?", (a["company"]["id"],))
+    r = owner.post(URL, json=_payload(), headers=a["auth"])
+    assert r.status_code == 400
+    assert r.json()["code"] == "no_key"
+    assert upstream.requests == []

@@ -40,8 +40,8 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sotto_worker.adapters.email.smtp import Outgoing, send_mail
+from sotto_worker.adapters.factory import ENDPOINT_KEY, make_coach_tts, make_llm
 from sotto_worker.adapters.factory import key_env as route_key_env
-from sotto_worker.adapters.factory import make_coach_tts, make_llm
 from sotto_worker.clock import RealClock
 from sotto_worker.cloud import bugreports
 from sotto_worker.cloud import github as github_mod
@@ -94,7 +94,7 @@ from sotto_worker.company import empty_dna, format_company_dna
 from sotto_worker.contracts import LLMAdapter, LLMRequest, LLMUsage, Message
 from sotto_worker.outbox import EmailMessage, EmailSender
 from sotto_worker.router import StageRoute
-from sotto_worker.server.catalog import apply_overrides
+from sotto_worker.server.catalog import apply_overrides, endpoint_key_env
 
 MAX_BODY = 16 * 1024
 LARGE_BODY = 64 * 1024
@@ -1448,13 +1448,34 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             raise CloudError("rate_limited", "too many requests; wait a moment")
 
         cseed = platform.company_seed(store, seed, who.company)
-        routing = apply_overrides(
-            cseed.routing, cseed.catalog, platform.effective_routes(store, who.company)
-        )
+        try:
+            routing = apply_overrides(
+                cseed.routing, cseed.catalog, platform.effective_routes(store, who.company)
+            )
+        except ValueError:  # a stored route names a provider this company does not have
+            raise CloudError("invalid", f"no server-side model route for {stage}") from None
         route = routing.stages.get(stage)
         key_env = route_key_env(route) if route is not None else None
         if route is None or not route_is_server_safe(route) or key_env is None:
             raise CloudError("invalid", f"no server-side model route for {stage}")
+        extra_env: dict[str, str] = {}
+        if ENDPOINT_KEY.match(key_env):
+            # D-081/D-084: a custom provider of THIS company; its key is bound to its own host.
+            row = next(
+                (
+                    r
+                    for r in store._q(
+                        "SELECT id, base_url, format, auth_mode FROM custom_providers"
+                        " WHERE company_id = ?",
+                        (who.company,),
+                    )
+                    if endpoint_key_env(str(r["id"])) == key_env
+                ),
+                None,
+            )
+            if row is None or row["format"] != "chat-completions" or row["auth_mode"] != "bearer":
+                raise CloudError("invalid", f"no server-side model route for {stage}")
+            extra_env[f"{key_env}_HOST"] = urlsplit(str(row["base_url"])).hostname or ""
         withheld = cap_withheld(who.company)
         found = store.effective_key_source(who, key_env, platform_withheld=withheld)
         if found is None:
@@ -1463,7 +1484,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             raise CloudError("no_key", "no key is set up for this model; ask AGN support")
         key, key_source = found
         try:
-            adapter = make_llm(route, clock=RealClock(), env={key_env: key}, http_client=llm_client)
+            adapter = make_llm(
+                route, clock=RealClock(), env={key_env: key, **extra_env}, http_client=llm_client
+            )
         except ValueError:
             raise CloudError("invalid", f"no server-side model route for {stage}") from None
         req: LLMRequest = parsed["request"]
