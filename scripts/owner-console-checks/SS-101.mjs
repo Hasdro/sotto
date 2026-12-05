@@ -1,5 +1,6 @@
 export const id = "SS-101";
-export const title = "R1 gate: an unbenchmarked model is refused on a live stage, accepted on a non-live one";
+export const title =
+  "R1 gate: an unbenchmarked model is refused on a live stage, accepted on a non-live one";
 
 // An LLM model from the seed catalogue that no benchmark row exists for on the fresh test database.
 const PROVIDER = "groq";
@@ -13,7 +14,9 @@ export async function run({ ctx, page, assert }) {
   await page.goto(`${ctx.baseUrl}/owner`);
   await page.locator('button[data-view="routing"]').click();
   const useModel = async (rowLabel) => {
-    const row = page.locator("#routing tbody tr", { has: page.locator("th", { hasText: rowLabel }) });
+    const row = page.locator("#routing tbody tr", {
+      has: page.locator("th", { hasText: rowLabel }),
+    });
     await row.first().waitFor({ state: "visible", timeout: 10_000 });
     await row.locator('select[aria-label^="Vendor for"]').selectOption(PROVIDER);
     await row.locator('input[aria-label^="Model for"]').fill(MODEL);
@@ -22,7 +25,9 @@ export async function run({ ctx, page, assert }) {
   const toast = page.locator("#toast");
 
   await useModel("Live suggestion (main)");
-  await toast.filter({ hasText: "no passing benchmark" }).waitFor({ state: "visible", timeout: 5_000 });
+  await toast
+    .filter({ hasText: "no passing benchmark" })
+    .waitFor({ state: "visible", timeout: 5_000 });
   const refusal = await toast.innerText();
   assert(
     /suggest/.test(refusal) && /no passing benchmark/.test(refusal),
@@ -48,12 +53,18 @@ export async function run({ ctx, page, assert }) {
   const live = await put("suggest");
   const liveBody = await live.json();
   assert(live.status() === 409, `live stage refused with 409; got ${live.status()}`);
-  assert(liveBody.code === "benchmark_failed", `refusal code is benchmark_failed; got ${liveBody.code}`);
+  assert(
+    liveBody.code === "benchmark_failed",
+    `refusal code is benchmark_failed; got ${liveBody.code}`,
+  );
   assert(
     /suggest/.test(liveBody.error) && /no passing benchmark/.test(liveBody.error),
     `refusal names the stage and the reason; got "${liveBody.error}"`,
   );
 
   const other = await put("summary");
-  assert(other.status() === 200, `non-live stage saved; got ${other.status()} ${await other.text()}`);
+  assert(
+    other.status() === 200,
+    `non-live stage saved; got ${other.status()} ${await other.text()}`,
+  );
 }
