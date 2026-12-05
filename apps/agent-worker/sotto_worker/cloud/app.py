@@ -45,6 +45,7 @@ from sotto_worker.adapters.factory import key_env as route_key_env
 from sotto_worker.clock import RealClock
 from sotto_worker.cloud import bugreports
 from sotto_worker.cloud import github as github_mod
+from sotto_worker.cloud.auth import ACCESS_TTL_MS, REFRESH_TTL_MS
 from sotto_worker.cloud.bundle import Seed, build_bundle
 from sotto_worker.cloud.cards.routes import card_tone_routes
 from sotto_worker.cloud.cards.store import CardToneStore
@@ -101,13 +102,26 @@ LARGE_BODY = 64 * 1024
 OWNER_COOKIE = "sotto_owner"
 OWNER_DIR = Path(__file__).parent / "owner"
 FONT_DIR = OWNER_DIR / "fonts"
-STT_TOKEN_TTL_S = 300
-# The web app calls AI and speech vendors directly from the browser (D-022), so its pages may
-# connect to any https/wss host. The owner dashboard only talks to this server.
+STT_TOKEN_TTL_S = 60
+APP_ACCESS_COOKIE = "sotto_app"
+APP_REFRESH_COOKIE = "sotto_refresh"
+APP_ACCESS_PATH = "/api/v1"
+APP_REFRESH_PATH = "/api/v1/auth/refresh"
+MUTATING = ("POST", "PUT", "PATCH", "DELETE")
+# SEC-10: the web app may connect to this server, the two speech vendors and local servers only;
+# a self-hosted LAN server is added through SOTTO_CSP_CONNECT_EXTRA. The owner dashboard only
+# talks to this server.
+APP_CONNECT_SRC = (
+    "'self' wss://streaming.assemblyai.com wss://*.speechmatics.com "
+    "http://127.0.0.1:* http://localhost:*"
+)
 APP_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: wss:; "
+    f"img-src 'self' data: blob:; font-src 'self' data:; connect-src {APP_CONNECT_SRC}; "
     "media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+)
+LOCAL_ORIGINS = tuple(
+    f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (8788, 8081, 19006)
 )
 OWNER_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -153,9 +167,10 @@ LLM_MAX_TEMPERATURE = 1.5
 FIRST_PASSWORD_PATHS = {"/api/v1/me", "/api/v1/auth/password", "/api/v1/auth/logout"}
 OWNER_FIRST_PASSWORD_PATHS = {"/api/owner/me", "/api/owner/password", "/api/owner/logout"}
 CORS_HEADERS = {
-    "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Sotto-Platform",
+    "Access-Control-Allow-Headers": (
+        "Authorization, Content-Type, X-Sotto-Platform, X-Sotto-Transport, X-Sotto-Client"
+    ),
     "Access-Control-Max-Age": "600",
 }
 
@@ -209,6 +224,8 @@ class CloudConfig:
     static_dir: Path | None
     owner_origin: str | None = None  # the owner console's own origin, e.g. https://owner.…
     secure_cookies: bool = False
+    allowed_origins: tuple[str, ...] = ()  # SEC-10: CORS allowlist besides public_origin
+    csp_connect_extra: tuple[str, ...] = ()  # SOTTO_CSP_CONNECT_EXTRA: self-hosted LAN server
     stt_minter: Callable[[str, str], Awaitable[dict[str, Any]]] | None = None
     key_tester: Callable[[str, str, str], Awaitable[list[str]]] | None = None
     log: Callable[[str], None] = field(default=lambda _line: None)
@@ -692,24 +709,98 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         return wrapped
 
     # --- app auth --------------------------------------------------------------------------------
-    def bearer(request: Request) -> Principal | None:
+    def request_origin(request: Request) -> str | None:
+        """The Origin header, else (non-GET only) the origin of the Referer."""
+        origin = request.headers.get("origin")
+        if origin is not None:
+            return origin.rstrip("/")
+        referer = request.headers.get("referer")
+        if referer and request.method != "GET":
+            parts = urlsplit(referer)
+            if parts.scheme and parts.netloc:
+                return f"{parts.scheme}://{parts.netloc}"
+        return None
+
+    def app_origin_ok(request: Request) -> bool:
+        """SEC-03: a cookie-authenticated mutation must come from the web app's own origin."""
+        origin = request_origin(request)
+        if origin is None:
+            return False
+        expected = config.public_origin.rstrip("/") if config.public_origin else own_origin(request)
+        return origin == expected
+
+    def wants_cookie_auth(request: Request) -> bool:
+        return request.headers.get("x-sotto-transport", "").lower() == "cookie"
+
+    def session_token(request: Request) -> tuple[str | None, str]:
+        """The app token of this request and how it came: a Bearer header wins over the cookie."""
         header = request.headers.get("authorization", "")
-        if not header.startswith("Bearer "):
-            return None
-        return store.principal(header[7:].strip(), kind="app")
+        if header.startswith("Bearer "):
+            return header[7:].strip(), "bearer"
+        return request.cookies.get(APP_ACCESS_COOKIE), "cookie"
+
+    def session_of(request: Request) -> tuple[Principal | None, str]:
+        token, via = session_token(request)
+        return (store.principal(token, kind="app") if token else None), via
+
+    def bearer(request: Request) -> Principal | None:
+        return session_of(request)[0]
+
+    def origin_refused() -> JSONResponse:
+        return fail(HTTPStatus.FORBIDDEN, "origin", "request from an untrusted origin")
+
+    def set_app_cookies(response: Response, tokens: dict[str, Any]) -> None:
+        for key, value, path, ttl in (
+            (APP_ACCESS_COOKIE, tokens["token"], APP_ACCESS_PATH, ACCESS_TTL_MS),
+            (APP_REFRESH_COOKIE, tokens["refresh_token"], APP_REFRESH_PATH, REFRESH_TTL_MS),
+        ):
+            response.set_cookie(
+                key,
+                str(value),
+                max_age=ttl // 1000,
+                path=path,
+                httponly=True,
+                secure=config.secure_cookies,
+                samesite="lax",
+            )
+
+    def clear_app_cookies(response: Response) -> None:
+        for key, path in (
+            (APP_ACCESS_COOKIE, APP_ACCESS_PATH),
+            (APP_REFRESH_COOKIE, APP_REFRESH_PATH),
+        ):
+            response.delete_cookie(
+                key,
+                path=path,
+                httponly=True,
+                secure=config.secure_cookies,
+                samesite="lax",
+            )
+
+    def tokens_response(
+        out: dict[str, Any], *, cookie: bool, status_code: int = HTTPStatus.OK
+    ) -> Response:
+        """Bearer clients get the tokens in the body, as before. The web app (cookie transport)
+        gets them only as HttpOnly cookies, never in the body (SEC-03)."""
+        headers = {"Cache-Control": "no-store"}
+        if not cookie:
+            return JSONResponse(out, status_code=status_code, headers=headers)
+        public = {k: v for k, v in out.items() if k not in ("token", "refresh_token")}
+        response = JSONResponse(public, status_code=status_code, headers=headers)
+        set_app_cookies(response, out)
+        return response
 
     def app_route(
         fn: Callable[[Request, Principal], Awaitable[Response]],
     ) -> Callable[[Request], Awaitable[Response]]:
         @handle
         async def wrapped(request: Request) -> Response:
-            who = bearer(request)
+            who, via = session_of(request)
             if who is None:
-                header = request.headers.get("authorization", "")
-                reason = store.ended_reason(
-                    header[7:].strip() if header.startswith("Bearer ") else None
-                )
-                return fail(HTTPStatus.UNAUTHORIZED, reason, "sign in again")
+                token, _ = session_token(request)
+                return fail(HTTPStatus.UNAUTHORIZED, store.ended_reason(token), "sign in again")
+            if via == "cookie" and request.method in MUTATING and not app_origin_ok(request):
+                return origin_refused()
             if who.must_change and request.url.path not in FIRST_PASSWORD_PATHS:
                 return fail(
                     HTTPStatus.FORBIDDEN, "change_password", "choose your own password first"
@@ -727,11 +818,13 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             raise CloudError("signed_out", "sign in again")
         return {**tokens, **store.me(principal)}
 
-    def open_app_session(user: Any, data: dict[str, Any]) -> dict[str, Any]:
+    def open_app_session(
+        user: Any, data: dict[str, Any], *, cookie: bool = False
+    ) -> dict[str, Any]:
         """0.3.0+ apps ask for a refresh-token pair (D-029); 0.2.0 apps, which send nothing,
         still get their one 30-day token so they keep working until they update."""
         device = data.get("device") if isinstance(data.get("device"), dict) else {}
-        if data.get("session") == "pair":
+        if data.get("session") == "pair" or cookie:
             return session_out(store.open_pair(user, device=device or {}))
         return session_out({"token": store.open_session(user, kind="app", device=device or {})})
 
@@ -740,11 +833,18 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if refresh_limit.blocked(ip_key(request)):
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many tries; wait")
         data = await body(request)
-        pair = store.refresh(str(data.get("refresh_token", "")), ip=ip_of(request))
+        token = str(data.get("refresh_token", ""))
+        from_cookie = not token and APP_REFRESH_COOKIE in request.cookies
+        if from_cookie:
+            token = request.cookies[APP_REFRESH_COOKIE]
+        cookie = from_cookie or wants_cookie_auth(request)
+        if cookie and not app_origin_ok(request):
+            return origin_refused()
+        pair = store.refresh(token, ip=ip_of(request))
         if isinstance(pair, str):
             refresh_limit.record(ip_key(request))
             return fail(HTTPStatus.UNAUTHORIZED, pair, "sign in again")
-        return JSONResponse(pair, headers={"Cache-Control": "no-store"})
+        return tokens_response(pair, cookie=cookie)
 
     @handle
     async def migrate(request: Request) -> Response:
@@ -1001,6 +1101,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     async def signup(request: Request) -> Response:
         if not signup_limit.hit(ip_key(request)):
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many sign-ups; wait")
+        cookie = wants_cookie_auth(request)
+        if cookie and not app_origin_ok(request):
+            return origin_refused()
         data = await body(request)
         store.signup(
             company=str(data.get("company", "")),
@@ -1022,7 +1125,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             otp_code=None,
             language="ar" if str(data.get("language", "")) == "ar" else "en",
         )
-        return JSONResponse(open_app_session(user, data), status_code=HTTPStatus.CREATED)
+        return tokens_response(
+            open_app_session(user, data, cookie=cookie),
+            cookie=cookie,
+            status_code=HTTPStatus.CREATED,
+        )
 
     # --- Round 3: the CRM's new-company API + OTP (D-087) ---------------------------------------
     @handle
@@ -1112,6 +1219,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
 
     @handle
     async def otp_verify(request: Request) -> Response:
+        cookie = wants_cookie_auth(request)
+        if cookie and not app_origin_ok(request):
+            return origin_refused()
         data = await body(request)
         email = str(data.get("email", "")).strip().lower()
         key = ip_key(request) + "|" + email
@@ -1128,12 +1238,15 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             if e.code == "otp_invalid":
                 otp_guess_limit.record(key)  # guessing codes costs the client
             raise
-        out = open_app_session(user, data)
+        out = open_app_session(user, data, cookie=cookie)
         out["must_change"] = bool(user["must_change_pw"])
-        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+        return tokens_response(out, cookie=cookie)
 
     @handle
     async def login(request: Request) -> Response:
+        cookie = wants_cookie_auth(request)
+        if cookie and not app_origin_ok(request):
+            return origin_refused()
         data = await body(request)
         email = str(data.get("email", "")).strip().lower()
         keys = (ip_key(request), "email:" + email)
@@ -1144,12 +1257,16 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             for k in keys:
                 login_limit.record(k)
             return fail(HTTPStatus.UNAUTHORIZED, "bad_login", "wrong email or password")
-        return JSONResponse(open_app_session(user, data))
+        return tokens_response(open_app_session(user, data, cookie=cookie), cookie=cookie)
 
     @app_route
     async def logout(request: Request, who: Principal) -> Response:
-        store.close_session(request.headers["authorization"][7:].strip())
-        return JSONResponse({"ok": True})
+        token, _ = session_token(request)
+        if token:
+            store.close_session(token)
+        response = JSONResponse({"ok": True})
+        clear_app_cookies(response)
+        return response
 
     @app_route
     async def me(_request: Request, who: Principal) -> Response:
@@ -1222,7 +1339,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     async def attachment_upload(request: Request) -> Response:
         """A screenshot for an issue/bug report, from a signed-in app user or the owner. The
         answer is a public, unguessable URL — that is what goes into the GitHub issue."""
-        who = bearer(request)
+        who, via = session_of(request)
+        if who is not None and via == "cookie" and not app_origin_ok(request):
+            return origin_refused()
         if who is None:
             cookie = request.cookies.get(OWNER_COOKIE)
             owner = store.principal(cookie, kind="owner") if cookie else None
@@ -2516,9 +2635,16 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             target,
             media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream",
             headers={
-                "Content-Security-Policy": APP_CSP,
+                "Content-Security-Policy": app_csp,
                 "Cache-Control": "public, max-age=31536000, immutable" if hashed else "no-store",
             },
+        )
+
+    app_csp = APP_CSP
+    if config.csp_connect_extra:
+        extra_src = " ".join(config.csp_connect_extra)
+        app_csp = APP_CSP.replace(
+            f"connect-src {APP_CONNECT_SRC}", f"connect-src {APP_CONNECT_SRC} {extra_src}"
         )
 
     api = "/api/v1"
@@ -2851,7 +2977,12 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
                 await task
             await llm_client.aclose()
 
-    out = Headers(Starlette(routes=routes, lifespan=lifespan))
+    allowed = {o.rstrip("/") for o in config.allowed_origins}
+    if config.public_origin:
+        allowed.add(config.public_origin.rstrip("/"))
+    else:
+        allowed.update(LOCAL_ORIGINS)
+    out = Headers(Starlette(routes=routes, lifespan=lifespan), frozenset(allowed))
     out.scheduler = scheduler
     return out
 
@@ -2861,8 +2992,9 @@ class Headers:
 
     scheduler: Scheduler | None = None  # T-081: the server's one runner (tests call tick)
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, allowed_origins: frozenset[str] = frozenset()) -> None:
         self.app = app
+        self.allowed_origins = allowed_origins
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -2870,13 +3002,30 @@ class Headers:
             return
         path: str = scope["path"]
         cors = path.startswith("/api/v1/")
+        origin = ""
+        for name, value in scope["headers"]:
+            if name == b"origin":
+                origin = value.decode("latin-1").rstrip("/")
+        allowed = origin in self.allowed_origins
+        cors_headers = {"Vary": "Origin"}
+        if allowed:
+            cors_headers.update(
+                {
+                    **CORS_HEADERS,
+                    "Access-Control-Allow-Origin": origin,
+                    "Access-Control-Allow-Credentials": "true",
+                }
+            )
         if cors and scope["method"] == "OPTIONS":
-            response = Response(status_code=204, headers=CORS_HEADERS)
+            if origin and not allowed:
+                response = Response(status_code=403, headers=dict(COMMON_HEADERS))
+            else:
+                response = Response(status_code=204, headers=cors_headers)
             await response(scope, receive, send)
             return
         extra = dict(COMMON_HEADERS)
         if cors:
-            extra.update(CORS_HEADERS)
+            extra.update(cors_headers)
         encoded = [(k.lower().encode(), v.encode()) for k, v in extra.items()]
 
         async def send_with(message: Any) -> None:
