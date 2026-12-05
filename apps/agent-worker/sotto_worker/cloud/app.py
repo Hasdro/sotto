@@ -1328,7 +1328,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         store.require_feature(who, "local_models_text" if kind == "text" else "local_models_voice")
         base_url = str(data.get("base_url") or "")
         live_opt_in = bool(data.get("live_opt_in") is True)
-        bench = await lm_mod.probe_local_endpoint(base_url, kind)
+        bench = lm_mod.benchmark_from_payload(base_url, kind, data, default_reachable=False)
         saved = lm_mod.save_user_endpoint(
             store,
             who,
@@ -1358,25 +1358,30 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         store.require_feature(who, "local_models_text" if kind == "text" else "local_models_voice")
         base_url = str(data.get("base_url") or "")
         live_opt_in = bool(data.get("live_opt_in") is True)
-        existing = next(
-            (
-                e
-                for e in lm_mod.get_user_endpoints(store, who, who.company, who.user_id)
-                if e["kind"] == kind
-            ),
-            None,
-        )
-        bench = lm_mod.BenchmarkResult(
-            reachable=bool(existing and existing["status"] == "connected"),
-            status_label="Local model: connected ✓"
-            if existing and existing["status"] == "connected"
-            else "Local model: untested",
-            measured_ms=int(existing["measured_ms"])
-            if existing and existing["measured_ms"] is not None
-            else None,
-            meets_r1=bool(existing and existing["meets_r1"]),
-            detail="",
-        )
+        if "reachable" in data:
+            bench = lm_mod.benchmark_from_payload(base_url, kind, data)
+        elif data.get("measured_ms") is not None:
+            raise CloudError("invalid", "reachable is required when measured_ms is provided")
+        else:
+            existing = next(
+                (
+                    e
+                    for e in lm_mod.get_user_endpoints(store, who, who.company, who.user_id)
+                    if e["kind"] == kind
+                ),
+                None,
+            )
+            bench = lm_mod.BenchmarkResult(
+                reachable=bool(existing and existing["status"] == "connected"),
+                status_label="Local model: connected ✓"
+                if existing and existing["status"] == "connected"
+                else "Local model: untested",
+                measured_ms=int(existing["measured_ms"])
+                if existing and existing["measured_ms"] is not None
+                else None,
+                meets_r1=bool(existing and existing["meets_r1"]),
+                detail="",
+            )
         saved = lm_mod.save_user_endpoint(
             store,
             who,

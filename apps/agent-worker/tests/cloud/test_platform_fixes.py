@@ -35,6 +35,7 @@ async def test_local_url_ssrf_and_metadata_hardening() -> None:
         "https://8.8.8.8/v1",
         "http://2130706433/v1",
         "http://0x7f000001/v1",
+        "http://0177.0.0.1/v1",
         "ftp://127.0.0.1:11434",
     ]
     for url in bad_urls:
@@ -49,12 +50,14 @@ async def test_local_url_ssrf_and_metadata_hardening() -> None:
     with pytest.raises(CloudError):
         lm.require_kind("invalid-kind")
 
-    # Probe HTTP 500 -> unreachable, and STT health check without x-bench-ms header
-    http500 = httpx.MockTransport(lambda _r: httpx.Response(503))
-    r500 = await lm.probe_local_endpoint("http://127.0.0.1:11434", "text", transport=http500)
+    # Server-side probe_local_endpoint normalizes client telemetry with zero outbound HTTP calls
+    r500 = await lm.probe_local_endpoint(
+        "http://127.0.0.1:11434", "text", reachable=False, detail="endpoint returned HTTP 503"
+    )
     assert r500.reachable is False
-    ok_stt = httpx.MockTransport(lambda _r: httpx.Response(200, json={"ok": True}))
-    r_stt = await lm.probe_local_endpoint("http://127.0.0.1:8000", "stt", transport=ok_stt)
+    r_stt = await lm.probe_local_endpoint(
+        "http://127.0.0.1:8000", "stt", reachable=True, measured_ms=45
+    )
     assert r_stt.reachable is True
     assert r_stt.measured_ms is not None
     assert r_stt.measured_ms >= 1
@@ -412,14 +415,35 @@ def test_http_routes_owner_and_app_platform_round4(
         ).status_code
         == 200
     )
-    # Test endpoint HTTP route (closed local port returns 200 with reachable=False)
+    # Test endpoint HTTP route accepts client telemetry with zero server outbound requests
     test_res = owner.post(
         "/api/v1/local-models/test",
-        json={"kind": "text", "base_url": "http://127.0.0.1:9", "live_opt_in": False},
+        json={
+            "kind": "text",
+            "base_url": "http://127.0.0.1:9",
+            "live_opt_in": False,
+            "reachable": False,
+            "measured_ms": None,
+        },
         headers=a["auth"],
     )
     assert test_res.status_code == 200
     assert test_res.json()["reachable"] is False
+    test_ok = owner.post(
+        "/api/v1/local-models/test",
+        json={
+            "kind": "text",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "live_opt_in": False,
+            "reachable": True,
+            "measured_ms": 350,
+        },
+        headers=a["auth"],
+    )
+    assert test_ok.status_code == 200
+    assert test_ok.json()["reachable"] is True
+    assert test_ok.json()["measured_ms"] == 350
+    assert test_ok.json()["meets_r1"] is True
     # Toggle off company logs switch before hitting /api/v1/obs/call-logs so no external network
     assert (
         owner.post(
