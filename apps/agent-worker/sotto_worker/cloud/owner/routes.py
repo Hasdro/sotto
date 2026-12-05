@@ -760,8 +760,21 @@ def make_routes(
         )
 
     async def o_signup_approve(r: Request, who: Principal) -> Response:
-        platform.approve_signup(store, who, r.path_params["id"], ip=ip_of(r))
-        return JSONResponse({"signups": platform.signups(store)}, headers=NO_STORE)
+        pending = platform.approve_signup(store, who, r.path_params["id"], ip=ip_of(r))
+        invite = "already_sent"
+        if pending is not None:
+            company_id, user_id, email, name = pending
+            token = platform.invite_token(store, company_id, user_id)
+            try:
+                await send_invite(email, name, token)
+                invite = "sent"
+            except Exception as err:  # approval stands; the next Approve tries the invite again
+                log(f"signup invite email failed: {type(err).__name__}")
+                platform.clear_signup_invite(store, company_id)
+                invite = "failed"
+        return JSONResponse(
+            {"signups": platform.signups(store), "invite": invite}, headers=NO_STORE
+        )
 
     async def o_signup_secret(r: Request, who: Principal) -> Response:
         secret = platform.rotate_signup_secret(store, who, ip=ip_of(r))

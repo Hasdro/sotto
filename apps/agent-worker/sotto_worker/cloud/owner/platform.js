@@ -21,14 +21,6 @@ async function companyOptions(select, withNone = false) {
     ...ownerCompanies.map((c) => h("option", { value: c.id }, c.name)),
   );
 }
-function oneTimeSecret(title, body, value) {
-  const p = $("#secretDialog p");
-  const before = p.textContent;
-  p.textContent = body;
-  showSecret(title, value);
-  $("#secretDialog").addEventListener("close", () => (p.textContent = before), { once: true });
-}
-
 // --- providers and keys --------------------------------------------------------------------
 async function loadProviders() {
   renderProviders(await api("/api/owner/providers"));
@@ -940,9 +932,17 @@ $("#ovrForm").addEventListener("submit", (e) => {
 });
 
 // --- sign-up queue (ZC-10) -----------------------------------------------------------------
+let hookHasSecret = false;
+const hookPostUrl = () => `${location.origin}/hooks/zoho-forms/signup`;
 async function loadSignups() {
   const data = await api("/api/owner/signups");
-  $("#hookUrl").textContent = `${location.origin}/hooks/zoho-forms/signup`;
+  $("#hookUrl").textContent = hookPostUrl();
+  hookHasSecret = Boolean(data.secret_set_at);
+  const testBtn = $("#hookTest");
+  testBtn.disabled = !data.secret_set_at;
+  testBtn.title = data.secret_set_at
+    ? ""
+    : "Make a webhook secret first: without one the webhook refuses every sign-up.";
   $("#hookState").textContent = data.secret_set_at
     ? `Secret set ${fmtDate(data.secret_set_at)}. It is shown only once; make a new one if it is lost.`
     : "No secret yet: the webhook refuses every sign-up until you make one.";
@@ -977,7 +977,7 @@ async function loadSignups() {
             h(
               "td",
               {},
-              s.invited_at ? `Sent ${fmtWhen(s.invited_at)}` : "Not sent",
+              s.invited_at ? `Invite sent ${fmtWhen(s.invited_at)}` : "No invite sent",
               h("br"),
               s.approved_at
                 ? h("small", {}, `Approved ${fmtWhen(s.approved_at)}`)
@@ -991,12 +991,19 @@ async function loadSignups() {
                     "Approve",
                     () =>
                       run(async () => {
-                        await api(`/api/owner/signups/${s.id}/approve`, {
+                        const r = await api(`/api/owner/signups/${s.id}/approve`, {
                           method: "POST",
                           body: {},
                         });
                         await loadSignups();
-                      }, `${s.company} approved: calls use AGN's providers now`),
+                        toast(
+                          r.invite === "failed"
+                            ? `${s.company} approved, but the invite email failed: approve again to retry it`
+                            : r.invite === "sent"
+                              ? `${s.company} approved and the invite was sent to ${s.email}`
+                              : `${s.company} approved: calls use AGN's providers now`,
+                        );
+                      }),
                     "primary",
                   )
                 : null,
@@ -1056,17 +1063,39 @@ async function loadSignups() {
       : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, "No sign-ups yet."))]),
   );
 }
-$("#hookRotate").addEventListener("click", () =>
-  run(async () => {
+const copyHook = (selector, what) =>
+  navigator.clipboard?.writeText($(selector).textContent).then(
+    () => toast(`${what} copied`),
+    () => toast("Select the text and copy it"),
+  );
+function hideHookSecret() {
+  $("#hookSecretValue").textContent = "";
+  $("#hookSecretArea").hidden = true;
+}
+$("#hookCopyUrl").addEventListener("click", () => copyHook("#hookSecretUrl", "POST URL"));
+$("#hookCopyHeader").addEventListener("click", () => copyHook("#hookSecretHeader", "Header name"));
+$("#hookCopyValue").addEventListener("click", () => copyHook("#hookSecretValue", "Header value"));
+$("#hookSecretDone").addEventListener("click", hideHookSecret);
+$("#hookRotate").addEventListener("click", async () => {
+  if (
+    hookHasSecret &&
+    !(await confirmAction({
+      title: "Rotate the sign-up secret?",
+      body: "The old secret stops working immediately; update Zoho Forms with the new one.",
+      blast: "Affects: the live Zoho Forms sign-up webhook until it is updated.",
+      confirmLabel: "Make new secret",
+    }))
+  )
+    return;
+  await run(async () => {
     const r = await api("/api/owner/signups/secret", { method: "POST", body: {} });
-    oneTimeSecret(
-      "Webhook secret",
-      `Put this in Zoho Forms as the value of the custom header ${r.header}. The old secret stops working now. It is not shown again.`,
-      r.secret,
-    );
+    $("#hookSecretUrl").textContent = hookPostUrl();
+    $("#hookSecretHeader").textContent = r.header;
+    $("#hookSecretValue").textContent = r.secret;
+    $("#hookSecretArea").hidden = false;
     await loadSignups();
-  }),
-);
+  });
+});
 $("#hookTest")?.addEventListener("click", () =>
   run(async () => {
     await api("/api/owner/signups/test", { method: "POST", body: {} });
