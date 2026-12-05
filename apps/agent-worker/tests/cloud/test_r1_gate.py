@@ -6,7 +6,7 @@ import pytest
 
 from sotto_worker.cloud.bundle import Seed
 from sotto_worker.cloud.owner import platform
-from sotto_worker.cloud.store import CloudError, CloudStore
+from sotto_worker.cloud.store import CloudError, CloudStore, now_ms
 
 DAY_MS = 86_400_000
 
@@ -22,7 +22,7 @@ def _bench(store: CloudStore, model: str, p95_ms: int, age_days: int) -> None:
         samples=40,
         source="replay-live",
     )
-    aged = platform.now_ms() - age_days * DAY_MS
+    aged = now_ms() - age_days * DAY_MS
     with store._tx() as db:
         db.execute("UPDATE model_benchmarks SET at = ? WHERE model = ?", (aged, model))
 
