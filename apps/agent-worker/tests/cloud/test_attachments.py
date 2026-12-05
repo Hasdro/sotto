@@ -241,3 +241,37 @@ def test_prune_job_runs_daily_through_the_scheduler(store: CloudStore, seed: See
         db.execute("UPDATE issue_attachments SET created_at = ?", (now - 2 * DAY_MS,))
     assert "orphan_attachments_prune" in asyncio.run(app.scheduler.tick(now))["jobs"]
     assert store.issue_attachment("a" * 32) is None
+
+
+def test_prune_keeps_owner_route_attachments(
+    client: TestClient, sign_up: SignUp, owner: TestClient, store: CloudStore
+) -> None:
+    auth = sign_up()["auth"]
+    app_url = client.post(
+        ISSUES, content=PNG, headers={**auth, "content-type": "image/png"}
+    ).json()["url"]
+    owner_url = owner.post(
+        "/api/owner/issue-attachments",
+        content=PNG,
+        headers={"origin": ORIGIN, "content-type": "image/png"},
+    ).json()["url"]
+    app_token, owner_token = (u.rsplit("/", 1)[1] for u in (app_url, owner_url))
+    assert not app_token.startswith("o-")
+    assert owner_token.startswith("o-")
+    day = 24 * 3600 * 1000
+    with store._tx() as db:
+        db.execute("UPDATE issue_attachments SET created_at = 1")
+    got = client.get(f"{ISSUES}/{owner_token}")
+    assert got.status_code == 200
+    assert got.headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert got.headers["content-disposition"] == "inline"
+    assert store.prune_orphan_issue_attachments(day) == 1
+    assert store.issue_attachment(app_token) is None
+    assert store.issue_attachment(owner_token) is not None
+
+
+def test_app_route_never_makes_owner_prefixed_tokens(client: TestClient, sign_up: SignUp) -> None:
+    auth = sign_up()["auth"]
+    for _ in range(8):
+        r = client.post(ISSUES, content=PNG, headers={**auth, "content-type": "image/png"})
+        assert not r.json()["url"].rsplit("/", 1)[1].startswith("o-")

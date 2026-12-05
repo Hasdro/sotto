@@ -3863,10 +3863,13 @@ class CloudStore:
         return str(rows[0]["content_type"]), bytes(rows[0]["data"])
 
     def prune_orphan_issue_attachments(self, older_than_ms: int) -> int:
-        """Deletes attachments made before the cutoff that no bug report links to."""
+        """Deletes attachments made before the cutoff that no bug report links to. Owner-route
+        tokens (prefix "o-") are kept: GitHub issues embed those URLs and the database cannot
+        see that reference."""
         with self._tx() as db:
             cur = db.execute(
-                "DELETE FROM issue_attachments WHERE created_at < ? AND NOT EXISTS ("
+                "DELETE FROM issue_attachments WHERE created_at < ? AND token NOT LIKE 'o-%'"
+                " AND NOT EXISTS ("
                 " SELECT 1 FROM bug_reports b WHERE b.screenshot_url ="
                 " '/api/v1/issue-attachments/' || issue_attachments.token)",
                 (older_than_ms,),

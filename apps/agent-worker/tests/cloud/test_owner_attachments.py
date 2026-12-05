@@ -56,7 +56,8 @@ def test_owner_issue_attachment_upload_succeeds_and_serves_publicly(
     url: str = r.json()["url"]
     assert url.startswith(f"{ORIGIN}/api/v1/issue-attachments/")
     token = url.rsplit("/", 1)[1]
-    assert len(token) == 32
+    assert token.startswith("o-")
+    assert len(token) == 34
     assert store.issue_attachment(token) == ("image/png", PNG_1PX)
 
     got = on_app.get(f"/api/v1/issue-attachments/{token}")

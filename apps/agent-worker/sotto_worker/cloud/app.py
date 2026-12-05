@@ -1332,7 +1332,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
         return False
 
-    async def save_issue_attachment(request: Request, user_id: str) -> Response:
+    async def save_issue_attachment(
+        request: Request, user_id: str, *, owner: bool = False
+    ) -> Response:
         """Validate, store, and return the public URL JSON for one uploaded screenshot."""
         content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
         if content_type not in ATTACHMENT_TYPES:
@@ -1349,7 +1351,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if not has_image_magic(content_type, bytes(buf[:12])):
             raise CloudError("invalid", "send a valid PNG, JPEG, WebP or GIF image")
         data = bytes(buf)
-        token = secrets.token_hex(16)
+        token = ("o-" if owner else "") + secrets.token_hex(16)
         store.save_issue_attachment(token, content_type, data)
         origin = (config.public_origin or "http://localhost:8788").rstrip("/")
         return JSONResponse(
@@ -1377,7 +1379,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         """Serves one attachment, no sign-in: the 32-hex token is the whole secret, and there
         is no listing. Image bytes only, immutable."""
         token = request.path_params["token"]
-        if not re.fullmatch(r"[a-f0-9]{32}", token):
+        if not re.fullmatch(r"(o-)?[a-f0-9]{32}", token):
             return PlainTextResponse("not found\n", status_code=404)
         found = store.issue_attachment(token)
         if found is None:
@@ -2451,7 +2453,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         )
 
     async def o_attachment_upload(r: Request, who: Principal) -> Response:
-        return await save_issue_attachment(r, who.user_id)
+        return await save_issue_attachment(r, who.user_id, owner=True)
 
     async def o_crm_secret(r: Request, who: Principal) -> Response:
         """Rotates the CRM's shared secret; the secret is shown once, only its hash is kept."""
