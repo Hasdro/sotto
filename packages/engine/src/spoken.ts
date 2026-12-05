@@ -286,6 +286,7 @@ export class CustomerAudio {
   private routeIndex = 0;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private carry = new Int16Array(0);
+  private carryByte: number | null = null;
   private unsent: ArrayBuffer[] = [];
   private unsentStartMs = 0;
   private stopped = false;
@@ -354,7 +355,18 @@ export class CustomerAudio {
   /** Raw PCM16 mono 16 kHz from the microphone, any length. */
   push(pcm: ArrayBuffer): void {
     if (this.stopped) return;
-    const incoming = new Int16Array(pcm);
+    let bytes = new Uint8Array(pcm);
+    if (this.carryByte !== null) {
+      const joined = new Uint8Array(bytes.byteLength + 1);
+      joined[0] = this.carryByte;
+      joined.set(bytes, 1);
+      bytes = joined;
+      this.carryByte = null;
+    }
+    const evenLen = bytes.byteLength - (bytes.byteLength % 2);
+    if (bytes.byteLength % 2 === 1) this.carryByte = bytes[bytes.byteLength - 1] ?? null;
+    const incoming = new Int16Array(evenLen / 2);
+    new Uint8Array(incoming.buffer).set(bytes.subarray(0, evenLen));
     const all = new Int16Array(this.carry.length + incoming.length);
     all.set(this.carry);
     all.set(incoming, this.carry.length);
