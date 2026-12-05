@@ -476,6 +476,20 @@ CREATE TABLE IF NOT EXISTS issue_attachments (
   data BLOB NOT NULL,
   created_at INTEGER NOT NULL
 );
+-- ZC-10 (D-068): owner sign-up approval queue (initialized at core startup too so
+-- CloudStore.signup works even if platform routes are not mounted).
+CREATE TABLE IF NOT EXISTS signups (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  company_id TEXT REFERENCES companies(id) ON DELETE SET NULL,
+  company_name TEXT NOT NULL,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL DEFAULT '',
+  ip TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  invited_at INTEGER,
+  approved_at INTEGER           -- security review H1: AGN's keys only after the owner approves
+);
 """
 
 
@@ -788,20 +802,23 @@ class CloudStore:
         name: str,
         email: str,
         password: str,
+        phone: str = "",
         ip: str = "",
         examples: list[dict[str, Any]] | None = None,
+        require_approval: bool = True,
     ) -> tuple[str, str]:
         """A new company on a trial, with the signer as its admin. Returns (company_id, user_id)."""
         t = now_ms()
         trial = PLANS["trial"]
         company_id = str(uuid.uuid4())
         with self._tx() as db:
+            company_name = _clean(company, "company name", 120)
             db.execute(
                 "INSERT INTO companies(id, name, plan, trial_ends_at, seats, minutes_month,"
                 " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
                 (
                     company_id,
-                    _clean(company, "company name", 120),
+                    company_name,
                     "trial",
                     t + trial["days"] * DAY_MS,
                     trial["seats"],
@@ -813,6 +830,25 @@ class CloudStore:
             user_id = self._new_user(
                 db, company_id=company_id, email=email, name=name, password=password, role="admin"
             )
+            if require_approval:
+                clean_email = _clean(email, "email", 254).lower()
+                if db.execute("SELECT 1 FROM signups WHERE email = ?", (clean_email,)).fetchone():
+                    raise CloudError("email_taken", "an account with this email already exists")
+                db.execute(
+                    "INSERT INTO signups(id, email, company_id, company_name, name, phone, ip,"
+                    " created_at, approved_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (
+                        str(uuid.uuid4()),
+                        clean_email,
+                        company_id,
+                        company_name,
+                        _clean(name, "name", 120),
+                        phone[:40],
+                        ip,
+                        t,
+                        None,
+                    ),
+                )
             self.audit(db, "company.signup", f"{company} ({email})", company_id=company_id, ip=ip)
         if examples:
             self.add_examples(company_id, examples)

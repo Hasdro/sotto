@@ -2042,28 +2042,15 @@ def signup(
             name=name[:120],
             email=email,
             password=secrets.token_urlsafe(24),
+            phone=phone[:40],
             ip=ip,
             examples=seed.examples,
+            require_approval=True,
         )
     except CloudError as e:
         if e.code == "email_taken":
             return None
         raise
-    with store._tx() as db:
-        db.execute(
-            "INSERT OR IGNORE INTO signups(id, email, company_id, company_name, name, phone, ip,"
-            " created_at) VALUES (?,?,?,?,?,?,?,?)",
-            (
-                str(uuid.uuid4()),
-                email,
-                company_id,
-                company[:120],
-                name[:120],
-                phone[:40],
-                ip,
-                now_ms(),
-            ),
-        )
     return company_id, user_id
 
 
