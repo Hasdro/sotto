@@ -50,7 +50,7 @@ def make_routes(
                 }:
                     raise CloudError("invalid", "pick an email format")
                 if str(p.get("sender", "")) not in {
-                    s["id"] for s in email_data.senders(store, who.company)
+                    s["id"] for s in email_data.senders(store, who.company, who.user_id)
                 }:
                     raise CloudError("invalid", "pick one of the approved senders")
                 to = p.get("to")

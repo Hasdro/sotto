@@ -249,7 +249,12 @@ class ZohoWatch:
             reader = ZohoCRMReader(h, domain, access)
             for r in hit[:MAX_REFRESH]:
                 old = json.loads(r["brief_json"])
-                person = old.get("person") if isinstance(old, dict) else None
+                if not isinstance(old, dict):
+                    continue
+                crm_block = old.get("crm") if isinstance(old.get("crm"), dict) else None
+                crm_person = crm_block.get("person") if crm_block is not None else None
+                use_crm = isinstance(crm_person, dict) and bool(crm_person.get("id"))
+                person = crm_person if use_crm else old.get("person")
                 if not isinstance(person, dict) or not person.get("id"):
                     continue
                 try:
@@ -260,8 +265,22 @@ class ZohoWatch:
                     continue
                 if fresh is None:
                     continue
-                kept = {k: v for k, v in old.items() if k not in fresh}  # e.g. the meeting
-                new = {**kept, **fresh, "refreshed_at": now, "changed": {"module": module}}
+                if use_crm and crm_block is not None:
+                    deals = fresh.get("deals")
+                    first_deal = deals[0] if isinstance(deals, list) and deals else {}
+                    deal_id = (
+                        first_deal.get("id") if isinstance(first_deal, dict) else None
+                    ) or crm_block.get("deal_id")
+                    new_crm = {**crm_block, "text": fresh["text"], "deal_id": deal_id}
+                    new = {
+                        **old,
+                        "crm": new_crm,
+                        "refreshed_at": now,
+                        "changed": {"module": module},
+                    }
+                else:
+                    kept = {k: v for k, v in old.items() if k not in fresh}  # e.g. the meeting
+                    new = {**kept, **fresh, "refreshed_at": now, "changed": {"module": module}}
                 self.s.save_call_brief(who, str(r["call_id"]), new)
                 refreshed += 1
         return refreshed

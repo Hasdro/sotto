@@ -16,10 +16,11 @@ from dataclasses import dataclass
 
 from sotto_worker.cloud.email.data import PLACEHOLDER
 
-_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+_LINK_PATTERN = r"""\[([^\]]+)\]\(([^)\s]+)(?:\s+(?:"[^")\n]*"|'[^')\n]*'))?\s*\)"""
+_LINK = re.compile(_LINK_PATTERN)
 _BOLD = re.compile(r"\*\*([^*]+)\*\*")
 _ITALIC = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
-_MARKERS = re.compile(r"\*\*|\*[^*\n]+\*|\[[^\]]+\]\([^)\s]+\)|^- ", re.M)
+_MARKERS = re.compile(rf"\*\*|\*[^*\n]+\*|{_LINK_PATTERN}|^- ", re.M)
 
 
 @dataclass(frozen=True)
@@ -41,11 +42,24 @@ def strip_markdown(text: str) -> str:
 
 
 def _inline(text: str) -> str:
-    """Bold, italic and links on one already-escaped line."""
-    text = _LINK.sub(_link, text)
-    text = _BOLD.sub(r"<strong>\1</strong>", text)
-    text = _ITALIC.sub(r"<em>\1</em>", text)
-    return text
+    """Bold, italic and links on one raw line; each literal segment, label and URL escapes once."""
+    links: list[str] = []
+    sentinel = "SOTTOLINK"
+    while sentinel in text:
+        sentinel += "X"
+
+    def stash(m: re.Match[str]) -> str:
+        idx = len(links)
+        links.append(_link(m))
+        return f"{sentinel}{idx}END"
+
+    masked = _LINK.sub(stash, text)
+    escaped = html_lib.escape(masked)
+    escaped = _BOLD.sub(r"<strong>\1</strong>", escaped)
+    escaped = _ITALIC.sub(r"<em>\1</em>", escaped)
+    for idx, rendered in enumerate(links):
+        escaped = escaped.replace(f"{sentinel}{idx}END", rendered, 1)
+    return escaped
 
 
 def _link(m: re.Match[str]) -> str:
@@ -59,7 +73,7 @@ def markdown_html(text: str) -> str:
     """A small, safe subset: paragraphs, **bold**, *italic*, [links](https://…) and "- " lists.
     Everything else is escaped, so no markup the author did not write can reach the email."""
     blocks: list[str] = []
-    lines = [html_lib.escape(line) for line in text.split("\n")]
+    lines = text.split("\n")
     i = 0
     while i < len(lines):
         if not lines[i].strip():
