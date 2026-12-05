@@ -1354,3 +1354,23 @@ ul.plain li label {
 .skel-error .error {
   margin: 0;
 }
+
+/* Section Save bar (SS-106): one Save/Reset per section, enabled only when dirty. */
+.savebar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--ss-space-sm);
+  margin-block-start: var(--ss-space-lg);
+  padding-block-start: var(--ss-space-md);
+  border-block-start: 1px solid var(--ss-border);
+}
+.savebar-count {
+  margin-inline-end: auto;
+  color: var(--ss-text-muted);
+}
+.savebar.dirty .savebar-count {
+  color: var(--ss-text);
+  font-weight: var(--ss-weight-semibold);
+}

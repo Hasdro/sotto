@@ -621,7 +621,7 @@ function buildEngineInput(setting) {
   if (setting.value_type === "boolean") {
     const chk = h("input", { id: inputId, type: "checkbox", "aria-label": setting.label });
     chk.checked = Boolean(setting.effective_value);
-    return { el: chk, read: () => chk.checked };
+    return { el: chk, read: () => chk.checked, write: (v) => (chk.checked = Boolean(v)) };
   }
   if (setting.value_type === "select") {
     const opts = setting.bounds?.options || ["low", "medium", "high"];
@@ -633,7 +633,7 @@ function buildEngineInput(setting) {
     if (setting.effective_value !== null && setting.effective_value !== undefined) {
       sel.value = String(setting.effective_value);
     }
-    return { el: sel, read: () => sel.value };
+    return { el: sel, read: () => sel.value, write: (v) => (sel.value = String(v)) };
   }
   const attrs = {
     id: inputId,
@@ -653,6 +653,7 @@ function buildEngineInput(setting) {
       const val = Number(inp.value);
       return Number.isNaN(val) ? inp.value : val;
     },
+    write: (v) => (inp.value = v),
   };
 }
 
@@ -663,22 +664,12 @@ function renderEngineDefaults(data) {
     byCategory.get(s.category).push(s);
   }
   const sections = [];
+  const engineFields = {};
   for (const [cat, items] of byCategory.entries()) {
     const rows = items.map((s) => {
       const ctrl = buildEngineInput(s);
-      const saveBtn = btn(
-        "Save",
-        () =>
-          run(async () => {
-            await api("/api/owner/engine-defaults", {
-              method: "PATCH",
-              body: { [s.key]: ctrl.read() },
-            });
-            await loadEngineDefaults();
-          }, `${s.key} updated`),
-        "primary",
-      );
-      const resetBtn = btn("Reset", () =>
+      engineFields[s.key] = { read: ctrl.read, write: ctrl.write };
+      const resetBtn = btn("Reset to default", () =>
         run(async () => {
           await api(`/api/owner/engine-defaults/${encodeURIComponent(s.key)}`, {
             method: "DELETE",
@@ -686,7 +677,6 @@ function renderEngineDefaults(data) {
           await loadEngineDefaults();
         }, `${s.key} reverted to seed default`),
       );
-      resetBtn.disabled = s.source !== "platform";
       return h(
         "tr",
         {},
@@ -698,7 +688,7 @@ function renderEngineDefaults(data) {
           s.default_value === null || s.default_value === undefined ? "—" : String(s.default_value),
         ),
         h("td", {}, s.source === "platform" ? status(true, "Platform override") : "Seed default"),
-        h("td", { class: "act" }, saveBtn, resetBtn),
+        h("td", { class: "act" }, s.source === "platform" ? resetBtn : null),
       );
     });
     sections.push(
@@ -731,7 +721,26 @@ function renderEngineDefaults(data) {
       ),
     );
   }
-  $("#engineDefaultsBox").replaceChildren(...sections);
+  const engineWrap = h("div", { class: "engine-groups" }, ...sections);
+  const engineBar = window.SaveBar.create({
+    host: engineWrap,
+    fields: engineFields,
+    onSave: async (keys, now) => {
+      try {
+        for (const key of keys) {
+          await api("/api/owner/engine-defaults", { method: "PATCH", body: { [key]: now[key] } });
+        }
+      } catch (err) {
+        toast(err.message);
+        return false;
+      }
+      await loadEngineDefaults();
+      toast(keys.length === 1 ? `${keys[0]} updated` : `${keys.length} settings updated`);
+      return true;
+    },
+  });
+  engineWrap.append(engineBar.el);
+  $("#engineDefaultsBox").replaceChildren(engineWrap);
 }
 
 $("#engineIntegrationForm").addEventListener("submit", (e) => {

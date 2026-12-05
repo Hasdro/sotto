@@ -483,15 +483,29 @@ function renderPlan() {
     if (Number(mins.value) !== c.minutes_month) body.minutes_month = Number(mins.value);
     if (Number(extend.value) > 0) body.extend_days = Number(extend.value);
     if (notes.value !== (c.notes || "")) body.notes = notes.value;
-    if (!Object.keys(body).length) return toast("Nothing changed");
+    if (!Object.keys(body).length) return true;
     try {
       c = await api(`/api/owner/companies/${c.id}`, { method: "PATCH", body });
       load();
       toast("Saved");
+      return true;
     } catch (err) {
       toast(err.message);
+      return false;
     }
   };
+  const planWrap = h("div", {});
+  const planBar = window.SaveBar.create({
+    host: planWrap,
+    fields: {
+      plan: { read: () => plan.value, write: (v) => (plan.value = v) },
+      seats: { read: () => seats.value, write: (v) => (seats.value = v) },
+      minutes: { read: () => mins.value, write: (v) => (mins.value = v) },
+      extend: { read: () => extend.value, write: (v) => (extend.value = v) },
+      notes: { read: () => notes.value, write: (v) => (notes.value = v) },
+    },
+    onSave: save,
+  });
   const suspend = async () => {
     const suspending = !c.suspended;
     if (
@@ -511,7 +525,7 @@ function renderPlan() {
     load();
     toast(c.suspended ? "Suspended: calls blocked, sign-in still works" : "Re-activated");
   };
-  $("#planForm").replaceChildren(
+  planWrap.replaceChildren(
     h(
       "div",
       { class: "formgrid" },
@@ -538,9 +552,10 @@ function renderPlan() {
         { type: "button", class: c.suspended ? "" : "danger", onclick: suspend },
         c.suspended ? "Re-activate" : "Suspend",
       ),
-      h("button", { type: "button", class: "primary", onclick: save }, "Save plan"),
     ),
+    planBar.el,
   );
+  $("#planForm").replaceChildren(planWrap);
 }
 
 function renderUsers() {
@@ -748,23 +763,30 @@ function smtpForm(actions, prefix) {
         : h("span", { class: "status warn" }, "No mailbox saved yet"),
     );
     msg.textContent = "";
+    bar?.baseline();
   };
-  const save = h(
-    "button",
-    {
-      type: "button",
-      class: "primary",
-      onclick: async () => {
-        try {
-          await actions.save(read());
-          msg.textContent = "Saved";
-        } catch (err) {
-          msg.textContent = err.message;
-        }
-      },
+  const wrap = h("div", {});
+  const bar = window.SaveBar.create({
+    host: wrap,
+    fields: {
+      host: { read: () => host.value, write: (v) => (host.value = v) },
+      port: { read: () => port.value, write: (v) => (port.value = v) },
+      user: { read: () => user.value, write: (v) => (user.value = v) },
+      pass: { read: () => pass.value, write: (v) => (pass.value = v) },
+      fromName: { read: () => fromName.value, write: (v) => (fromName.value = v) },
+      from: { read: () => from.value, write: (v) => (from.value = v) },
     },
-    "Save mailbox",
-  );
+    onSave: async () => {
+      try {
+        await actions.save(read());
+        msg.textContent = "Saved";
+        return true;
+      } catch (err) {
+        msg.textContent = err.message;
+        return false;
+      }
+    },
+  });
   const test = h(
     "button",
     {
@@ -807,31 +829,28 @@ function smtpForm(actions, prefix) {
     },
     "Remove",
   );
-  return {
-    el: h(
+  wrap.replaceChildren(
+    statusLine,
+    h(
       "div",
-      {},
-      statusLine,
+      { class: "formgrid" },
+      h("div", {}, h("label", { for: `${prefix}-smtp-host` }, "SMTP server"), host),
+      h("div", {}, h("label", { for: `${prefix}-smtp-port` }, "Port"), port),
+      h("div", {}, h("label", { for: `${prefix}-smtp-user` }, "Username"), user),
       h(
         "div",
-        { class: "formgrid" },
-        h("div", {}, h("label", { for: `${prefix}-smtp-host` }, "SMTP server"), host),
-        h("div", {}, h("label", { for: `${prefix}-smtp-port` }, "Port"), port),
-        h("div", {}, h("label", { for: `${prefix}-smtp-user` }, "Username"), user),
-        h(
-          "div",
-          {},
-          h("label", { for: `${prefix}-smtp-pass` }, "Password (empty keeps the saved one)"),
-          pass,
-        ),
-        h("div", {}, h("label", { for: `${prefix}-smtp-from-name` }, "From name"), fromName),
-        h("div", {}, h("label", { for: `${prefix}-smtp-from` }, "From address"), from),
+        {},
+        h("label", { for: `${prefix}-smtp-pass` }, "Password (empty keeps the saved one)"),
+        pass,
       ),
-      h("div", { class: "row" }, save, test, remove),
-      msg,
+      h("div", {}, h("label", { for: `${prefix}-smtp-from-name` }, "From name"), fromName),
+      h("div", {}, h("label", { for: `${prefix}-smtp-from` }, "From address"), from),
     ),
-    fill,
-  };
+    h("div", { class: "row" }, test, remove),
+    msg,
+    bar.el,
+  );
+  return { el: wrap, fill };
 }
 
 async function renderOrgSmtp() {
@@ -1036,10 +1055,22 @@ async function renderGallabox() {
       });
       renderGallabox();
       toast("Saved");
+      return true;
     } catch (err) {
       msg.textContent = err.message;
+      return false;
     }
   };
+  const keysWrap = h("div", {});
+  const keysBar = window.SaveBar.create({
+    host: keysWrap,
+    fields: {
+      key: { read: () => key.value, write: (v) => (key.value = v) },
+      secret: { read: () => secret.value, write: (v) => (secret.value = v) },
+      account: { read: () => account.value, write: (v) => (account.value = v) },
+    },
+    onSave: saveKeys,
+  });
   const remove = async () => {
     if (
       !(await confirmAction({
@@ -1083,6 +1114,11 @@ async function renderGallabox() {
             "Not connected. Save the keys, then pick a number and the templates.",
           ),
     ),
+    keysWrap,
+    msg,
+    pickers,
+  );
+  keysWrap.replaceChildren(
     h(
       "div",
       { class: "formgrid" },
@@ -1098,7 +1134,6 @@ async function renderGallabox() {
     h(
       "div",
       { class: "row" },
-      h("button", { type: "button", class: "primary", onclick: saveKeys }, "Save keys"),
       h("button", { type: "button", class: "ghost", onclick: remove }, "Remove"),
       h(
         "button",
@@ -1111,8 +1146,7 @@ async function renderGallabox() {
         "Refresh from Gallabox",
       ),
     ),
-    msg,
-    pickers,
+    keysBar.el,
   );
   if (status.configured) loadDiscover(pickers, status).catch((err) => toast(err.message));
   renderTiles();
@@ -1130,25 +1164,24 @@ async function loadDiscover(pickers, status) {
     found.channels.map((ch) => h("option", { value: ch.ref, selected: ch.selected }, ch.label)),
   );
   const chanMsg = h("p", { class: "note", role: "status" });
-  const saveChannel = h(
-    "button",
-    {
-      type: "button",
-      class: "primary",
-      onclick: async () => {
-        try {
-          await api(`/api/owner/companies/${id}/gallabox/channel`, {
-            method: "PUT",
-            body: { ref: chan.value },
-          });
-          chanMsg.textContent = "Number saved";
-        } catch (err) {
-          chanMsg.textContent = err.message;
-        }
-      },
+  const chanWrap = h("div", {});
+  const chanBar = window.SaveBar.create({
+    host: chanWrap,
+    fields: { channel: { read: () => chan.value, write: (v) => (chan.value = v) } },
+    onSave: async () => {
+      try {
+        await api(`/api/owner/companies/${id}/gallabox/channel`, {
+          method: "PUT",
+          body: { ref: chan.value },
+        });
+        chanMsg.textContent = "Number saved";
+        return true;
+      } catch (err) {
+        chanMsg.textContent = err.message;
+        return false;
+      }
     },
-    "Save number",
-  );
+  });
   // Templates (D-093): a contained, searchable list — not a <details> that pushes the
   // whole page down. Each template is a checkbox row; each parameter gets a visible,
   // associated label (for/id) instead of a bare span.
@@ -1206,44 +1239,59 @@ async function loadDiscover(pickers, status) {
     for (const i of items) i.el.style.display = !q || i.k.toLowerCase().includes(q) ? "" : "none";
   });
   const tplMsg = h("p", { class: "note", role: "status" });
-  const saveTemplates = h(
-    "button",
-    {
-      type: "button",
-      class: "primary",
-      onclick: async () => {
-        try {
-          await api(`/api/owner/companies/${id}/gallabox/templates`, {
-            method: "PUT",
-            body: {
-              selected: items
-                .filter((i) => i.cb.checked)
-                .map((i) => ({
-                  name: i.k.split("/")[0],
-                  language: i.k.split("/")[1],
-                  mapping: Object.fromEntries(
-                    Object.entries(i.mapping).map(([n, sel]) => [n, sel.value]),
-                  ),
-                })),
-            },
-          });
-          tplMsg.textContent = "Templates saved";
-        } catch (err) {
-          tplMsg.textContent = err.message;
-        }
+  const tplWrap = h("div", {});
+  const tplFields = {};
+  for (const i of items) {
+    tplFields[i.k] = {
+      read: () => ({
+        on: i.cb.checked,
+        map: Object.fromEntries(Object.entries(i.mapping).map(([n, sel]) => [n, sel.value])),
+      }),
+      write: (v) => {
+        i.cb.checked = v.on;
+        for (const [n, sel] of Object.entries(i.mapping)) sel.value = v.map[n] ?? "";
+        updateSummary();
       },
+    };
+  }
+  const tplBar = window.SaveBar.create({
+    host: tplWrap,
+    fields: tplFields,
+    onSave: async () => {
+      try {
+        await api(`/api/owner/companies/${id}/gallabox/templates`, {
+          method: "PUT",
+          body: {
+            selected: items
+              .filter((i) => i.cb.checked)
+              .map((i) => ({
+                name: i.k.split("/")[0],
+                language: i.k.split("/")[1],
+                mapping: Object.fromEntries(
+                  Object.entries(i.mapping).map(([n, sel]) => [n, sel.value]),
+                ),
+              })),
+          },
+        });
+        tplMsg.textContent = "Templates saved";
+        return true;
+      } catch (err) {
+        tplMsg.textContent = err.message;
+        return false;
+      }
     },
-    "Save templates",
-  );
-  pickers.replaceChildren(
+  });
+  chanWrap.replaceChildren(
     h("h3", {}, "WhatsApp number"),
     h(
       "div",
       { class: "formgrid" },
       h("div", {}, h("label", { for: "gb-channel" }, "Number"), chan),
     ),
-    h("div", { class: "row" }, saveChannel),
+    chanBar.el,
     chanMsg,
+  );
+  tplWrap.replaceChildren(
     h("h3", {}, "Templates"),
     found.unmapped && Object.keys(found.unmapped).length
       ? h(
@@ -1258,9 +1306,10 @@ async function loadDiscover(pickers, status) {
     summary,
     search,
     list,
-    h("div", { class: "row" }, saveTemplates),
+    tplBar.el,
     tplMsg,
   );
+  pickers.replaceChildren(chanWrap, tplWrap);
 }
 
 async function renderWebhook() {
@@ -1668,6 +1717,9 @@ async function renderModels() {
 
   // --- per-stage routes ------------------------------------------------------------------------
   let unavailable = 0;
+  const stageFields = {};
+  const stageLabels = {};
+  const modelsWrap = h("div", {});
   const rows = routes.stages.map((stage) => {
     const mine = providers.filter((p) => p.kind === stage.kind);
     const prov = h(
@@ -1678,9 +1730,6 @@ async function renderModels() {
     const modelCell = h("div", {});
     const msg = h("span", { class: "note" });
     let modelCtl = null;
-    const syncSave = () => {
-      save.disabled = !modelCtl || modelCtl.value.trim() === "";
-    };
     const fillModels = () => {
       const p = providers.find((x) => x.id === prov.value);
       const enabled = p ? enabledModels(p) : [];
@@ -1745,33 +1794,22 @@ async function renderModels() {
         }
         modelCell.append(modelCtl);
       }
-      modelCtl.addEventListener("change", syncSave);
-      modelCtl.addEventListener("input", syncSave);
-      syncSave();
     };
-    const save = h(
-      "button",
-      {
-        type: "button",
-        class: "primary",
-        onclick: async () => {
-          try {
-            await api(`/api/owner/companies/${id}/routes/${stage.id}`, {
-              method: "PUT",
-              body: { provider: prov.value, model: modelCtl.value.trim() },
-            });
-            msg.textContent = "Saved — the next call uses it";
-            renderModels();
-          } catch (err) {
-            msg.textContent = err.message;
-          }
-        },
-      },
-      "Save",
-    );
-    // fillModels() calls syncSave(), which touches `save` — so it runs only after save exists.
     prov.addEventListener("change", fillModels);
     fillModels();
+    stageFields[stage.id] = {
+      read: () => ({ provider: prov.value, model: modelCtl.value.trim() }),
+      write: (v) => {
+        prov.value = v.provider;
+        fillModels();
+        if (modelCtl.tagName === "SELECT") {
+          if ([...modelCtl.options].some((o) => o.value === v.model)) modelCtl.value = v.model;
+        } else {
+          modelCtl.value = v.model;
+        }
+      },
+    };
+    stageLabels[stage.id] = stage.label;
     const reset = h(
       "button",
       {
@@ -1822,7 +1860,7 @@ async function renderModels() {
         h("div", { class: "pick" }, h("label", { for: `prov-${stage.id}` }, "Provider"), prov),
         h("div", { class: "pick" }, h("label", { for: `model-${stage.id}` }, "Model"), modelCell),
       ),
-      h("td", {}, save, " ", reset, " ", msg),
+      h("td", {}, reset, " ", msg),
     );
   });
   const companyRoutes = routes.stages.filter((s) => s.source === "company").length;
@@ -1836,7 +1874,33 @@ async function renderModels() {
     `Models (${routes.stages.length} stages` +
     (unavailable ? ` · ${unavailable} unavailable` : "") +
     ")";
-  box.replaceChildren(
+  const modelsBar = window.SaveBar.create({
+    host: modelsWrap,
+    fields: stageFields,
+    onSave: async (keys, now) => {
+      for (const sid of keys) {
+        if (!now[sid].model) {
+          toast(`${stageLabels[sid]}: pick a model first`);
+          return false;
+        }
+      }
+      for (const sid of keys) {
+        try {
+          await api(`/api/owner/companies/${id}/routes/${sid}`, {
+            method: "PUT",
+            body: { provider: now[sid].provider, model: now[sid].model },
+          });
+        } catch (err) {
+          toast(`${stageLabels[sid]}: ${err.message}`);
+          return false;
+        }
+      }
+      toast("Saved — the next call uses it");
+      renderModels();
+      return true;
+    },
+  });
+  modelsWrap.replaceChildren(
     h(
       "p",
       { class: "note" },
@@ -1867,7 +1931,9 @@ async function renderModels() {
         h("tbody", {}, ...rows),
       ),
     ),
+    modelsBar.el,
   );
+  box.replaceChildren(modelsWrap);
   renderTiles();
 }
 
@@ -1885,7 +1951,7 @@ function companyEngineInput(s) {
   if (s.value_type === "boolean") {
     const chk = h("input", { id: inputId, type: "checkbox", "aria-label": s.label });
     chk.checked = Boolean(s.effective_value);
-    return { el: chk, read: () => chk.checked };
+    return { el: chk, read: () => chk.checked, write: (v) => (chk.checked = Boolean(v)) };
   }
   if (s.value_type === "select") {
     const opts = s.bounds?.options || ["inherit", "addendum", "replace"];
@@ -1897,7 +1963,7 @@ function companyEngineInput(s) {
     if (s.effective_value !== null && s.effective_value !== undefined) {
       sel.value = String(s.effective_value);
     }
-    return { el: sel, read: () => sel.value };
+    return { el: sel, read: () => sel.value, write: (v) => (sel.value = String(v)) };
   }
   const attrs = {
     id: inputId,
@@ -1917,6 +1983,7 @@ function companyEngineInput(s) {
       const val = Number(inp.value);
       return Number.isNaN(val) ? inp.value : val;
     },
+    write: (v) => (inp.value = v),
   };
 }
 
@@ -1956,6 +2023,8 @@ function renderEngineConfig(data) {
   }
 
   const groups = [];
+  const engineFields = {};
+  const engineWrap = h("div", {});
   for (const [cat, items] of byCat.entries()) {
     const rows = items.map((s) => {
       const ctrl = companyEngineInput(s);
@@ -1965,30 +2034,7 @@ function renderEngineConfig(data) {
         { class: isCustom ? "status ok engine-pill" : "status engine-pill" },
         isCustom ? "Customized" : "Inherited (Platform)",
       );
-      const saveBtn = h(
-        "button",
-        {
-          type: "button",
-          class: "primary",
-          onclick: async () => {
-            try {
-              const next = await api(
-                `/api/owner/companies/${encodeURIComponent(id)}/engine-config`,
-                {
-                  method: "PATCH",
-                  body: { [s.key]: ctrl.read() },
-                },
-              );
-              await refreshCompanyAudit();
-              renderEngineConfig(next);
-              toast(`Saved ${s.key}`);
-            } catch (err) {
-              toast(err.message);
-            }
-          },
-        },
-        "Save",
-      );
+      engineFields[s.key] = { read: ctrl.read, write: ctrl.write };
       const resetBtn = h(
         "button",
         {
@@ -2024,7 +2070,7 @@ function renderEngineConfig(data) {
             ? "—"
             : String(s.platform_value),
         ),
-        h("td", { class: "act" }, saveBtn, " ", resetBtn),
+        h("td", { class: "act" }, isCustom ? resetBtn : null),
       );
     });
     groups.push(
@@ -2124,6 +2170,29 @@ function renderEngineConfig(data) {
       : h("p", { class: "note" }, "No engine configuration changes recorded yet."),
   );
 
-  box.replaceChildren(...groups, integForm, auditWrap);
+  const engineBar = window.SaveBar.create({
+    host: engineWrap,
+    fields: engineFields,
+    onSave: async (keys, now) => {
+      let next = null;
+      try {
+        for (const key of keys) {
+          next = await api(`/api/owner/companies/${encodeURIComponent(id)}/engine-config`, {
+            method: "PATCH",
+            body: { [key]: now[key] },
+          });
+        }
+      } catch (err) {
+        toast(err.message);
+        return false;
+      }
+      await refreshCompanyAudit();
+      renderEngineConfig(next);
+      toast(keys.length === 1 ? `Saved ${keys[0]}` : `Saved ${keys.length} settings`);
+      return true;
+    },
+  });
+  engineWrap.replaceChildren(...groups, engineBar.el);
+  box.replaceChildren(engineWrap, integForm, auditWrap);
   renderTiles();
 }
