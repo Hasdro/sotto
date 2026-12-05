@@ -67,6 +67,8 @@ function showLogin() {
   $("#email").focus();
 }
 
+let tourTimer = null;
+
 async function start() {
   try {
     const me = await api("/api/owner/me");
@@ -81,7 +83,12 @@ async function start() {
     } else {
       show("overview");
       // Round 3 (D-091): the admin tour plays once, unless dismissed.
-      if (localStorage.getItem("sotto.adminTourDone") !== "1") setTimeout(openTour, 600);
+      if (localStorage.getItem("sotto.adminTourDone") !== "1") {
+        tourTimer = setTimeout(() => {
+          tourTimer = null;
+          openTour();
+        }, 600);
+      }
     }
   } catch {
     /* showLogin already ran */
@@ -110,6 +117,11 @@ $("#logout").addEventListener("click", async () => {
 for (const b of document.querySelectorAll(".tabs button"))
   b.addEventListener("click", () => show(b.dataset.view));
 function show(view) {
+  // The first view change (the owner's own click) cancels the pending first-run tour.
+  if (tourTimer) {
+    clearTimeout(tourTimer);
+    tourTimer = null;
+  }
   for (const b of document.querySelectorAll(".tabs button")) {
     if (b.dataset.view === view) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
@@ -1432,16 +1444,16 @@ function renderTourStep() {
 }
 function openTour() {
   tourStep = 0;
-  $("#tourNever").checked = false;
   renderTourStep();
   $("#tourDialog").showModal();
 }
 function closeTour() {
-  if ($("#tourNever").checked) localStorage.setItem("sotto.adminTourDone", "1");
+  localStorage.setItem("sotto.adminTourDone", "1");
   $("#tourDialog").close();
 }
 $("#tourBtn").addEventListener("click", openTour);
 $("#tourSkip").addEventListener("click", closeTour);
+$("#tourClose").addEventListener("click", closeTour);
 $("#tourBack").addEventListener("click", () => {
   if (tourStep > 0) {
     tourStep -= 1;
@@ -1455,8 +1467,9 @@ $("#tourNext").addEventListener("click", () => {
     renderTourStep();
   }
 });
+// Escape closes the dialog without closeTour(); persist on that path too.
 $("#tourDialog").addEventListener("close", () => {
-  if ($("#tourNever").checked) localStorage.setItem("sotto.adminTourDone", "1");
+  localStorage.setItem("sotto.adminTourDone", "1");
 });
 
 start();
