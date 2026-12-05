@@ -1041,16 +1041,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024
     ATTACHMENT_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 
-    @handle
-    async def attachment_upload(request: Request) -> Response:
-        """A screenshot for an issue/bug report, from a signed-in app user or the owner. The
-        answer is a public, unguessable URL — that is what goes into the GitHub issue."""
-        who = bearer(request)
-        if who is None:
-            cookie = request.cookies.get(OWNER_COOKIE)
-            owner = store.principal(cookie, kind="owner") if cookie else None
-            if owner is None or not owner.is_owner:
-                return fail(HTTPStatus.UNAUTHORIZED, "signed_out", "sign in again")
+    async def save_issue_attachment(request: Request) -> Response:
+        """Validate, store, and return the public URL JSON for one uploaded screenshot."""
         content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
         if content_type not in ATTACHMENT_TYPES:
             raise CloudError("invalid", "send a PNG, JPEG, WebP or GIF image")
@@ -1068,6 +1060,18 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             {"url": f"{origin}/api/v1/issue-attachments/{token}"},
             status_code=HTTPStatus.CREATED,
         )
+
+    @handle
+    async def attachment_upload(request: Request) -> Response:
+        """A screenshot for an issue/bug report, from a signed-in app user or the owner. The
+        answer is a public, unguessable URL — that is what goes into the GitHub issue."""
+        who = bearer(request)
+        if who is None:
+            cookie = request.cookies.get(OWNER_COOKIE)
+            owner = store.principal(cookie, kind="owner") if cookie else None
+            if owner is None or not owner.is_owner:
+                return fail(HTTPStatus.UNAUTHORIZED, "signed_out", "sign in again")
+        return await save_issue_attachment(request)
 
     @handle
     async def attachment_get(request: Request) -> Response:
@@ -1718,7 +1722,10 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         return origin.rstrip("/") == expected
 
     def owner_route(
-        fn: Callable[[Request, Principal], Awaitable[Response]], *, mutating: bool = False
+        fn: Callable[[Request, Principal], Awaitable[Response]],
+        *,
+        mutating: bool = False,
+        expect_json: bool = True,
     ) -> Callable[[Request], Awaitable[Response]]:
         @handle
         async def wrapped(request: Request) -> Response:
@@ -1732,9 +1739,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             if mutating:
                 if not owner_origin_ok(request):
                     return fail(HTTPStatus.FORBIDDEN, "origin", "origin not allowed")
-                if request.method != "DELETE" and not request.headers.get(
-                    "content-type", ""
-                ).startswith("application/json"):
+                if (
+                    expect_json
+                    and request.method != "DELETE"
+                    and not request.headers.get("content-type", "").startswith("application/json")
+                ):
                     return fail(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "json", "send JSON")
             return await fn(request, who)
 
@@ -1964,6 +1973,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             ),
             status_code=HTTPStatus.CREATED,
         )
+
+    async def o_attachment_upload(r: Request, _who: Principal) -> Response:
+        return await save_issue_attachment(r)
 
     async def o_crm_secret(r: Request, who: Principal) -> Response:
         """Rotates the CRM's shared secret; the secret is shown once, only its hash is kept."""
@@ -2270,6 +2282,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         Route(
             "/api/owner/github/issues",
             owner_route(o_github_issue, mutating=True),
+            methods=["POST"],
+        ),
+        Route(
+            "/api/owner/issue-attachments",
+            owner_route(o_attachment_upload, mutating=True, expect_json=False),
             methods=["POST"],
         ),
         Route(

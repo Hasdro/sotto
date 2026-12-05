@@ -1182,7 +1182,7 @@ $("#issueShot").addEventListener("change", async (e) => {
   if (!file) return;
   $("#issueShotState").textContent = "Uploading…";
   try {
-    const res = await fetch("/api/v1/issue-attachments", {
+    const res = await fetch("/api/owner/issue-attachments", {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": file.type },
