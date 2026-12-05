@@ -127,7 +127,7 @@ function show(view) {
     else b.removeAttribute("aria-current");
   }
   for (const s of document.querySelectorAll(".view")) s.hidden = s.id !== `v-${view}`;
-  ({
+  const loaders = {
     overview: loadOverview,
     companies: loadCompanies,
     features: loadFeatures,
@@ -143,12 +143,67 @@ function show(view) {
     health: () => window.platformViews.health(),
     zoho: () => window.platformViews.zoho(),
     signups: () => window.platformViews.signups(),
-    account: () => {
-      loadZoho();
-      loadSmtp();
-      loadGithub();
+    account: () => Promise.all([loadZoho(), loadSmtp(), loadGithub()]),
+  };
+  loadInto(view, loaders[view]);
+}
+
+// Loading and failure states for every view switch (SS-108). While a view's load runs, the
+// view keeps its heading, hides its other blocks and shows one skeleton; a rejected load
+// swaps the skeleton for an error line with Retry that re-runs the same load.
+const heldByView = {};
+const loadSeq = {};
+function viewSkeleton() {
+  return h(
+    "div",
+    { class: "skel", role: "status", "aria-busy": "true" },
+    h("span", { class: "skel-text" }, "Loading…"),
+    h("span", { class: "skel-line" }),
+    h("span", { class: "skel-line skel-line--short" }),
+  );
+}
+function viewError(message, onRetry) {
+  return h(
+    "div",
+    { class: "skel-error", role: "alert" },
+    h("p", { class: "error" }, message),
+    h("button", { type: "button", class: "ghost", onclick: onRetry }, "Retry"),
+  );
+}
+function loadInto(view, load) {
+  const sec = $(`#v-${view}`);
+  const held = heldByView[view] || new Set();
+  heldByView[view] = held;
+  const seq = (loadSeq[view] || 0) + 1;
+  loadSeq[view] = seq;
+  for (const el of sec.querySelectorAll(":scope > .skel, :scope > .skel-error")) el.remove();
+  for (const el of sec.children)
+    if (!el.hidden && !el.classList.contains("page-head")) {
+      el.hidden = true;
+      held.add(el);
+    }
+  const skel = viewSkeleton();
+  (sec.querySelector(":scope > .page-head") || sec).after(skel);
+  let result;
+  try {
+    result = Promise.resolve(load());
+  } catch (err) {
+    result = Promise.reject(err);
+  }
+  result.then(
+    () => {
+      if (loadSeq[view] !== seq) return;
+      skel.remove();
+      for (const el of held) el.hidden = false;
+      held.clear();
     },
-  })[view]();
+    (err) => {
+      if (loadSeq[view] !== seq) return;
+      skel.replaceWith(
+        viewError(err?.message || "Could not load this view.", () => loadInto(view, load)),
+      );
+    },
+  );
 }
 
 // --- overview ------------------------------------------------------------------------------
