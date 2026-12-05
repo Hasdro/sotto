@@ -14,7 +14,7 @@ Every route needs the `playbook_bootstrap` feature, off until the admin turns it
 from __future__ import annotations
 
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -36,18 +36,38 @@ ZohoCall = Callable[[Principal, Callable[[Reader], Awaitable[Any]]], Awaitable[A
 class HourLimit:
     """Material reads per company per hour (website fetches and Zoho reads cost the vendor)."""
 
-    def __init__(self, per_key: int = 20) -> None:
+    def __init__(self, per_key: int = 20, *, max_keys: int = 10_000) -> None:
         self.per_key = per_key
-        self._hits: dict[str, deque[float]] = {}
+        self.max_keys = max_keys
+        self._hits: OrderedDict[str, deque[float]] = OrderedDict()
 
-    def hit(self, key: str) -> bool:
-        now = time.monotonic()
-        recent = self._hits.setdefault(key, deque())
-        while recent and now - recent[0] > 3600:
-            recent.popleft()
-        if len(recent) >= self.per_key:
+    def hit(self, key: str, now: float | None = None) -> bool:
+        t = time.monotonic() if now is None else now
+        cutoff = t - 3600
+        while self._hits:
+            oldest_key, oldest_q = next(iter(self._hits.items()))
+            if not oldest_q or oldest_q[-1] < cutoff:
+                self._hits.pop(oldest_key)
+            else:
+                break
+        recent = self._hits.get(key)
+        if recent is not None:
+            while recent and recent[0] < cutoff:
+                recent.popleft()
+            if not recent:
+                del self._hits[key]
+                recent = None
+        if recent is not None:
+            self._hits.move_to_end(key)
+            if len(recent) >= self.per_key:
+                return False
+            recent.append(t)
+            return True
+        if self.per_key <= 0 or self.max_keys <= 0:
             return False
-        recent.append(now)
+        self._hits[key] = deque([t])
+        while len(self._hits) > self.max_keys:
+            self._hits.popitem(last=False)
         return True
 
 
