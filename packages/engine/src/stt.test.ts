@@ -1,7 +1,8 @@
 /** The speech-to-text adapter's edges: Speechmatics, vendor errors, closing (T-042). */
 import { describe, expect, it } from "vitest";
 import { openStt, type SocketLike } from "./adapters/stt.ts";
-import type { TranscriptEvent } from "./types.ts";
+import { CustomerAudio } from "./spoken.ts";
+import type { Clock, TranscriptEvent } from "./types.ts";
 
 class Sock implements SocketLike {
   readyState = 0;
@@ -141,5 +142,135 @@ describe("AssemblyAI (client) edges", () => {
     sock.onclose?.({ code: 1000 });
     await stream.end();
     expect(sock.sent).toHaveLength(0);
+  });
+});
+
+describe("STT URL query-param sanitization (SEC-10)", () => {
+  const fakeClock: Clock = {
+    now: () => 1000,
+    sleep: async () => {},
+  };
+
+  it("redacts token= and jwt= query strings and hashes from thrown socketFactory errors", async () => {
+    let caught: Error | null = null;
+    try {
+      await openStt(
+        { provider: "assemblyai", model: "universal-streaming-english" },
+        async () => ({ token: "secret_aai_tok_123", param: "token" }),
+        { onEvent: () => {}, onError: () => {} },
+        (url) => {
+          throw new Error(`connect failed for '${url}#frag'`);
+        },
+      );
+    } catch (err) {
+      caught = err as Error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught?.message).toContain("wss://streaming.assemblyai.com/v3/ws");
+    expect(caught?.message).not.toContain("token=");
+    expect(caught?.message).not.toContain("secret_aai_tok_123");
+    expect(caught?.message).not.toContain("#frag");
+  });
+
+  it("redacts token= and jwt= query strings from ws.onerror, ws.onclose, and vendor Error payloads", async () => {
+    const errors: Error[] = [];
+    let smSock: Sock | null = null;
+    await openStt(
+      { provider: "speechmatics", model: "enhanced" },
+      async () => ({ token: "secret_sm_jwt_456", param: "jwt" }),
+      { onEvent: () => {}, onError: (e) => errors.push(e) },
+      (url) => {
+        smSock = new Sock(url);
+        return smSock;
+      },
+    );
+    (smSock as unknown as Sock).onerror?.({
+      message: "handshake failed at wss://eu.rt.speechmatics.com/v2/?jwt=secret_sm_jwt_456#h",
+    });
+    expect(errors[0]?.message).toContain("wss://eu.rt.speechmatics.com/v2/");
+    expect(errors[0]?.message).not.toContain("jwt=");
+    expect(errors[0]?.message).not.toContain("secret_sm_jwt_456");
+    expect(errors[0]?.message).not.toContain("#h");
+
+    const closeErrors: Error[] = [];
+    let aaiSock: Sock | null = null;
+    await openStt(
+      { provider: "assemblyai", model: "m" },
+      async () => ({ token: "secret_close_tok", param: "token" }),
+      { onEvent: () => {}, onError: (e) => closeErrors.push(e) },
+      (url) => {
+        aaiSock = new Sock(url);
+        return aaiSock;
+      },
+    );
+    (aaiSock as unknown as Sock).onclose?.({
+      code: 4001,
+      reason: "bad auth at wss://streaming.assemblyai.com/v3/ws?token=secret_close_tok",
+    });
+    expect(closeErrors[0]?.message).toContain("wss://streaming.assemblyai.com/v3/ws");
+    expect(closeErrors[0]?.message).not.toContain("token=");
+    expect(closeErrors[0]?.message).not.toContain("secret_close_tok");
+
+    const msgErrors: Error[] = [];
+    let smSock2: Sock | null = null;
+    await openStt(
+      { provider: "speechmatics", model: "enhanced" },
+      async () => ({ token: "secret_msg_jwt", param: "jwt" }),
+      { onEvent: () => {}, onError: (e) => msgErrors.push(e) },
+      (url) => {
+        smSock2 = new Sock(url);
+        return smSock2;
+      },
+    );
+    (smSock2 as unknown as Sock).emit({
+      message: "Error",
+      type: "not_authorised",
+      reason: "rejected wss://eu.rt.speechmatics.com/v2/?jwt=secret_msg_jwt",
+    });
+    expect(msgErrors[0]?.message).toContain("wss://eu.rt.speechmatics.com/v2/");
+    expect(msgErrors[0]?.message).not.toContain("jwt=");
+    expect(msgErrors[0]?.message).not.toContain("secret_msg_jwt");
+  });
+
+  it("ensures CustomerAudio notices never leak token= or jwt= query strings", async () => {
+    const notices: string[] = [];
+    const sockets: Sock[] = [];
+    const audio = new CustomerAudio({
+      routes: [
+        { provider: "assemblyai", model: "m" },
+        { provider: "speechmatics", model: "enhanced" },
+      ],
+      tokens: async (vendor) =>
+        vendor === "assemblyai"
+          ? { token: "secret_aai_notice_tok", param: "token" }
+          : { token: "secret_sm_notice_jwt", param: "jwt" },
+      clock: fakeClock,
+      onTurn: () => {},
+      onPartial: () => {},
+      onNotice: (m) => notices.push(m),
+      socketFactory: (url) => {
+        if (url.includes("assemblyai")) {
+          throw new Error(`ws failed: ${url}`);
+        }
+        const s = new Sock(url);
+        sockets.push(s);
+        return s;
+      },
+    });
+    await audio.start();
+    sockets[0]?.onclose?.({
+      code: 1006,
+      reason: "error at wss://eu.rt.speechmatics.com/v2/?jwt=secret_sm_notice_jwt",
+    });
+
+    expect(notices).toHaveLength(2);
+    expect(notices[0]).toContain("wss://streaming.assemblyai.com/v3/ws");
+    expect(notices[1]).toContain("wss://eu.rt.speechmatics.com/v2/");
+    for (const notice of notices) {
+      expect(notice).not.toContain("token=");
+      expect(notice).not.toContain("jwt=");
+      expect(notice).not.toContain("secret_aai_notice_tok");
+      expect(notice).not.toContain("secret_sm_notice_jwt");
+    }
   });
 });

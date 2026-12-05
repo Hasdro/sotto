@@ -125,7 +125,9 @@ describe("server reads", () => {
     expect(url).toBe("https://cloud.example.test/api/v1/recordings/c1");
     expect(init.body).toBe(wav);
     expect((init.headers as Record<string, string>)["content-type"]).toBe("audio/wav");
-    expect((init.headers as Record<string, string>).authorization).toBe("Bearer t");
+    expect(init.credentials).toBe("include");
+    expect((init.headers as Record<string, string>)["x-sotto-transport"]).toBe("cookie");
+    expect((init.headers as Record<string, string>).authorization).toBeUndefined();
   });
 
   it("plays a recording from the server, or nothing when there is none", async () => {
