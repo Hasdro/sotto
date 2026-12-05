@@ -8,7 +8,7 @@
  * runs on its own router (`contextIntakeRouter`) at background priority, so it never shares the
  * live call's request queue or quota window.
  */
-import { makeLLM } from "./adapters/llm.ts";
+import { hasCredentials, makeStageLLM, type ProxyAdapterFactory } from "./adapters/llm.ts";
 import { renderPrompt, splitTurn, stripTurnMarker } from "./prompts.ts";
 import { QuotaGovernor } from "./quota.ts";
 import { ModelRouter } from "./router.ts";
@@ -53,18 +53,32 @@ export type ContextIntakeDeps = {
   signal?: AbortSignal | undefined;
 };
 
-/** A router holding only the intake stage, with its own quota governor; null without a route. */
+/** A router holding only the intake stage, with its own quota governor; null without usable credentials. */
 export function contextIntakeRouter(
-  bundle: Pick<CallBundle, "stages" | "keys">,
+  bundle: Pick<CallBundle, "stages" | "keys"> & {
+    key_status?: Record<string, number> | undefined;
+    llm_proxy?: boolean | undefined;
+  },
   fetchFn?: typeof fetch,
   clock: Clock = realClock,
+  proxyFactory?: ProxyAdapterFactory,
 ): ModelRouter | null {
   const route = bundle.stages?.[CONTEXT_INTAKE_STAGE];
   if (!route) return null;
   const keys = bundle.keys ?? {};
+  const status = bundle.key_status ?? {};
+  const proxyEnabled = Boolean(proxyFactory) && bundle.llm_proxy !== false;
+  if (!hasCredentials(route, keys, status, proxyEnabled)) return null;
   return new ModelRouter(
     { [CONTEXT_INTAKE_STAGE]: route },
-    (r) => makeLLM(r, keys, clock, fetchFn),
+    (r) =>
+      makeStageLLM(CONTEXT_INTAKE_STAGE, r, {
+        keys,
+        clock,
+        fetchFn,
+        proxyFactory,
+        proxyEnabled,
+      }),
     clock,
     new Set(),
     new QuotaGovernor(clock),
