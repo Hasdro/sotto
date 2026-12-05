@@ -90,8 +90,8 @@ def test_devices_include_user_and_os_label_and_audit_filters_noise(
 
     # Trigger keys.delivered and zoho.read audit rows + a real settings change.
     owner.put("/api/owner/keys/GROQ_API_KEY", json={"value": "gsk_" + "y" * 24}, headers=SAME)
-    client.get("/api/v1/bundle", headers=s["auth"])
     with store._tx() as db:
+        store.audit(db, "keys.delivered", "GROQ_API_KEY", company_id=s["company"]["id"])
         store.audit(db, "zoho.read", "lookup", company_id=s["company"]["id"])
     client.put("/api/v1/company/settings", json={"card_language": "en"}, headers=s["auth"])
 
