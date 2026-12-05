@@ -81,9 +81,12 @@ async function start() {
       show("account");
       $("#pwMsg").textContent = "First sign-in: choose your own password to open the console.";
     } else {
-      show("overview");
-      // Round 3 (D-091): the admin tour plays once, unless dismissed.
-      if (localStorage.getItem("sotto.adminTourDone") !== "1") {
+      // SS-202: a #v-<known view> hash opens that view on load; anything else opens Overview.
+      const restored = viewFromHash();
+      show(restored || "overview");
+      // Round 3 (D-091): the admin tour plays once, unless dismissed. A hash-restored view
+      // is the owner's chosen destination, so the tour (which switches views) stays out.
+      if (!restored && localStorage.getItem("sotto.adminTourDone") !== "1") {
         tourTimer = setTimeout(() => {
           tourTimer = null;
           openTour();
@@ -116,6 +119,14 @@ $("#logout").addEventListener("click", async () => {
 
 for (const b of document.querySelectorAll(".tabs button"))
   b.addEventListener("click", () => show(b.dataset.view));
+function viewFromHash() {
+  const m = /^#v-([a-z]+)$/.exec(location.hash);
+  if (!m) return null;
+  const known = [...document.querySelectorAll(".tabs button")].some(
+    (b) => b.dataset.view === m[1] && !b.hidden,
+  );
+  return known ? m[1] : null;
+}
 function show(view) {
   // The first view change (the owner's own click) cancels the pending first-run tour.
   if (tourTimer) {
@@ -127,6 +138,8 @@ function show(view) {
     else b.removeAttribute("aria-current");
   }
   for (const s of document.querySelectorAll(".view")) s.hidden = s.id !== `v-${view}`;
+  // SS-202: keep the URL restorable without adding history entries.
+  history.replaceState(null, "", `${location.pathname}${location.search}#v-${view}`);
   const loaders = {
     overview: loadOverview,
     companies: loadCompanies,
