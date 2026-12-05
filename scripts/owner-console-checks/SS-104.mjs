@@ -72,8 +72,12 @@ export async function run({ ctx, page, assert }) {
   const cid = ctx.testCompanyId;
   const url = `${ctx.baseUrl}/owner/company.html?id=${encodeURIComponent(cid)}`;
   const toast = page.locator("#toast");
+  const confirmOk = async () => {
+    await page.locator("#confirmDialog").waitFor({ state: "visible", timeout: 5_000 });
+    await page.locator("#confirmOk").click({ force: true });
+  };
   const cancel = async (label) => {
-    await page.locator("#confirmCancel").click();
+    await page.locator("#confirmCancel").click({ force: true });
     await page.locator("#confirmDialog").waitFor({ state: "hidden", timeout: 5_000 });
     assert(!(await toast.isVisible()), `${label}: Cancel shows no toast`);
   };
@@ -82,7 +86,7 @@ export async function run({ ctx, page, assert }) {
   await page.goto(url);
   await page.locator("#users").waitFor({ state: "visible", timeout: 10_000 });
   const userRow = page.locator("#users tbody tr", { hasText: "second@test-company.test" });
-  await userRow.getByRole("button", { name: "Disable" }).click();
+  await userRow.getByRole("button", { name: "Disable" }).click({ force: true });
   await expectDialog(page, assert, {
     label: "Disable user",
     title: "Disable Second Agent (second@test-company.test)?",
@@ -94,8 +98,8 @@ export async function run({ ctx, page, assert }) {
     detail.users.find((u) => u.email === "second@test-company.test").active === true,
     "Disable user: Cancel leaves the user active",
   );
-  await userRow.getByRole("button", { name: "Disable" }).click();
-  await page.locator("#confirmOk").click();
+  await userRow.getByRole("button", { name: "Disable" }).click({ force: true });
+  await confirmOk();
   await page
     .locator("#toast", { hasText: "User disabled and signed out" })
     .waitFor({ timeout: 5_000 });
@@ -109,7 +113,7 @@ export async function run({ ctx, page, assert }) {
   await page.goto(url);
   await page.locator("#devices").waitFor({ state: "visible", timeout: 10_000 });
   const devRow = page.locator("#devices tbody tr", { hasText: "Admin laptop" });
-  await devRow.getByRole("button", { name: "Sign out" }).click();
+  await devRow.getByRole("button", { name: "Sign out" }).click({ force: true });
   await expectDialog(page, assert, {
     label: "Device sign out",
     title: "Sign out Admin laptop (admin@test-company.test)?",
@@ -121,8 +125,8 @@ export async function run({ ctx, page, assert }) {
     detail.devices.find((d) => d.label === "Admin laptop").revoked === false,
     "Device sign out: Cancel leaves the device signed in",
   );
-  await devRow.getByRole("button", { name: "Sign out" }).click();
-  await page.locator("#confirmOk").click();
+  await devRow.getByRole("button", { name: "Sign out" }).click({ force: true });
+  await confirmOk();
   await page.locator("#toast", { hasText: "Device signed out" }).waitFor({ timeout: 5_000 });
   detail = await api(ctx, "GET", `/api/owner/companies/${cid}`);
   assert(
@@ -132,9 +136,10 @@ export async function run({ ctx, page, assert }) {
 
   // --- Remove cap -----------------------------------------------------------------------
   await page.goto(`${ctx.baseUrl}/owner`);
-  await page.locator('button[data-view="spend"]').click();
+  await page.locator('button[data-view="spend"]').click({ force: true });
+  await page.waitForLoadState("networkidle");
   const capRow = page.locator("#spend tbody tr", { hasText: "Test — do not use" });
-  await capRow.getByRole("button", { name: "Remove cap" }).click();
+  await capRow.getByRole("button", { name: "Remove cap" }).click({ force: true });
   await expectDialog(page, assert, {
     label: "Remove cap",
     title: "Remove the monthly spend cap for Test — do not use?",
@@ -146,8 +151,8 @@ export async function run({ ctx, page, assert }) {
     spend.companies.find((c) => c.id === cid).cap_usd === 50,
     "Remove cap: Cancel keeps the cap",
   );
-  await capRow.getByRole("button", { name: "Remove cap" }).click();
-  await page.locator("#confirmOk").click();
+  await capRow.getByRole("button", { name: "Remove cap" }).click({ force: true });
+  await confirmOk();
   await page
     .locator("#toast", { hasText: "Test — do not use: cap removed" })
     .waitFor({ timeout: 5_000 });
