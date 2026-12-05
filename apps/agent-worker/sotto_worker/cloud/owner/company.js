@@ -1749,79 +1749,49 @@ async function renderModels() {
       const p = providers.find((x) => x.id === prov.value);
       const enabled = p ? enabledModels(p) : [];
       const current = stage.model;
+      const hasList = enabled.length > 0;
       const inList = current && enabled.some((m) => m.id === current);
-      modelCell.replaceChildren();
+      const opts = window.SearchSelect.modelOptions(enabled);
+      let initial = current || "";
+      let placeholder = hasList ? "Search models…" : "Type a model id";
       msg.textContent = "";
-      if (!enabled.length) {
-        // No models listed for this provider (e.g. OpenRouter/OpenAI/Anthropic today):
-        // free-text input, same as the platform routing view (D-093).
-        modelCtl = h("input", {
-          id: `model-${stage.id}`,
-          placeholder: "Type a model id",
-          value: current || "",
-          autocomplete: "off",
-          spellcheck: false,
-        });
-        modelCell.append(
-          modelCtl,
-          h("p", { class: "note" }, "No models listed for this provider — type one."),
-        );
-      } else {
-        modelCtl = h("select", {
-          id: `model-${stage.id}`,
-          "aria-label": `Model for ${stage.label}`,
-        });
-        if (current && !inList) {
-          if (stage.model_available === false) {
-            // Server-flagged as disabled/removed: force a re-pick, never silently fall back.
-            modelCtl.append(
-              h(
-                "option",
-                { value: "", selected: true, disabled: true },
-                `${current} (unavailable)`,
-              ),
-            );
-            msg.textContent = "This model is disabled or removed — pick a new one.";
-          } else {
-            // Not in the seed list (e.g. set as free text on the platform view): keep it
-            // selectable so saving does not silently change the route.
-            modelCtl.append(h("option", { value: current, selected: true }, `${current} (custom)`));
-          }
+      if (hasList && current && !inList) {
+        if (stage.model_available === false) {
+          // Server-flagged as disabled/removed: force a re-pick, never silently fall back.
+          initial = "";
+          placeholder = `${current} (unavailable)`;
+          msg.textContent = "This model is disabled or removed — pick a new one.";
+        } else {
+          // Not in the seed list (e.g. set as free text on the platform view): keep it
+          // selectable so saving does not silently change the route.
+          opts.unshift({ value: current, label: `${current} (custom)`, description: "" });
         }
-        for (const m of enabled)
-          modelCtl.append(h("option", { value: m.id, selected: m.id === current }, m.name));
-        if (enabled.length > 6) {
-          const f = h("input", {
-            type: "search",
-            placeholder: "Filter models…",
-            "aria-label": `Filter models for ${stage.label}`,
-          });
-          f.addEventListener("input", () => {
-            const q = f.value.trim().toLowerCase();
-            for (const opt of modelCtl.options) {
-              if (opt.value === "") continue;
-              const hit =
-                opt.textContent.toLowerCase().includes(q) || opt.value.toLowerCase().includes(q);
-              opt.hidden = !!q && !hit;
-            }
-          });
-          modelCell.append(f);
-        }
-        modelCell.append(modelCtl);
       }
+      // No models listed for this provider (e.g. OpenRouter/OpenAI/Anthropic today): the
+      // typed text is the model id, same as the platform routing view (D-093).
+      modelCtl = window.SearchSelect.create({
+        id: `model-${stage.id}`,
+        label: `Model for ${stage.label}`,
+        options: opts,
+        value: initial,
+        placeholder,
+        allowCustom: !hasList,
+      });
+      modelCell.replaceChildren(
+        modelCtl.el,
+        hasList
+          ? null
+          : h("p", { class: "note" }, "No models listed for this provider — type one."),
+      );
     };
     prov.addEventListener("change", fillModels);
     fillModels();
     stageFields[stage.id] = {
-      read: () => ({ provider: prov.value, model: modelCtl.value.trim() }),
+      read: () => ({ provider: prov.value, model: modelCtl.getValue() }),
       write: (v) => {
         prov.value = v.provider;
         fillModels();
-        if (modelCtl.tagName === "SELECT") {
-          if ([...modelCtl.options].some((o) => o.value === v.model)) modelCtl.value = v.model;
-        } else {
-          modelCtl.value = v.model;
-        }
+        modelCtl.setValue(v.model);
       },
     };
     stageLabels[stage.id] = stage.label;

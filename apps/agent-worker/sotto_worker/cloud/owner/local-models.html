@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="/owner/fonts.css">
   <link rel="stylesheet" href="/owner/components.css">
   <link rel="stylesheet" href="/owner/owner.css">
+  <script src="/owner/selector.js" defer></script>
+  <script src="/owner/override.js" defer></script>
   <script src="/owner/local-models.js" defer></script>
 </head>
 <body>
@@ -28,25 +30,7 @@
     </section>
     <section class="panel narrow" aria-labelledby="lm-user-heading">
       <h2 id="lm-user-heading">Per-user override (D-095)</h2>
-      <form id="lm-user-form">
-        <label for="lmUserCompany">Company</label>
-        <select id="lmUserCompany" name="company_id"></select>
-        <label for="lmUserId">User ID</label>
-        <input id="lmUserId" name="user_id" placeholder="user-id" autocomplete="off" spellcheck="false" required>
-        <label for="lmUserFeature">Feature</label>
-        <select id="lmUserFeature" name="feature_id">
-          <option value="local_models_text">Local text models</option>
-          <option value="local_models_voice">Local voice models</option>
-        </select>
-        <label for="lmUserMode">Override</label>
-        <select id="lmUserMode" name="mode">
-          <option value="inherit">Inherit company</option>
-          <option value="on">Force on</option>
-          <option value="off">Force off</option>
-        </select>
-        <p><button type="submit" class="primary">Save user override</button></p>
-      </form>
-      <div id="local-models-users"><div class="skel" aria-hidden="true"><span class="skel-line"></span><span class="skel-line skel-line--short"></span></div></div>
+      <div id="local-models-override"></div>
     </section>
   </div></main>
 </div>

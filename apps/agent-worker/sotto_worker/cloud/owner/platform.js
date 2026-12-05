@@ -241,12 +241,17 @@ function renderRouting(data) {
         { "aria-label": `Vendor for ${s.label}` },
         vendors.map((p) => h("option", { value: p.id, selected: p.id === s.provider_id }, p.name)),
       );
-      const model = h("input", {
-        "aria-label": `Model for ${s.label}`,
+      const optionsFor = () =>
+        window.SearchSelect.modelOptions(providerList.find((p) => p.id === pick.value)?.models);
+      const modelSel = window.SearchSelect.create({
+        label: `Model for ${s.label}`,
+        options: optionsFor(),
         value: s.model || "",
-        spellcheck: "false",
-        autocomplete: "off",
+        placeholder: "Search or type a model…",
+        allowCustom: true,
       });
+      const model = modelSel.el;
+      pick.addEventListener("change", () => modelSel.setOptions(optionsFor(), true));
       const prev = s.history.length > 0;
       const liveLabel = s.live ? (s.benchmark?.ok ? " Live" : " Live (unverified)") : null;
       const row = h(
@@ -274,7 +279,7 @@ function renderRouting(data) {
             ? status(s.benchmark.ok, benchText(s.benchmark))
             : h("span", { class: "status warn" }, benchText(null)),
         ),
-        h("td", {}, pick, " ", model),
+        h("td", { class: "pick-cell" }, pick, " ", model),
         h(
           "td",
           { class: "act" },
@@ -298,10 +303,11 @@ function renderRouting(data) {
             "Use",
             () =>
               run(async () => {
+                modelSel.commit();
                 renderRouting(
                   await api(`/api/owner/routes/${s.id}`, {
                     method: "PUT",
-                    body: { provider: pick.value, model: model.value.trim() },
+                    body: { provider: pick.value, model: modelSel.getValue() },
                   }),
                 );
               }, `${s.label} changed; the next call uses it`),
@@ -330,7 +336,7 @@ function renderRouting(data) {
         after: model,
         rules: [
           { el: pick, label: "Vendor" },
-          { el: model, label: "Model" },
+          { value: () => modelSel.input.value, label: "Model" },
         ],
       });
       return row;
