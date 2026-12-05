@@ -20,6 +20,7 @@ async function companyOptions(select, withNone = false) {
     ...(withNone ? [h("option", { value: "" }, "—")] : []),
     ...ownerCompanies.map((c) => h("option", { value: c.id }, c.name)),
   );
+  window.Validate.refreshAll();
 }
 // --- providers and keys --------------------------------------------------------------------
 async function loadProviders() {
@@ -47,7 +48,7 @@ function renderProviders(data) {
           );
         }, `${p.name} key saved`);
       };
-      return h(
+      const row = h(
         "tr",
         {},
         h(
@@ -138,6 +139,14 @@ function renderProviders(data) {
             : null,
         ),
       );
+      window.Validate.bind({
+        buttons: [...row.querySelectorAll(".act button")].filter((b) =>
+          ["Save", "Replace", "Rotate"].includes(b.textContent),
+        ),
+        after: input,
+        rules: [{ el: input, label: `${p.name} key` }],
+      });
+      return row;
     }),
   );
 }
@@ -240,7 +249,7 @@ function renderRouting(data) {
       });
       const prev = s.history.length > 0;
       const liveLabel = s.live ? (s.benchmark?.ok ? " Live" : " Live (unverified)") : null;
-      return h(
+      const row = h(
         "tr",
         {},
         h(
@@ -316,6 +325,15 @@ function renderRouting(data) {
             : null,
         ),
       );
+      window.Validate.bind({
+        buttons: [...row.querySelectorAll(".act button")].filter((b) => b.textContent === "Use"),
+        after: model,
+        rules: [
+          { el: pick, label: "Vendor" },
+          { el: model, label: "Model" },
+        ],
+      });
+      return row;
     }),
   );
 }
@@ -425,6 +443,11 @@ $("#promptAddendum").addEventListener("input", schedulePreviewRefresh);
 $("#promptPreviewBtn").addEventListener("click", () => {
   refreshPromptPreview();
 });
+window.Validate.bind({
+  buttons: $("#saveAddendumBtn"),
+  after: $("#resetAddendumBtn"),
+  rules: [{ el: $("#promptCompany"), label: "Company" }],
+});
 $("#saveAddendumBtn").addEventListener("click", () => {
   const companyId = $("#promptCompany").value;
   if (!companyId) return toast("Select a company first");
@@ -502,6 +525,7 @@ function renderPrompt(resetBody, preserveMode = false) {
     ? `Allowlisted platform variables: ${promptData.platform_variables.join(", ")}`
     : "";
   if (resetBody) $("#promptBody").value = active.body;
+  window.Validate.refreshAll();
   const name = (id) => ownerCompanies.find((c) => c.id === id)?.name || "a company";
   const rows = [
     ...[...p.versions].reverse().map((v) =>
@@ -572,6 +596,17 @@ function renderPrompt(resetBody, preserveMode = false) {
   $("#promptVersions tbody").replaceChildren(...rows);
   refreshPromptPreview();
 }
+window.Validate.bind({
+  buttons: $("#saveDraftBtn"),
+  rules: [
+    { el: $("#promptBody"), label: "Prompt text" },
+    {
+      el: $("#promptCompany"),
+      label: "Company",
+      applies: () => $("#promptScope").value === "company",
+    },
+  ],
+});
 $("#promptForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const scope = $("#promptScope").value;
@@ -743,6 +778,10 @@ function renderEngineDefaults(data) {
   $("#engineDefaultsBox").replaceChildren(engineWrap);
 }
 
+window.Validate.bind({
+  buttons: $("#engineIntegrationForm button[type=submit]"),
+  rules: [{ el: $("#engineIntegrationInput"), label: "Integration source key" }],
+});
 $("#engineIntegrationForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const raw = $("#engineIntegrationInput").value.trim().toLowerCase();
@@ -758,6 +797,7 @@ $("#engineIntegrationForm").addEventListener("submit", (e) => {
       body: { [key]: true },
     });
     $("#engineIntegrationInput").value = "";
+    window.Validate.refreshAll();
     await loadEngineDefaults();
   }, `Registered ${key}`);
 });
@@ -909,6 +949,13 @@ function renderZohoClients(z) {
       : h("p", { class: "empty" }, "No company overrides yet — every company uses the AGN client."),
   );
 }
+window.Validate.bind({
+  buttons: $("#dcForm button[type=submit]"),
+  rules: [
+    { el: $("#dcId"), label: "Client ID" },
+    { el: $("#dcSecret"), label: "Client secret" },
+  ],
+});
 $("#dcForm").addEventListener("submit", (e) => {
   e.preventDefault();
   run(async () => {
@@ -920,7 +967,16 @@ $("#dcForm").addEventListener("submit", (e) => {
     );
     $("#dcSecret").value = "";
     $("#dcId").value = "";
+    window.Validate.refreshAll();
   }, "Saved");
+});
+window.Validate.bind({
+  buttons: $("#ovrForm button[type=submit]"),
+  rules: [
+    { el: $("#ovrCompany"), label: "Company" },
+    { el: $("#ovrId"), label: "Client ID" },
+    { el: $("#ovrSecret"), label: "Client secret" },
+  ],
 });
 $("#ovrForm").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -937,6 +993,7 @@ $("#ovrForm").addEventListener("submit", (e) => {
     );
     $("#ovrSecret").value = "";
     $("#ovrId").value = "";
+    window.Validate.refreshAll();
   }, "Override saved");
 });
 
@@ -1231,7 +1288,7 @@ async function loadSpend() {
           },
           cap === null ? `${c.name}: cap removed` : `${c.name}: cap saved`,
         );
-      return h(
+      const row = h(
         "tr",
         {},
         h("th", { scope: "row" }, c.name),
@@ -1263,6 +1320,14 @@ async function loadSpend() {
               }),
         ),
       );
+      window.Validate.bind({
+        buttons: [...row.querySelectorAll(".act button")].filter(
+          (b) => b.textContent === "Set cap",
+        ),
+        after: input,
+        rules: [{ el: input, label: "Monthly cap" }],
+      });
+      return row;
     }),
   );
 }

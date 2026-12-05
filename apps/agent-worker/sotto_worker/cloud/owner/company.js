@@ -315,13 +315,19 @@ async function openIssueDialog() {
       githubReady = { configured: false };
     }
   }
-  $("#issueSubmit").disabled = !githubReady.configured;
+  window.Validate.refreshAll();
   $("#issueMsg").textContent = githubReady.configured
     ? ""
     : "GitHub is not set up yet — add the repo and token in the owner console › Account › GitHub issues.";
   $("#issueDialog").showModal();
 }
 $("#issueCancel").addEventListener("click", () => $("#issueDialog").close());
+window.Validate.bind({
+  buttons: $("#issueSubmit"),
+  after: $("#issueSubmit").parentElement,
+  blocked: () => !githubReady?.configured,
+  rules: [{ el: $("#issueTitleInput"), label: "Summary" }],
+});
 $("#issueShot").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -1581,7 +1587,38 @@ async function renderModels() {
     auth.addEventListener("change", () => {
       headerName.disabled = auth.value !== "custom-header";
     });
-    return h(
+    const addBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "primary",
+        onclick: async () => {
+          if (!name.value.trim() || !base.value.trim()) {
+            msg.textContent = "Name and base URL are required.";
+            return;
+          }
+          try {
+            await api(`/api/owner/companies/${id}/providers`, {
+              method: "POST",
+              body: {
+                name: name.value.trim(),
+                base_url: base.value.trim(),
+                format: format.value,
+                auth_mode: auth.value,
+                ...(auth.value === "custom-header" ? { auth_header: headerName.value.trim() } : {}),
+                credential: cred.value || undefined,
+              },
+            });
+            renderModels();
+            toast("Custom provider added");
+          } catch (err) {
+            msg.textContent = err.message;
+          }
+        },
+      },
+      "Add provider",
+    );
+    const panel = h(
       "div",
       { class: "custom-provider" },
       h("h4", {}, "Add a custom provider"),
@@ -1600,45 +1637,23 @@ async function renderModels() {
         h("div", {}, h("label", { for: "cp-header" }, "Custom header name"), headerName),
         h("div", {}, h("label", { for: "cp-cred" }, "API key"), cred),
       ),
-      h(
-        "div",
-        { class: "row" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: "primary",
-            onclick: async () => {
-              if (!name.value.trim() || !base.value.trim()) {
-                msg.textContent = "Name and base URL are required.";
-                return;
-              }
-              try {
-                await api(`/api/owner/companies/${id}/providers`, {
-                  method: "POST",
-                  body: {
-                    name: name.value.trim(),
-                    base_url: base.value.trim(),
-                    format: format.value,
-                    auth_mode: auth.value,
-                    ...(auth.value === "custom-header"
-                      ? { auth_header: headerName.value.trim() }
-                      : {}),
-                    credential: cred.value || undefined,
-                  },
-                });
-                renderModels();
-                toast("Custom provider added");
-              } catch (err) {
-                msg.textContent = err.message;
-              }
-            },
-          },
-          "Add provider",
-        ),
-      ),
+      h("div", { class: "row" }, addBtn),
       msg,
     );
+    window.Validate.bind({
+      buttons: addBtn,
+      after: addBtn,
+      rules: [
+        { el: name, label: "Name" },
+        { el: base, label: "Base URL" },
+        {
+          el: headerName,
+          label: "Custom header name",
+          applies: () => auth.value === "custom-header",
+        },
+      ],
+    });
+    return panel;
   };
   customBox.replaceChildren(
     h("h3", {}, "Custom providers"),
@@ -2115,6 +2130,7 @@ function renderEngineConfig(data) {
     h("option", { value: "true" }, "Enabled (true)"),
     h("option", { value: "false" }, "Disabled (false)"),
   );
+  const saveSourceBtn = h("button", { type: "submit", class: "primary" }, "Save source");
   const integForm = h(
     "form",
     {
@@ -2145,8 +2161,12 @@ function renderEngineConfig(data) {
     h("label", { for: "compIntegrationInput" }, "Add / toggle integration source"),
     integInput,
     integToggle,
-    h("button", { type: "submit", class: "primary" }, "Save source"),
+    saveSourceBtn,
   );
+  window.Validate.bind({
+    buttons: saveSourceBtn,
+    rules: [{ el: integInput, label: "Integration name" }],
+  });
 
   const engineAudits = (c?.audit || [])
     .filter(

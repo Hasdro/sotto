@@ -527,6 +527,20 @@ $("#newCompany").addEventListener("click", () => {
   $("#newDialog").showModal();
 });
 $("#nCancel").addEventListener("click", () => $("#newDialog").close());
+window.Validate.bind({
+  buttons: $("#newForm button[type=submit]"),
+  after: $("#newForm .row"),
+  rules: [
+    { el: $("#nName"), label: "Company name" },
+    { el: $("#nAdmin"), label: "Admin name" },
+    {
+      el: $("#nEmail"),
+      label: "Admin email",
+      valid: window.Validate.isEmail,
+      reason: "must be a valid email address",
+    },
+  ],
+});
 $("#newForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const rawCap = $("#nCap")?.value?.trim() || "";
@@ -948,6 +962,18 @@ $("#auditNext")?.addEventListener("click", () => {
   auditOffset += AUDIT_LIMIT;
   loadAudit(false);
 });
+window.Validate.bind({
+  buttons: $("#pwForm button[type=submit]"),
+  rules: [
+    { el: $("#pwCur"), label: "Current password" },
+    {
+      el: $("#pwNew"),
+      label: "New password",
+      valid: (v) => v.length >= 10,
+      reason: "must be at least 10 characters",
+    },
+  ],
+});
 $("#pwForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
@@ -977,6 +1003,13 @@ async function loadZoho() {
     $("#zohoState").textContent = err.message;
   }
 }
+window.Validate.bind({
+  buttons: $("#zohoForm button[type=submit]"),
+  rules: [
+    { el: $("#zohoId"), label: "Client ID" },
+    { el: $("#zohoSecret"), label: "Client secret" },
+  ],
+});
 $("#zohoForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
@@ -1035,6 +1068,20 @@ async function loadSmtp() {
     $("#smtpState").textContent = err.message;
   }
 }
+window.Validate.bind({
+  buttons: $("#smtpForm button[type=submit]"),
+  rules: [
+    { el: $("#smtpHost"), label: "SMTP server" },
+    { el: $("#smtpUser"), label: "Username" },
+    { el: $("#smtpFromName"), label: "From name" },
+    {
+      el: $("#smtpFrom"),
+      label: "From address",
+      valid: window.Validate.isEmail,
+      reason: "must be a valid email address",
+    },
+  ],
+});
 $("#smtpForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
@@ -1053,6 +1100,7 @@ $("#smtpForm").addEventListener("submit", async (e) => {
     );
     $("#smtpUser").value = "";
     $("#smtpPass").value = "";
+    window.Validate.refreshAll();
     $("#smtpMsg").textContent = "Saved.";
   } catch (err) {
     $("#smtpMsg").textContent = err.message;
@@ -1105,6 +1153,10 @@ async function loadGithub() {
     $("#githubState").textContent = err.message;
   }
 }
+window.Validate.bind({
+  buttons: $("#githubForm button[type=submit]"),
+  rules: [{ el: $("#githubRepo"), label: "Repository" }],
+});
 $("#githubForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
@@ -1200,13 +1252,19 @@ async function openIssueDialog() {
       githubReady = { configured: false };
     }
   }
-  $("#issueSubmit").disabled = !githubReady.configured;
+  window.Validate.refreshAll();
   $("#issueMsg").textContent = githubReady.configured
     ? ""
     : "GitHub is not set up yet — add the repo and token in Account › GitHub issues.";
   $("#issueDialog").showModal();
 }
 $("#issueCancel").addEventListener("click", () => $("#issueDialog").close());
+window.Validate.bind({
+  buttons: $("#issueSubmit"),
+  after: $("#issueSubmit").parentElement,
+  blocked: () => !githubReady?.configured,
+  rules: [{ el: $("#issueTitleInput"), label: "Summary" }],
+});
 $("#issueShot").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -1416,6 +1474,11 @@ function editBugRow(r, titleCell, statusCell, actions) {
   const cancelBtn = h("button", { type: "button", class: "ghost" }, "Cancel");
   cancelBtn.onclick = () => renderBugs();
   actions.append(saveBtn, " ", cancelBtn);
+  window.Validate.bind({
+    buttons: saveBtn,
+    after: cancelBtn,
+    rules: [{ el: titleInput, label: "Title" }],
+  });
 }
 
 // --- admin tour (D-091) ----------------------------------------------------------------------

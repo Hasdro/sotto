@@ -1374,3 +1374,13 @@ ul.plain li label {
   color: var(--ss-text);
   font-weight: var(--ss-weight-semibold);
 }
+
+/* Disabled-until-valid actions (SS-107): names the field that keeps the button off. */
+.field-hint {
+  margin-inline-start: var(--ss-space-sm);
+  color: var(--ss-text-muted);
+  font-size: var(--ss-text-label);
+}
+.field-hint:empty {
+  display: none;
+}
