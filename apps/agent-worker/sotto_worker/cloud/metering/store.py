@@ -17,11 +17,12 @@ The withholding and the scheduled `check_all` are wired by the master at merge (
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from sotto_worker.cloud.metering.prices import PriceTable, call_cost
+from sotto_worker.cloud.metering.prices import PriceTable, audio_cost
 from sotto_worker.cloud.store import CloudError, CloudStore, Principal, now_ms
 from sotto_worker.server.catalog import apply_overrides
 
@@ -44,7 +45,23 @@ CREATE TABLE IF NOT EXISTS spend_alerts (
   spend_usd REAL NOT NULL,
   at INTEGER NOT NULL,
   PRIMARY KEY (company_id, month, level)
-)
+);
+CREATE TABLE IF NOT EXISTS llm_usage_ledger (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  call_id TEXT,
+  stage TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  key_source TEXT NOT NULL CHECK (key_source IN ('platform', 'company')),
+  input_tokens INTEGER NOT NULL,
+  output_tokens INTEGER NOT NULL,
+  cost_usd REAL NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS llm_usage_ledger_company_created
+  ON llm_usage_ledger(company_id, created_at)
 """
 
 Send = Callable[[str, str], Awaitable[None]]  # (subject, text) to the owner
@@ -70,36 +87,99 @@ class Metering:
                     db.execute(stmt)
 
     # --- spend -----------------------------------------------------------------------------------
+    def record_llm_usage(
+        self,
+        company_id: str,
+        user_id: str,
+        stage: str,
+        provider: str,
+        model: str,
+        key_source: Literal["platform", "company"],
+        input_tokens: int,
+        output_tokens: int,
+        *,
+        call_id: str | None = None,
+        created_at: int | None = None,
+    ) -> float:
+        """Record one server-observed LLM request in `llm_usage_ledger`; returns USD cost."""
+        if key_source not in ("platform", "company"):
+            raise ValueError(f"invalid key_source {key_source!r}")
+        if (
+            isinstance(input_tokens, bool)
+            or isinstance(output_tokens, bool)
+            or input_tokens < 0
+            or output_tokens < 0
+        ):
+            raise ValueError("token counts must be non-negative integers")
+        in_tok = int(input_tokens)
+        out_tok = int(output_tokens)
+        cost_usd = (
+            self.table.token_cost(provider, model, in_tok, out_tok)
+            if key_source == "platform"
+            else 0.0
+        )
+        ts = now_ms() if created_at is None else int(created_at)
+        row_id = str(uuid.uuid4())
+        with self.s._tx() as db:
+            db.execute(
+                "INSERT INTO llm_usage_ledger"
+                "(id, company_id, user_id, call_id, stage, provider, model, key_source,"
+                " input_tokens, output_tokens, cost_usd, created_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    row_id,
+                    company_id,
+                    user_id,
+                    call_id,
+                    stage,
+                    provider,
+                    model,
+                    key_source,
+                    in_tok,
+                    out_tok,
+                    cost_usd,
+                    ts,
+                ),
+            )
+        return cost_usd
+
     def spend(self, company_id: str, t: int | None = None) -> float:
-        """This month's estimated spend on AGN's keys: a BYO company's own routes are its own
-        spend; the stages it leaves on AGN's routes still count."""
+        """This month's spend on AGN's keys: LLM cost from `llm_usage_ledger` (`key_source =
+        'platform'`) plus STT audio cost from `usage` rows (a BYO company's own `stt` route
+        is its own spend)."""
         from sotto_worker.cloud.owner import platform
 
         t = now_ms() if t is None else t
+        since = month_start(t)
+        llm_rows = self.s._q(
+            "SELECT COALESCE(SUM(cost_usd), 0.0) AS total FROM llm_usage_ledger"
+            " WHERE company_id = ? AND key_source = 'platform' AND created_at >= ?",
+            (company_id, since),
+        )
+        llm_usd = float(llm_rows[0]["total"])
+
         own = (
             frozenset(self.s.routes(company_id))
             if platform.byo_on(self.s, company_id)
             else frozenset()
         )
+        if "stt" in own:
+            return llm_usd
+
         routing = apply_overrides(
             self.seed.routing, self.seed.catalog, platform.effective_routes(self.s, company_id)
         )
+        stt_price = self.table.for_route(self.seed.catalog, routing.stages.get("stt"))
+        tracks = self.table.usage.get("stt_tracks", 1)
         rows = self.s._q(
-            "SELECT duration_s, ai_cards FROM usage WHERE company_id = ? AND started_at >= ?"
+            "SELECT duration_s FROM usage WHERE company_id = ? AND started_at >= ?"
             " AND source != 'practice'",
-            (company_id, month_start(t)),
+            (company_id, since),
         )
-        return sum(
-            call_cost(
-                self.table,
-                self.seed.catalog,
-                routing,
-                duration_s=int(r["duration_s"]),
-                ai_cards=int(r["ai_cards"]),
-                skip=own,
-            )
-            for r in rows
+        stt_usd = sum(
+            audio_cost(stt_price, int(r["duration_s"]) / 3600 * tracks) or 0.0 for r in rows
         )
+        return llm_usd + stt_usd
 
     def cap(self, company_id: str) -> float | None:
         rows = self.s._q("SELECT cap_usd FROM spend_caps WHERE company_id = ?", (company_id,))

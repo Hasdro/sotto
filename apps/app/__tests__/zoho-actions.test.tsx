@@ -47,6 +47,7 @@ jest.mock("../lib/cloud", () => {
   return {
     CloudError,
     cloudApi: jest.fn(() => new Promise(() => {})),
+    cloudOrigin: () => "https://srv.test",
     refreshFeatures: jest.fn(),
     saveCallLog: jest.fn(),
   };

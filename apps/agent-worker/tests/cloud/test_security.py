@@ -21,19 +21,20 @@ def _login(client: TestClient, email: str, password: str = PASSWORD, dev: str = 
     )
 
 
-def test_h1_devices_get_only_the_model_keys_their_calls_use(
+def test_h1_devices_get_no_vendor_keys_at_all(
     client: TestClient, sign_up: SignUp, store: CloudStore
 ) -> None:
     s = sign_up()
     for env in ("GROQ_API_KEY", "OPENAI_API_KEY", "ASSEMBLYAI_API_KEY"):
         own_key(store, s, env, env.lower() + "-" + "v" * 12)
-    keys = client.get("/api/v1/bundle", headers=s["auth"]).json()["keys"]
-    assert set(keys) == {"GROQ_API_KEY"}  # routes use Groq (+ Gemini, not set); never STT keys
-    status = client.get("/api/v1/bundle", headers=s["auth"]).json()["key_status"]
+    raw = client.get("/api/v1/bundle", headers=s["auth"])
+    assert raw.json()["keys"] == {}  # SEC-01: model calls go through the server proxy
+    assert "-vvvvvvvvvvvv" not in raw.text
+    status = raw.json()["key_status"]
     assert "ASSEMBLYAI_API_KEY" in status  # the app still knows speech is set up
     assert client.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 200
     actions = [a["action"] for a in store.owner_audit(s["company"]["id"])]
-    assert "keys.delivered" in actions
+    assert "keys.delivered" not in actions  # nothing was delivered
 
 
 def test_m2_re_enabling_a_user_needs_a_free_seat(client: TestClient, sign_up: SignUp) -> None:

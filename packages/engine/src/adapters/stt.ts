@@ -66,8 +66,45 @@ function concat(chunks: ArrayBuffer[]): ArrayBuffer {
   return out.buffer;
 }
 
+const URL_IN_TEXT_RE = /\b(?:wss?|https?):\/\/[^\s'"`<>)\]]+/gi;
+const BARE_QUERY_SECRET_RE =
+  /(?<=\S)\?[^\s'"`<>)\]]*(?:token|jwt)=[^\s'"`<>)\]]*(?:#[^\s'"`<>)\]]*)?/gi;
+
+function stripUrlQueryAndHash(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.origin && parsed.origin !== "null") {
+      return `${parsed.origin}${parsed.pathname}`;
+    }
+  } catch {
+    /* fall through to string strip */
+  }
+  return rawUrl.replace(/[?#].*$/, "");
+}
+
+function sanitizeSttText(message: string): string {
+  return message.replace(URL_IN_TEXT_RE, stripUrlQueryAndHash).replace(BARE_QUERY_SECRET_RE, "");
+}
+
+function socketErrorMessage(ev: unknown): string {
+  if (ev instanceof Error && ev.message) return ev.message;
+  if (ev && typeof ev === "object") {
+    const obj = ev as { message?: unknown; error?: unknown };
+    if (obj.error instanceof Error && obj.error.message) return obj.error.message;
+    if (typeof obj.error === "string" && obj.error) return obj.error;
+    if (typeof obj.message === "string" && obj.message) return obj.message;
+  }
+  return "connection error";
+}
+
 function vendorUrl(route: SttRoute): URL {
-  const url = new URL(route.base_url ?? (DEFAULT_URL[route.provider] as string));
+  let url: URL;
+  try {
+    url = new URL(route.base_url ?? (DEFAULT_URL[route.provider] as string));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "invalid speech URL";
+    throw new Error(`${route.provider}: ${sanitizeSttText(msg)}`);
+  }
   const hosts = ALLOWED_HOSTS[route.provider] ?? [];
   if (url.protocol !== "wss:" || !hosts.includes(url.hostname)) {
     throw new Error(`${route.provider}: speech must go to ${hosts.join(" or ")} over wss`);
@@ -83,7 +120,17 @@ export async function openStt(
 ): Promise<SttStream> {
   if (!(route.provider in DEFAULT_URL)) throw new Error(`no client STT for ${route.provider}`);
   const url = vendorUrl(route);
-  const { token, param } = await tokens(route.provider);
+  let sttToken: SttToken;
+  try {
+    sttToken = await tokens(route.provider);
+  } catch (err) {
+    if (err instanceof Error) {
+      const clean = sanitizeSttText(err.message);
+      if (clean !== err.message) throw new Error(clean);
+    }
+    throw err;
+  }
+  const { token, param } = sttToken;
   const isAai = route.provider === "assemblyai";
   if (isAai) {
     url.searchParams.set("sample_rate", "16000");
@@ -93,7 +140,13 @@ export async function openStt(
   }
   url.searchParams.set(param, token);
 
-  const ws = socketFactory(url.toString());
+  let ws: SocketLike;
+  try {
+    ws = socketFactory(url.toString());
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    throw new Error(sanitizeSttText(raw));
+  }
   ws.binaryType = "arraybuffer";
   let ready = isAai; // Speechmatics: audio only after RecognitionStarted
   let opened = false;
@@ -110,7 +163,7 @@ export async function openStt(
   const fail = (message: string) => {
     if (failed || ending) return;
     failed = true;
-    handlers.onError(new Error(`speech-to-text ${route.provider}: ${message}`));
+    handlers.onError(new Error(`speech-to-text ${route.provider}: ${sanitizeSttText(message)}`));
     finished();
   };
   const sendAudio = (chunk: ArrayBuffer) => {
@@ -147,7 +200,7 @@ export async function openStt(
       }
     }
   };
-  ws.onerror = () => fail("connection error");
+  ws.onerror = (ev) => fail(socketErrorMessage(ev));
   ws.onclose = (ev) => {
     if (!ending && !failed) fail(`closed (${ev.code ?? "?"}${ev.reason ? ` ${ev.reason}` : ""})`);
     finished();

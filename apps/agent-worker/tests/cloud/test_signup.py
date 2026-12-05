@@ -175,7 +175,9 @@ def test_platform_keys_reach_a_signup_only_after_the_owner_approves(
     r = app.post(f"/api/owner/signups/{item['id']}/approve", json={}, headers=H)
     assert r.status_code == 200
     assert r.json()["signups"][0]["approved_at"] is not None
-    assert app.get("/api/v1/bundle", headers=auth).json()["keys"] == {"GROQ_API_KEY": groq}
+    approved = app.get("/api/v1/bundle", headers=auth).json()
+    assert approved["keys"] == {}  # SEC-01: approval opens the proxy, never a key on the device
+    assert "GROQ_API_KEY" in approved["key_status"]
 
 
 def test_requests_without_the_secret_do_not_use_up_the_signup_budget(app: TestClient) -> None:
@@ -257,7 +259,9 @@ def test_self_signup_withholds_platform_keys_and_stt_until_owner_approves(
     assert approve_res.status_code == 200
     assert approve_res.json()["signups"][0]["approved_at"] is not None
 
-    assert c.get("/api/v1/bundle", headers=auth).json()["keys"] == {"GROQ_API_KEY": groq}
+    approved = c.get("/api/v1/bundle", headers=auth).json()
+    assert approved["keys"] == {}
+    assert "GROQ_API_KEY" in approved["key_status"]
     stt_ok = c.post("/api/v1/stt-token/assemblyai", headers=auth)
     assert stt_ok.status_code == 200
     assert stt_ok.json()["token"] == "tmp-" + "assemblyai"
@@ -303,9 +307,9 @@ def test_sign_up_fixture_supports_unapproved_flag(
     )
 
     approved_co = sign_up("Approved Co", "ok@approved.test")
-    assert client.get("/api/v1/bundle", headers=approved_co["auth"]).json()["keys"] == {
-        "GROQ_API_KEY": groq
-    }
+    ok = client.get("/api/v1/bundle", headers=approved_co["auth"]).json()
+    assert ok["keys"] == {}
+    assert "GROQ_API_KEY" in ok["key_status"]
 
     pending_co = sign_up("Pending Co", "wait@pending.test", approved=False)
     b = client.get("/api/v1/bundle", headers=pending_co["auth"]).json()

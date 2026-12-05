@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from starlette.testclient import TestClient
 
 from sotto_worker.cloud.bundle import Seed
@@ -12,6 +13,7 @@ from sotto_worker.cloud.owner import platform
 from sotto_worker.cloud.store import CloudStore
 from tests.cloud.byo import own_key
 from tests.cloud.conftest import ORIGIN, SignUp
+from tests.cloud.llm_mock import Upstream, proxy_client, stream_stage
 
 H = {"origin": ORIGIN}
 PLAT_GROQ = "gsk_plat_" + "p" * 24
@@ -19,8 +21,29 @@ PLAT_GEMINI = "gm_plat_" + "g" * 24
 COMP_GEMINI = "gm_comp_" + "c" * 24
 
 
+@pytest.fixture
+def upstream() -> Upstream:
+    return Upstream()
+
+
+@pytest.fixture
+def client(store: CloudStore, seed: Seed, upstream: Upstream) -> TestClient:
+    return proxy_client(store, seed, upstream)
+
+
+def _suggest_key(owner: TestClient, s: dict[str, Any], upstream: Upstream) -> str:
+    """The vendor key the proxy used for a live `suggest` request of this company."""
+    auth = s["auth"]
+    assert (
+        owner.post("/api/v1/calls/start", json={"call_id": "k1"}, headers=auth).status_code == 200
+    )
+    r = stream_stage(owner, auth, "suggest", call_id="k1")
+    assert r.status_code == 200, r.text
+    return upstream.last_auth().removeprefix("Bearer ")
+
+
 def test_decoupled_company_routing_uses_agn_key_unless_byo_has_own_key(
-    owner: TestClient, store: CloudStore, sign_up: SignUp
+    owner: TestClient, store: CloudStore, sign_up: SignUp, upstream: Upstream
 ) -> None:
     s = sign_up("RouteCo", "admin@routeco.test")
     cid = s["company"]["id"]
@@ -52,7 +75,8 @@ def test_decoupled_company_routing_uses_agn_key_unless_byo_has_own_key(
 
     b1 = owner.get("/api/v1/bundle", headers=s["auth"]).json()
     assert b1["stages"]["suggest"]["vendor"] == "gemini"
-    assert b1["keys"]["GEMINI_API_KEY"] == PLAT_GEMINI
+    assert b1["keys"] == {}
+    assert _suggest_key(owner, s, upstream) == PLAT_GEMINI
 
     # Turn BYO on WITHOUT a company GEMINI key -> still falls back to AGN platform key.
     assert (
@@ -60,7 +84,8 @@ def test_decoupled_company_routing_uses_agn_key_unless_byo_has_own_key(
         == 200
     )
     b2 = owner.get("/api/v1/bundle", headers=s["auth"]).json()
-    assert b2["keys"]["GEMINI_API_KEY"] == PLAT_GEMINI
+    assert b2["keys"] == {}
+    assert _suggest_key(owner, s, upstream) == PLAT_GEMINI
     routes_byo_no_key = owner.get(f"/api/owner/companies/{cid}/routes").json()
     assert (
         next(st for st in routes_byo_no_key["stages"] if st["id"] == "suggest")["key_source"][
@@ -72,7 +97,8 @@ def test_decoupled_company_routing_uses_agn_key_unless_byo_has_own_key(
     # Save company GEMINI key while BYO is on -> company key wins cleanly.
     own_key(store, s, "GEMINI_API_KEY", COMP_GEMINI)
     b3 = owner.get("/api/v1/bundle", headers=s["auth"]).json()
-    assert b3["keys"]["GEMINI_API_KEY"] == COMP_GEMINI
+    assert b3["keys"] == {}
+    assert _suggest_key(owner, s, upstream) == COMP_GEMINI
     routes_byo_with_key = owner.get(f"/api/owner/companies/{cid}/routes").json()
     assert (
         next(st for st in routes_byo_with_key["stages"] if st["id"] == "suggest")["key_source"][

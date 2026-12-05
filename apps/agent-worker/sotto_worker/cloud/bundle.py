@@ -1,7 +1,8 @@
 """The call bundle (D-022): everything a client app needs to run calls on its own device — company
 profile and settings, the stage routes (seed + the admin's choices), the prompts, the company's
-own playbook and, while the plan allows calls, the provider keys. Real accounts never get the demo
-company's sample playbook or scripted calls (D-024); only the demo fixture asks for them.
+own playbook; no provider keys since the LLM proxy (SEC-01): `keys` is empty. Real accounts never
+get the demo company's sample playbook or scripted calls (D-024); only the demo fixture asks
+for them.
 
 Built from the same seed files the Python worker uses, so both engines share one source."""
 
@@ -126,6 +127,7 @@ def build_bundle(
     dna: Mapping[str, Any] | None = None,
     engine_config: Mapping[str, Any] | None = None,
     company_addendum: Mapping[str, str] | None = None,
+    llm_proxy: bool = False,
 ) -> dict[str, Any]:
     """`routes` are the effective choices (AGN's platform routes, plus the company's own under
     BYO). `prompts`: the effective prompt versions (DD-2); `demoted`: vendors demoted for
@@ -270,5 +272,6 @@ def build_bundle(
         "scenarios": seed.scenarios if samples else [],
         "practice": seed.practice,
         "keys": keys,
+        **({"llm_proxy": True} if llm_proxy else {}),
         **({"local_model": local_model} if local_model is not None else {}),
     }

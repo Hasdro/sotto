@@ -27,6 +27,7 @@ import { Platform, StyleSheet, View } from "react-native";
 import { useFeature } from "../../components/FeatureGate";
 import { cloudApi } from "../../lib/cloud";
 import { deviceCall, setAfterCallItem } from "../../lib/deviceHistory";
+import { makeProxyFactory } from "../../lib/llmProxy";
 import { useI18n } from "../../lib/locale";
 import { useCloud } from "../../lib/useCloud";
 import { type CallContact, useAttachedFor } from "../crm/attached";
@@ -112,7 +113,7 @@ export function FollowUp({
     setPhase("drafting");
     const fetchFn =
       Platform.OS === "web" ? undefined : (require("expo/fetch") as { fetch: typeof fetch }).fetch;
-    const runtime = buildRuntime(bundle, undefined, fetchFn);
+    const runtime = buildRuntime(bundle, undefined, fetchFn, makeProxyFactory({ fetchFn }));
     void draftFollowUp({
       router: runtime.router,
       prompt: bundle.prompts.followup,

@@ -65,7 +65,7 @@ def test_company_b_cannot_read_or_change_company_a(
     hb = b["auth"]
 
     bundle = client.get("/api/v1/bundle", headers=hb).json()
-    assert bundle["keys"] in ({}, None)
+    assert bundle["keys"] == {}
     # Round 2 (D-079): the bundle never names models or key sources.
     assert bundle["overrides"] == []
     assert "key_source" not in bundle
@@ -116,9 +116,9 @@ def test_company_b_cannot_read_or_change_company_a(
     )
     assert client.get("/api/v1/escalations", headers=ha).json()["items"][0]["status"] == "open"
     assert client.get("/api/v1/me", headers=ha).status_code == 200  # A's device still signed in
-    assert client.get("/api/v1/bundle", headers=ha).json()["keys"] == {
-        "GROQ_API_KEY": "gsk_" + "a" * 24
-    }
+    a_bundle = client.get("/api/v1/bundle", headers=ha)
+    assert a_bundle.json()["keys"] == {}  # not even A's own key travels (SEC-01)
+    assert "gsk_" + "a" * 24 not in a_bundle.text
 
 
 def test_company_dna_and_engine_overrides_are_tenant_isolated(

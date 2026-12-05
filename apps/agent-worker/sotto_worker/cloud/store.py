@@ -23,7 +23,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from sotto_worker.cloud import auth, features
 from sotto_worker.cloud.passwords import (
@@ -240,6 +240,13 @@ CREATE TABLE IF NOT EXISTS call_starts (
   user_id TEXT NOT NULL,
   started_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS stt_token_mints (
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  call_id TEXT,
+  minted_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stt_token_mints_user ON stt_token_mints(company_id, user_id, minted_at);
 CREATE TABLE IF NOT EXISTS company_keys (
   company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
   key_env TEXT NOT NULL,
@@ -641,6 +648,9 @@ CALL_SOURCES = frozenset(
         *("slack", "telegram", "discord", "softphone", "browser", "computer", "mic", "practice"),
     }
 )
+
+
+STT_MINT_GRACE_MS = 120_000  # a token is minted a little before the call is registered
 
 
 class CloudStore:
@@ -1466,17 +1476,26 @@ class CloudStore:
     ) -> str | None:
         """The key a server-side use (a short-lived STT token) takes for this company.
         `platform_withheld` (ZC-12 spend cap reached) leaves only the company's own BYO key."""
+        found = self.effective_key_source(who, key_env, platform_withheld=platform_withheld)
+        return None if found is None else found[0]
+
+    def effective_key_source(
+        self, who: Principal, key_env: str, *, platform_withheld: bool = False
+    ) -> tuple[str, Literal["platform", "company"]] | None:
+        """`effective_key` plus whose key it is, for the spend ledger (BYO is the company's own
+        spend, AGN's platform key is AGN's)."""
         from sotto_worker.cloud.owner import platform
 
         if who.company_id is not None and platform.byo_on(self, who.company):
             own = self.stored_key(who, key_env)
             if own:
-                return own
+                return own, "company"
         if platform_withheld:
             return None
         if who.company_id is not None and platform.pending_signup(self, who.company):
             return None
-        return platform.platform_key(self, key_env)
+        shared = platform.platform_key(self, key_env)
+        return None if not shared else (shared, "platform")
 
     def keys_for_call(
         self,
@@ -1886,6 +1905,33 @@ class CloudStore:
                 (f"{who.company}:{call_id}", who.company, who.user_id, now_ms()),
             )
 
+    def call_started_by(self, who: Principal, call_id: str) -> bool:
+        """True when this person registered `call_id` through `start_call` (the proxy's gate for
+        live stages: a foreign or unknown id is "no such call")."""
+        rows = self._q(
+            "SELECT 1 FROM call_starts WHERE id = ? AND company_id = ? AND user_id = ?",
+            (f"{who.company}:{call_id}", who.company, who.user_id),
+        )
+        return bool(rows)
+
+    def record_stt_mint(self, who: Principal, call_id: str | None = None) -> None:
+        """A short-lived STT token was handed out: proof that audio was sent to the vendor."""
+        with self._tx() as db:
+            db.execute(
+                "INSERT INTO stt_token_mints(company_id, user_id, call_id, minted_at)"
+                " VALUES (?,?,?,?)",
+                (who.company, who.user_id, call_id, now_ms()),
+            )
+
+    def _stt_minted_since(self, who: Principal, since_ms: int) -> bool:
+        return bool(
+            self._q(
+                "SELECT 1 FROM stt_token_mints WHERE company_id = ? AND user_id = ?"
+                " AND minted_at >= ? LIMIT 1",
+                (who.company, who.user_id, since_ms),
+            )
+        )
+
     @staticmethod
     def _clean_contact(raw: object) -> dict[str, str] | None:
         if raw is None:
@@ -1924,10 +1970,20 @@ class CloudStore:
         source = str(data.get("source") or "computer")
         usage_id = f"{who.company}:{call_id}"  # one company's ids can never shadow another's
         duration = num("duration_s", 6 * 3600) or 0
-        began = self._q("SELECT started_at FROM call_starts WHERE id = ?", (usage_id,))
+        began = self._q(
+            "SELECT started_at FROM call_starts WHERE id = ? AND user_id = ?",
+            (usage_id, who.user_id),
+        )
         if began:
             started = int(began[0]["started_at"])
-            duration = min(duration, max(0, (t - started) // 1000) + 30)
+            observed = max(0, (t - started) // 1000)
+            duration = min(duration, observed + 30)
+            # Speech-to-text ran for this person since the call began: the minutes cannot fall
+            # below the server's own span (a report of 0 must not erase the cost).
+            if self._stt_minted_since(who, started - STT_MINT_GRACE_MS):
+                duration = max(duration, min(observed, 6 * 3600))
+            if source == "practice" and not call_id.startswith("practice-"):
+                source = "computer"  # a live call the server registered is never practice
         contact = self._clean_contact(data.get("contact"))
         call_title = _clean(data.get("title"), "title", 200, required=False) or None
         row = (
