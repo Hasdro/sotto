@@ -71,6 +71,22 @@ class PriceTable:
         vendor = vendor_of(catalog, route)
         return self.prices.get((vendor, route.model)) if vendor else None
 
+    def token_cost(
+        self,
+        provider: str,
+        model: str,
+        input_tokens: float,
+        output_tokens: float,
+    ) -> float:
+        """Compute USD token cost for `(provider, model)` or return 0.0 when unpriced."""
+        price = self.prices.get((provider, model))
+        if price is None and provider == "openai_compatible":
+            matches = [p for (_v, m), p in self.prices.items() if m == model]
+            if len(matches) == 1:
+                price = matches[0]
+        cost = token_cost(price, input_tokens, output_tokens)
+        return 0.0 if cost is None else cost
+
 
 def max_tokens(route: StageRoute | None, default: int = 300) -> int:
     value = (route.settings if route else {}).get("max_tokens")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import re
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from sotto_worker.adapters.coach.base import TTSAdapter
@@ -12,6 +13,9 @@ from sotto_worker.adapters.llm.fake import FakeLLM
 from sotto_worker.clock import Clock
 from sotto_worker.contracts import LLMAdapter, LLMRequest, STTAdapter
 from sotto_worker.router import RoutingConfig, StageRoute
+
+if TYPE_CHECKING:
+    import httpx2
 
 API_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
 PROVIDER_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
@@ -22,6 +26,7 @@ COMPATIBLE_KEY_HOSTS = {
     "GEMINI_API_KEY": "generativelanguage.googleapis.com",
     "OPENROUTER_API_KEY": "openrouter.ai",
     "DEEPSEEK_API_KEY": "api.deepseek.com",
+    "CEREBRAS_API_KEY": "api.cerebras.ai",
 }
 
 
@@ -364,7 +369,13 @@ def preload_adapters(config: RoutingConfig) -> None:
         importlib.import_module(module)
 
 
-def make_llm(route: StageRoute, *, clock: Clock, env: Mapping[str, str]) -> LLMAdapter:
+def make_llm(
+    route: StageRoute,
+    *,
+    clock: Clock,
+    env: Mapping[str, str],
+    http_client: httpx2.AsyncClient | None = None,
+) -> LLMAdapter:
     if route.provider == "fake":
         return FakeLLM(
             clock=clock, model=route.model, text=demo_fake_text, first_token_ms=350, chunk_ms=45
@@ -374,7 +385,11 @@ def make_llm(route: StageRoute, *, clock: Clock, env: Mapping[str, str]) -> LLMA
 
         if route.base_url:
             _check_host(API_KEY_ENV["anthropic"], PROVIDER_HOSTS["anthropic"], route.base_url)
-        return AnthropicLLM(model=route.model, api_key=_key(API_KEY_ENV["anthropic"], env))
+        return AnthropicLLM(
+            model=route.model,
+            api_key=_key(API_KEY_ENV["anthropic"], env),
+            http_client=http_client,
+        )
     if route.provider in ("openai", "openai_compatible"):
         from sotto_worker.adapters.llm.openai import OpenAILLM
 
@@ -386,7 +401,11 @@ def make_llm(route: StageRoute, *, clock: Clock, env: Mapping[str, str]) -> LLMA
             # None: local or self-hosted endpoint without auth (Ollama, vLLM, …)
             key = platform_key(route, env) or "unused"
         return OpenAILLM(
-            model=route.model, api_key=key, base_url=route.base_url, provider=route.provider
+            model=route.model,
+            api_key=key,
+            base_url=route.base_url,
+            provider=route.provider,
+            http_client=http_client,
         )
     raise ValueError(f"unknown provider {route.provider!r}")
 
