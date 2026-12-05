@@ -9,7 +9,7 @@ import {
   type ProxyAdapterFactory,
   ProxyLLMAdapter,
 } from "@sotto/engine";
-import { authHeaders, cloudOrigin } from "./cloud";
+import { authHeaders, cloudOrigin, isWebCookieSession } from "./cloud";
 
 export type ProxyFactoryOpts = {
   /** The running call's id, read on every request (the router keeps one adapter per stage). */
@@ -34,14 +34,17 @@ class BoundProxyAdapter implements LLMAdapter {
 
   private inner(): ProxyLLMAdapter {
     const { ready, fetchFn } = this.opts;
+    const cookie = typeof isWebCookieSession === "function" && isWebCookieSession();
     return new ProxyLLMAdapter({
       url: this.url,
       stage: this.stage,
       callId: this.opts.callId?.(),
       fetchFn,
+      credentials: cookie ? "include" : "omit",
       headers: async () => {
         if (ready) await ready();
-        return authHeaders();
+        const headers = await authHeaders();
+        return cookie ? { ...headers, "x-sotto-transport": "cookie" } : headers;
       },
     });
   }
