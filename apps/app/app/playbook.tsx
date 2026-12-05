@@ -12,6 +12,7 @@ import {
   Panel,
   Screen,
   space,
+  Tabs,
   Text,
   TextField,
   useTheme,
@@ -37,7 +38,8 @@ const PLAYBOOK_GUIDE: readonly Step[] = [
 
 import { BootstrapPanel } from "../features/bootstrap/BootstrapPanel";
 import { MAX_ANSWER_WORDS, wordCount } from "../features/escalations/flow";
-import { useEscalations } from "../features/escalations/store";
+import { useEscalations, useOpenCount } from "../features/escalations/store";
+import { OpenQuestions } from "../features/inbox/OpenQuestions";
 import { type PlaybookEntry, searchPlaybook } from "../features/playbook/mock";
 import { Suggestions } from "../features/playbook/Suggestions";
 import { type EntryInput, parseTags, useServerPlaybook } from "../features/playbook/server";
@@ -45,8 +47,9 @@ import { cloudActive, cloudState, sampleDataAllowed } from "../lib/cloud";
 import { formatDate } from "../lib/format";
 import type { StringKey } from "../lib/i18n";
 import { useI18n } from "../lib/locale";
-import { useRole } from "../lib/role";
+import { ROLE_AREAS, useRole } from "../lib/role";
 import { ApiError } from "../lib/server";
+import { useTabParam } from "../lib/useTabParam";
 
 function signedInBundle() {
   const s = cloudState();
@@ -59,19 +62,20 @@ const SOURCE_LABEL: Record<NonNullable<PlaybookEntry["source"]>, StringKey> = {
   custom: "playbook.source.custom",
 };
 
+type PlaybookTab = "answers" | "questions";
+
+/**
+ * UX2-09 (D-144): Answers | Open questions (the old Inbox, with its count). Agents read the
+ * answers only and never see the questions tab (draft D-050).
+ */
 export default function PlaybookScreen() {
-  const { t, locale } = useI18n();
-  const { color } = useTheme();
+  const { t } = useI18n();
   const { role } = useRole();
-  const [query, setQuery] = useState("");
   const { playbookHelpSeen } = usePrefs();
-  const samples = useEscalations().playbook;
-  const server = useServerPlaybook();
-  const playbook = server.entries ?? (sampleDataAllowed() ? samples : []);
-  const nothingYet = playbook.length === 0;
-  const canEdit = server.entries !== null && role !== "agent";
-  const [editing, setEditing] = useState<string | "new" | null>(null);
-  const results = useMemo(() => searchPlaybook(playbook, query), [playbook, query]);
+  const openCount = useOpenCount();
+  const questions = ROLE_AREAS[role].includes("/inbox");
+  const tabs: readonly PlaybookTab[] = questions ? ["answers", "questions"] : ["answers"];
+  const [tab, setTab] = useTabParam(tabs, "answers");
   return (
     <Screen scroll maxWidth={layout.readableMaxWidth + 160} testID="playbook" style={styles.page}>
       <PageHeader
@@ -94,6 +98,49 @@ export default function PlaybookScreen() {
           onClose={() => setPrefs({ playbookHelpSeen: true })}
         />
       )}
+      {questions ? (
+        <View style={styles.tabs}>
+          <Tabs
+            accessibilityLabel={t("playbook.tabs")}
+            value={tab}
+            onChange={setTab}
+            testID="playbook-tabs"
+            tabs={[
+              {
+                value: "answers",
+                label: t("playbook.tab.answers"),
+                testID: "playbook-tab-answers",
+              },
+              {
+                value: "questions",
+                label: t("playbook.tab.questions"),
+                count: openCount,
+                testID: "playbook-tab-questions",
+              },
+            ]}
+          />
+        </View>
+      ) : null}
+      {tab === "questions" ? <OpenQuestions /> : <Answers />}
+    </Screen>
+  );
+}
+
+/** Playbook › Answers: search, and for managers and admins on a server, add, edit and remove. */
+function Answers() {
+  const { t, locale } = useI18n();
+  const { color } = useTheme();
+  const { role } = useRole();
+  const [query, setQuery] = useState("");
+  const samples = useEscalations().playbook;
+  const server = useServerPlaybook();
+  const playbook = server.entries ?? (sampleDataAllowed() ? samples : []);
+  const nothingYet = playbook.length === 0;
+  const canEdit = server.entries !== null && role !== "agent";
+  const [editing, setEditing] = useState<string | "new" | null>(null);
+  const results = useMemo(() => searchPlaybook(playbook, query), [playbook, query]);
+  return (
+    <View>
       <View style={styles.search}>
         <TextField
           accessibilityLabel={t("playbook.search")}
@@ -186,7 +233,7 @@ export default function PlaybookScreen() {
           ))}
         </Panel>
       )}
-    </Screen>
+    </View>
   );
 }
 
@@ -324,6 +371,7 @@ function EntryForm({
 
 const styles = StyleSheet.create({
   page: { paddingTop: space.xl },
+  tabs: { marginBottom: space.lg },
   search: { gap: space.sm, marginBottom: space.lg },
   searchRow: {
     flexDirection: "row",

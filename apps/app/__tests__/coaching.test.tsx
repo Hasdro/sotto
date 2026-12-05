@@ -2,7 +2,7 @@
  * weekly email is opt-in with a preview (managers and admins only). */
 import { UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
-import CoachingScreen from "../app/coaching";
+import { CoachingView } from "../features/coaching/CoachingView";
 import { LocaleProvider } from "../lib/locale";
 
 const mockApi = jest.fn();
@@ -35,7 +35,7 @@ const wrap = (locale: "en" | "ar" = "en") =>
   render(
     <LocaleProvider initial={locale}>
       <UIProvider direction={locale === "ar" ? "rtl" : "ltr"}>
-        <CoachingScreen />
+        <CoachingView />
       </UIProvider>
     </LocaleProvider>,
   );
@@ -137,6 +137,21 @@ describe("Coaching", () => {
     expect(await screen.findByTestId("coach-counts-u1")).toHaveTextContent(
       "4 calls · 6 cards rated · 2 not helpful",
     );
+  });
+
+  it("says when coaching fills in instead of a blank tab (UX2-08)", async () => {
+    mockRole = "manager";
+    mockApi.mockImplementation(async (path: string) =>
+      path.startsWith("/api/v1/coaching?")
+        ? { scope: "team", days: 30, ranking: false, people: [], objections: {}, learned: [] }
+        : { weekly: false, last_sent_at: null },
+    );
+    await wrap();
+    expect(await screen.findByTestId("coaching-empty")).toHaveTextContent(
+      /Coaching appears after 3 reviewed calls/,
+    );
+    expect(screen.queryByTestId("coaching-no-ranking")).toBeNull();
+    expect(screen.getByTestId("coaching-weekly")).toBeOnTheScreen(); // the email opt-in stays
   });
 
   it("works in Arabic", async () => {

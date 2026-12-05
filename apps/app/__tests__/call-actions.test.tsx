@@ -8,6 +8,7 @@ import { CallView } from "../app/call";
 import { CardStack } from "../features/call/components/CardStack";
 import { initialSessionState, type SessionState, sessionReducer } from "../features/call/session";
 import type { CallSession } from "../features/call/useCallSession";
+import { setPrefs } from "../lib/prefs";
 
 jest.mock("../lib/responsive", () => ({ useIsWide: jest.fn(() => true) }));
 jest.mock("../features/call/devGate", () => ({ demoEnabled: jest.fn(() => true) }));
@@ -91,11 +92,14 @@ describe("live call actions (PROD-002)", () => {
     });
     setUA("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Electron/39");
     writeText.mockClear();
+    // UX2-01: the mini window is opt-in; these tests cover the person who turned it on.
+    setPrefs({ miniWindow: true });
   });
   afterEach(() => {
     (globalThis as { sottoDesktop?: unknown }).sottoDesktop = undefined;
     restoreNavigator();
     jest.restoreAllMocks();
+    setPrefs({ miniWindow: false });
   });
 
   it("Copy puts the card's sentence (without the WHY insight) on the clipboard", async () => {

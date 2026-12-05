@@ -9,8 +9,10 @@ export type Prefs = {
   theme: "system" | "light" | "dark";
   sounds: boolean;
   autoPickup: boolean;
-  /** Desktop: open the floating mini window when a call starts (owner, 22 Oct). */
+  /** Desktop: open the floating mini window when a call starts (owner, 22 Oct); opt-in (UX2-01). */
   miniWindow: boolean;
+  /** UX2-01: the one-time migration that turned the old `miniWindow: true` default off has run. */
+  miniWindowOptInV2: boolean;
   record: boolean;
   micId: string | null;
   tutorialDone: boolean;
@@ -32,7 +34,8 @@ export const DEFAULT_PREFS: Prefs = {
   theme: "system",
   sounds: true,
   autoPickup: true,
-  miniWindow: true,
+  miniWindow: false,
+  miniWindowOptInV2: true,
   record: true,
   micId: null,
   tutorialDone: false,
@@ -51,7 +54,23 @@ const listeners = new Set<() => void>();
 function read(): Prefs {
   try {
     const raw = globalThis.localStorage?.getItem(KEY);
-    return raw ? { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<Prefs>) } : DEFAULT_PREFS;
+    if (!raw) return DEFAULT_PREFS;
+    const saved = JSON.parse(raw) as Partial<Prefs>;
+    if (saved.miniWindowOptInV2) return { ...DEFAULT_PREFS, ...saved };
+    // UX2-01: prefs saved before the mini window became opt-in still carry the old default
+    // (on). Turn it off once and remember that, so a later "on" from Settings stays on.
+    const migrated: Prefs = {
+      ...DEFAULT_PREFS,
+      ...saved,
+      miniWindow: false,
+      miniWindowOptInV2: true,
+    };
+    try {
+      globalThis.localStorage?.setItem(KEY, JSON.stringify(migrated));
+    } catch {
+      /* storage blocked: the migration applies for this visit */
+    }
+    return migrated;
   } catch {
     return DEFAULT_PREFS;
   }

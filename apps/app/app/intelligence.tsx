@@ -1,11 +1,6 @@
-import { FeatureGate } from "../components/FeatureGate";
-import { IntelligenceDashboard } from "../features/intelligence/IntelligenceDashboard";
+import { Redirect } from "expo-router";
 
-/** Manager and admin view of aggregated team-wide call intelligence (Slice 7). */
-export default function IntelligenceScreen() {
-  return (
-    <FeatureGate feature="company_intelligence">
-      <IntelligenceDashboard />
-    </FeatureGate>
-  );
+/** UX2-07 (D-144): Company Intelligence is the Insights › Patterns tab; old links and bookmarks keep working. */
+export default function OldIntelligenceRoute() {
+  return <Redirect href="/reports?tab=patterns" />;
 }

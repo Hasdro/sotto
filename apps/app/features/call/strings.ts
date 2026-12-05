@@ -48,8 +48,6 @@ const en = {
     "No call app is running. For an in-person or speakerphone call, Sales Shield listens through the microphone; it may hear you too.",
   "start.webBody": "Sales Shield listens through the microphone. It may hear you too.",
   "start.listen": "Start listening",
-  "start.useMic": "Start listening with the microphone instead",
-  "start.useComputer": "Start listening to this computer's sound",
   "start.watching": "Watching for Zoom, Teams, Meet, 3CX, Yeastar and more",
   /** UX-21: desktop permission copy and the button to the exact OS pane. */
   "perm.systemAudioMac":
@@ -167,8 +165,6 @@ const ar: Record<CallTextKey, string> = {
     "لا يوجد تطبيق مكالمات قيد التشغيل. في المكالمة وجهاً لوجه أو عبر مكبّر الصوت، يستمع Sales Shield عبر الميكروفون وقد يسمعك أيضاً.",
   "start.webBody": "يستمع Sales Shield عبر الميكروفون، وقد يسمعك أيضاً.",
   "start.listen": "ابدأ الاستماع",
-  "start.useMic": "ابدأ الاستماع عبر الميكروفون بدلاً من ذلك",
-  "start.useComputer": "ابدأ الاستماع إلى صوت هذا الكمبيوتر",
   "start.watching": "نراقب Zoom وTeams وMeet و3CX وYeastar والمزيد",
   "perm.systemAudioMac":
     "اسمح لـ Sales Shield بتسجيل صوت النظام: إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام. ثم اضغط «استئناف».",

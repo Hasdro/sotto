@@ -41,15 +41,14 @@ describe("Context prep UI & live CallStatePanel wiring", () => {
     resetAttached();
   });
 
-  it("lets agent enter optional 1-line Quick call context and opt-in prior_calls before start without blocking Listen", async () => {
+  it("start screen: no Quick call context field (the Context chat replaces it, UX2-04); prior_calls opt-in still works without blocking Listen", async () => {
     const onStart = jest.fn();
     const ui = await renderEl(
       <ListenStart computer callApp={null} onStart={onStart} onCheck={jest.fn()} />,
     );
 
-    const quickInput = ui.getByTestId("quick-context-input");
-    await fireEvent.changeText(quickInput, "Renewal discount cap 10%");
-    expect(agentNote()).toBe("Renewal discount cap 10%");
+    expect(ui.queryByTestId("quick-context-input")).toBeNull();
+    expect(agentNote()).toBe("");
 
     await fireEvent(ui.getByTestId("prior-calls-toggle"), "valueChange", true);
     expect(priorCallsEnabled()).toBe(true);
@@ -84,13 +83,14 @@ describe("Context prep UI & live CallStatePanel wiring", () => {
     expect(inputs).toEqual([]);
   });
 
-  it("renders pre-call quick context and CallStatePanel cleanly in Arabic dark mode", async () => {
+  it("renders the pre-call start screen cleanly in Arabic dark mode", async () => {
     mockLocale = "ar";
     mockScheme = "dark";
     const ui = await renderEl(
       <ListenStart computer callApp={null} onStart={jest.fn()} onCheck={jest.fn()} />,
     );
-    expect(ui.getByTestId("quick-context-input")).toBeTruthy();
+    expect(ui.queryByTestId("quick-context-input")).toBeNull();
+    expect(ui.getByText("مع من هذه المكالمة؟")).toBeTruthy();
     expect(ui.getByTestId("prior-calls-toggle")).toBeTruthy();
   });
 });

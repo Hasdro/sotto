@@ -9,17 +9,11 @@ describe("role areas (R3)", () => {
     expect(areaOf("/gallery")).toBeNull();
   });
 
-  it("agents get home, calls, history, their own reports and settings only (draft D-050 (backlog))", () => {
-    expect(ROLE_AREAS.agent).toEqual([
-      "/home",
-      "/call",
-      "/history",
-      "/reports",
-      "/coaching",
-      "/settings",
-    ]);
+  it("agents get home, calls, history, the playbook to read and settings only (D-144, draft D-050)", () => {
+    expect(ROLE_AREAS.agent).toEqual(["/home", "/call", "/history", "/playbook", "/settings"]);
     expect(canOpen("agent", "/inbox")).toBe(false);
-    expect(canOpen("agent", "/playbook")).toBe(false);
+    expect(canOpen("agent", "/intelligence")).toBe(false);
+    expect(canOpen("agent", "/playbook")).toBe(true);
     expect(canOpen("agent", "/admin/prompts")).toBe(false);
     expect(canOpen("agent", "/gallery")).toBe(true);
   });

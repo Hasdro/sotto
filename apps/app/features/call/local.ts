@@ -45,6 +45,7 @@ import {
 import { stateOf } from "../flags/catalog";
 import { learnAfterCall } from "../learning/learn";
 import type { Bridge, BridgeHandlers } from "./bridge";
+import { contextChatLog } from "./contextChat";
 import { isPracticeId, practiceRun, practiceScenario, setPracticeRun } from "./practice";
 
 /** Call review is a flagged feature (D-028): when it is not available the transcript never goes
@@ -208,6 +209,7 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
       p95_ms: s.p95_ms,
       source,
       notes: callNotes(true),
+      ...(contextChatLog().length ? { context_chat: contextChatLog() } : {}),
       transcript: transcript.slice(-500),
     });
     // The review runs after the call, on the summary model; the screens show it when it lands.

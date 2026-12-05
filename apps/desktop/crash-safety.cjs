@@ -264,7 +264,7 @@ function attachWindowSafety({
 }
 
 /** Register IPC channels for renderer critical logging, diagnostics export, and recovery state. */
-function registerSafetyIpc({ ipcMain, logger, origin }) {
+function registerSafetyIpc({ ipcMain, logger, origin, isMainSender = () => true }) {
   let recoveryState = null;
   const fromOwn = (event) => {
     const url = event?.senderFrame?.url ?? event?.sender?.getURL?.() ?? "";
@@ -292,8 +292,10 @@ function registerSafetyIpc({ ipcMain, logger, origin }) {
     return true;
   });
 
+  // UX2-02: only the main window may restore a route; the mini window would turn into a
+  // second full app on /call and leave the main window without its recovery state.
   ipcMain.handle("call:take-recovery", (event) => {
-    if (!fromOwn(event)) return null;
+    if (!fromOwn(event) || !isMainSender(event)) return null;
     const out = recoveryState;
     recoveryState = null;
     return out;

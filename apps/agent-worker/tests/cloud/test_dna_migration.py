@@ -279,6 +279,7 @@ def test_client_stages_needed_keys_and_ai_knowledge_withholding(
         "suggest_backup",
         "call_state",
         "context_merge",
+        "context_intake",
         "quality_judge",
         "summary",
     )

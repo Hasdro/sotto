@@ -19,3 +19,8 @@ export function paletteKeys(): string {
   const ua = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? "";
   return /Mac|iPhone|iPad/i.test(ua) ? "⌘K" : "Ctrl K";
 }
+
+/** UX2-07: the keys that open Settings (⌘, on a Mac, Ctrl , elsewhere). */
+export function settingsKeys(): string {
+  return paletteKeys().replace(/K$/, ",");
+}

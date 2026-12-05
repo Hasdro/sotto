@@ -51,7 +51,8 @@ export type IconName =
   | "palette"
   | "target"
   | "bolt"
-  | "external";
+  | "external"
+  | "more";
 
 type Prim =
   | { k: "line"; x1: number; y1: number; x2: number; y2: number; t?: number }
@@ -240,6 +241,12 @@ const ICONS: Record<IconName, Prim[]> = {
   plus: [
     { k: "line", x1: 12, y1: 5, x2: 12, y2: 19 },
     { k: "line", x1: 5, y1: 12, x2: 19, y2: 12 },
+  ],
+  // UX2-10: the overflow "⋯" of a row's secondary actions.
+  more: [
+    { k: "dot", cx: 5.5, cy: 12, r: 1.6 },
+    { k: "dot", cx: 12, cy: 12, r: 1.6 },
+    { k: "dot", cx: 18.5, cy: 12, r: 1.6 },
   ],
   close: [
     { k: "line", x1: 6, y1: 6, x2: 18, y2: 18 },

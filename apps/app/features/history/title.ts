@@ -41,3 +41,15 @@ export function callTitle(
 ): string {
   return isAutoTitle(title) ? t(UNNAMED[dayPart(startedAt)]) : (title ?? "").trim();
 }
+
+/**
+ * UX2-16: a History row is titled by the linked contact (the saved name), else the company,
+ * else the time-of-day title.
+ */
+export function rowTitle(
+  call: { customer: string; company: string; startedAt: number | string },
+  t: (key: StringKey) => string,
+): string {
+  if (!isAutoTitle(call.customer)) return call.customer.trim();
+  return call.company.trim() || callTitle(undefined, call.startedAt, t);
+}

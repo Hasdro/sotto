@@ -54,9 +54,13 @@ describe("start screen (UX-20)", () => {
     await wrap(<ListenStart computer callApp="us.zoom.xos" onStart={onStart} />);
     expect(screen.getByTestId("start-title")).toHaveTextContent("Zoom call detected");
     expect(screen.getAllByRole("button", { name: "Start listening" })).toHaveLength(1);
+    expect(screen.getByTestId("start-source-trigger")).toHaveTextContent("Listening to: Zoom");
     await fireEvent.press(screen.getByTestId("start-call"));
     expect(onStart).toHaveBeenLastCalledWith("computer");
-    await fireEvent.press(screen.getByTestId("source-mic"));
+    // UX2-14: the other source is a choice in the source chip, not a second start button.
+    await fireEvent.press(screen.getByTestId("start-source-trigger"));
+    await fireEvent.press(screen.getByTestId("start-source-mic"));
+    await fireEvent.press(screen.getByTestId("start-call"));
     expect(onStart).toHaveBeenLastCalledWith("mic");
   });
 
@@ -65,13 +69,19 @@ describe("start screen (UX-20)", () => {
     await wrap(<ListenStart computer callApp={null} onStart={onStart} />);
     await fireEvent.press(screen.getByTestId("start-call"));
     expect(onStart).toHaveBeenLastCalledWith("mic");
-    expect(screen.getByTestId("source-computer")).toHaveTextContent(/^Start listening/);
+    expect(screen.getByTestId("start-source-trigger")).toHaveTextContent(
+      "Listening to: Microphone",
+    );
+    await fireEvent.press(screen.getByTestId("start-source-trigger"));
+    await fireEvent.press(screen.getByTestId("start-source-computer"));
+    await fireEvent.press(screen.getByTestId("start-call"));
+    expect(onStart).toHaveBeenLastCalledWith("computer");
     expect(screen.queryByText("Start now")).toBeNull();
     // Practice stays off this screen for real accounts until owner Q15 (D-024, T-038).
     expect(screen.queryByText(/Practice/)).toBeNull();
   });
 
-  it("one primary start; the other source, Test audio and practice are outline buttons (UI-006)", async () => {
+  it("one primary start; Test audio and practice are outline buttons in their own row (UI-006)", async () => {
     await wrap(
       <ListenStart
         computer
@@ -81,7 +91,7 @@ describe("start screen (UX-20)", () => {
         onPractice={() => {}}
       />,
     );
-    for (const id of ["source-computer", "check-audio-open", "practice-open"]) {
+    for (const id of ["check-audio-open", "practice-open"]) {
       expect(screen.getByTestId(id)).toHaveStyle({ borderColor: themes.light.color.borderStrong });
     }
     expect(screen.getByTestId("start-call")).toHaveStyle({
@@ -97,8 +107,10 @@ describe("start screen (UX-20)", () => {
   });
 
   it("speaks Arabic", async () => {
-    await wrap(<ListenStart computer callApp="us.zoom.xos" onStart={() => {}} />, "ar");
+    await wrap(<ListenStart computer callApp={null} onStart={() => {}} />, "ar");
     expect(screen.getByText("ابدأ الاستماع")).toBeOnTheScreen();
+    expect(screen.getByTestId("start-source-trigger")).toHaveTextContent("يستمع إلى: الميكروفون");
+    expect(screen.getByText("ربط المكالمات السابقة محلياً")).toBeOnTheScreen();
   });
 });
 

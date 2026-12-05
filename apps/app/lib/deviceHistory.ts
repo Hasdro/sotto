@@ -43,6 +43,8 @@ export type DeviceCall = {
   source?: CallSource;
   /** What the agent typed during the call (owner, 22 Oct). */
   notes?: string;
+  /** The call's Context chat (UX2-04), read-only in History. */
+  context_chat?: { id: string; role: "assistant" | "user"; text: string }[];
   /** The after-call review (owner, 21 Oct); null when it could not be made. */
   review?: CallReview | null;
   /** What happened to the after-call items (UX-23): saved to Zoho, sent, or skipped. */

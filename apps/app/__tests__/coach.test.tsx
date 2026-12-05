@@ -2,7 +2,7 @@
  * Component & integration tests for Round 4 Agent 3 (Voice Coach UI):
  * - PrepCoachPanel (chat, editable game plan w/ objections, error notice, live attachedGamePlanText)
  * - GamePlanCard (empty hiding + populated render)
- * - ReviewQueueCard (pending badge, snooze 1h/tomorrow/custom, dismiss, morning brief on/off toggle)
+ * - ReviewQueueCard (pending badge, one Review action, ⋯ menu snooze/dismiss, morning brief toggle)
  * - PostCallWizard Step 1 "Talk it through" -> real startReview(callId) -> VoiceReviewModal -> completeReview
  * - AdminCoachScreen (hidden when off_by_platform, localized cap/spend status, transcript toggle)
  */
@@ -261,6 +261,10 @@ describe("Coach UI & E2E wiring (Round 4 Agent 3)", () => {
     await waitFor(() => expect(screen.getByTestId("review-item-rev_1")).toBeTruthy());
     expect(screen.getByTestId("morning-brief-card")).toBeTruthy();
 
+    // UX2-10: one "Review" action; the snooze choices and Dismiss sit in the ⋯ menu.
+    expect(screen.getByTestId("review-start-rev_1")).toHaveTextContent("Review");
+    expect(screen.queryByTestId("review-snooze-custom-rev_1")).toBeNull();
+    await fireEvent.press(screen.getByTestId("review-more-rev_1"));
     await fireEvent.press(screen.getByTestId("review-snooze-custom-rev_1"));
     await waitFor(() =>
       expect(mockApi).toHaveBeenCalledWith(

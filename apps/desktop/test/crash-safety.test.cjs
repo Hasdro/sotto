@@ -127,3 +127,25 @@ test("disk logger enforces 0600 mode, strips URL secrets, and preserves ISO date
   const mode = fs.statSync(logger.file).mode & 0o777;
   assert.equal(mode, 0o600);
 });
+
+test("take-recovery refuses the mini window", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sotto-mini-"));
+  const logger = createDiskLogger({ userDataDir: dir });
+  const handlers = new Map();
+  const ipcMain = { handle: (ch, fn) => handlers.set(ch, fn) };
+  const mainSender = {};
+  const miniSender = {};
+  registerSafetyIpc({
+    ipcMain,
+    logger,
+    origin: "app://sotto",
+    isMainSender: (e) => e.sender === mainSender,
+  });
+  const mainEvent = { sender: mainSender, senderFrame: { url: "app://sotto/call" } };
+  const miniEvent = { sender: miniSender, senderFrame: { url: "app://sotto/mini" } };
+
+  assert.equal(handlers.get("call:save-recovery")(mainEvent, { route: "/call" }), true);
+  assert.equal(handlers.get("call:take-recovery")(miniEvent), null);
+  // The mini window's attempt leaves the state for the main window.
+  assert.equal(handlers.get("call:take-recovery")(mainEvent).route, "/call");
+});

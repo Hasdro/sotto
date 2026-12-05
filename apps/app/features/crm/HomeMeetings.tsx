@@ -5,17 +5,18 @@
  * call with this meeting" (binds it and opens the call). The brief is carried into that call
  * (features/crm/attached.ts).
  */
-import { Panel, Stack, Text } from "@sotto/ui";
+import { Button, Icon, Panel, Stack, space, Text, useTheme } from "@sotto/ui";
 import { router } from "expo-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { StyleSheet, View } from "react-native";
 import { useFeature } from "../../components/FeatureGate";
 import { useI18n } from "../../lib/locale";
 import { useCloud } from "../../lib/useCloud";
 import { useCallPhase } from "../call/CallSessionProvider";
-import { type MeetingCandidate, zohoMeetingBrief } from "./api";
+import { type MeetingCandidate, zohoMeetingBrief, zohoMeetings } from "./api";
 import { attachForNextCall } from "./attached";
 import { mockLookup, mockMeetings } from "./mock";
-import { type MeetingSource, UpcomingMeetings } from "./UpcomingMeetings";
+import { type MeetingSource, UpcomingMeetings, whenText } from "./UpcomingMeetings";
 
 /** How many meetings Home lists before "Show more" (UX-03: today's, up to 3). */
 export const HOME_MEETINGS = 3;
@@ -109,3 +110,116 @@ export function HomeMeetings({
     </Panel>
   );
 }
+
+const DAY_MS = 86_400_000;
+/** A meeting that began a few minutes ago still counts as next (people join late). */
+const GRACE_MS = 15 * 60_000;
+
+/** UX2-10: the first meeting that starts within the next 24 hours, or null. */
+export function nextWithinDay(
+  meetings: readonly MeetingCandidate[],
+  now: number = Date.now(),
+): MeetingCandidate | null {
+  for (const m of meetings) {
+    const at = Date.parse(m.start);
+    if (Number.isNaN(at)) continue;
+    if (at >= now - GRACE_MS && at <= now + DAY_MS) return m;
+  }
+  return null;
+}
+
+/**
+ * UX2-10 Quiet Home: one line for the next Zoho meeting in the coming 24 hours, with "Prepare"
+ * (binds the meeting's brief and opens Call with the Context chat open). Nothing at all when
+ * Zoho is not connected or no meeting is that close; the full list stays in the call's Context.
+ */
+export function NextMeeting({
+  source,
+  brief = zohoMeetingBrief,
+  onLoaded,
+}: {
+  source?: MeetingSource;
+  brief?: typeof zohoMeetingBrief;
+  onLoaded?: (meetings: MeetingCandidate[]) => void;
+}) {
+  const { t, locale } = useI18n();
+  const { color } = useTheme();
+  const zoho = useFeature("zoho");
+  const cloud = useCloud();
+  const live = useCallPhase() === "live";
+  const mock =
+    __DEV__ &&
+    typeof globalThis.location?.search === "string" &&
+    globalThis.location.search.includes("mock=1");
+  const enabled = mock || (cloud.status === "signed_in" && zoho.state === "available");
+  const from = source ?? (mock ? mockMeetings : undefined);
+  const pull = mock ? mockLookup.meetingBrief : brief;
+  const [next, setNext] = useState<MeetingCandidate | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState(false);
+  const loaded = useRef(onLoaded);
+  loaded.current = onLoaded;
+
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    const list = from ? from.meetings : zohoMeetings;
+    list(1)
+      .then((r) => {
+        if (!alive) return;
+        loaded.current?.(r.meetings);
+        setNext(nextWithinDay(r.meetings));
+      })
+      .catch(() => {
+        if (alive) setNext(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [enabled, from]);
+
+  if (!enabled || !next) return null;
+  const prepare = () => {
+    setBusy(true);
+    setProblem(false);
+    pull(next.id)
+      .then((r) => {
+        attachForNextCall(r.brief);
+        router.push("/call?prepare=1");
+      })
+      .catch(() => setProblem(true))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <Panel testID="home-next-meeting">
+      <View style={styles.line}>
+        <Icon name="calendar" size={20} color={color.textMuted} />
+        <View style={styles.grow}>
+          <Text variant="label" tone="muted">
+            {t("home.nextMeeting")}
+          </Text>
+          <Text weight="medium" numberOfLines={1}>
+            {`\u2068${next.title || t("meetings.untitled")}\u2069 · ${whenText(next.start, next.end, locale)}`}
+          </Text>
+        </View>
+        <Button
+          variant="secondary"
+          label={busy ? t("meetings.opening") : t("meetings.prepare")}
+          disabled={busy || live}
+          onPress={prepare}
+          testID="home-next-meeting-prepare"
+        />
+      </View>
+      {problem ? (
+        <Text variant="label" tone="muted" aria-live="polite" accessibilityLiveRegion="polite">
+          {t("crm.error")}
+        </Text>
+      ) : null}
+    </Panel>
+  );
+}
+
+const styles = StyleSheet.create({
+  line: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.md },
+  grow: { flex: 1, minWidth: 160 },
+});

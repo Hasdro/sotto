@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "./__tests__/bundle.json" with { type: "json" };
 import type { SocketLike } from "./adapters/stt.ts";
 import { buildRuntime, LocalCallBridge } from "./call.ts";
-import { EchoGate } from "./echo_gate.ts";
+import { EchoGate, lineSimilarity } from "./echo_gate.ts";
 import type { CallBundle } from "./types.ts";
 
 const bundle = fixture.bundle as unknown as CallBundle;
@@ -157,6 +157,95 @@ describe("EchoGate", () => {
     await vi.advanceTimersByTimeAsync(50);
     expect(msgs.some((m) => m.type === "card" && m.card?.done)).toBe(true);
 
+    bridge.handle({ type: "end" });
+    await vi.advanceTimersByTimeAsync(50);
+  });
+});
+
+describe("agent echo of the customer (UX2-15)", () => {
+  const customer = "But to be honest prices seems a little bit.";
+
+  it("drops an agent line that echoes the customer", () => {
+    const gate = new EchoGate();
+    gate.customerVoice(50_000, 51_000, customer);
+    // The owner's screenshot: the mic heard the customer from the speakers, ~same time.
+    expect(
+      gate.isAgentEcho({
+        startMs: 50_200,
+        endMs: 51_300,
+        text: "But to be honest prices seems a little bit high.",
+      }),
+    ).toBe(true);
+    // Up to 2.5 s apart either way, and case/punctuation do not matter.
+    expect(
+      gate.isAgentEcho({
+        startMs: 53_400,
+        endMs: 54_000,
+        text: "BUT TO BE HONEST, PRICES SEEMS A LITTLE BIT",
+      }),
+    ).toBe(true);
+    expect(
+      gate.isAgentEcho({
+        startMs: 47_000,
+        endMs: 47_600,
+        text: "but to be honest prices seems a little bit",
+      }),
+    ).toBe(true);
+    // Arabic: harakat and tatweel do not hide an echo.
+    gate.customerVoice(60_000, 61_000, "السعر مرتفع قليلاً بصراحة");
+    expect(
+      gate.isAgentEcho({ startMs: 60_100, endMs: 61_100, text: "السعـر مُرتفع قليلاً بصراحة" }),
+    ).toBe(true);
+  });
+
+  it("keeps a genuine agent reply, a short reply and a repeat outside 2.5 s", () => {
+    const gate = new EchoGate();
+    gate.customerVoice(50_000, 51_000, customer);
+    // A real answer that reuses some of the customer's words.
+    expect(
+      gate.isAgentEcho({
+        startMs: 51_500,
+        endMs: 54_000,
+        text: "I hear you, the price is a little bit higher because support is included.",
+      }),
+    ).toBe(false);
+    // Too short to tell an echo from a reply.
+    expect(gate.isAgentEcho({ startMs: 51_100, endMs: 51_400, text: "A little bit." })).toBe(false);
+    // The same words long after: the agent quoting the customer, not an echo.
+    expect(gate.isAgentEcho({ startMs: 54_000, endMs: 55_000, text: customer })).toBe(false);
+  });
+
+  it("measures similarity on normalised words, with repeats", () => {
+    expect(lineSimilarity("a b c d e", "a b c d e")).toBe(1);
+    expect(lineSimilarity("a b c d", "a b c d e")).toBeCloseTo(0.8);
+    expect(lineSimilarity("yes yes yes", "yes")).toBeCloseTo(1 / 3);
+    expect(lineSimilarity("", "")).toBe(0);
+  });
+
+  it("LocalCall drops the echo from the transcript and keeps a genuine agent reply", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"],
+    });
+    const msgs: { type: string; speaker?: string; text?: string }[] = [];
+    const runtime = buildRuntime({
+      ...bundle,
+      keys: { GROQ_API_KEY: "k" },
+      key_status: { ASSEMBLYAI_API_KEY: 1 },
+    });
+    const bridge = new LocalCallBridge({
+      runtime,
+      send: (m) => msgs.push(m as (typeof msgs)[number]),
+    });
+    bridge.handle({ type: "audio_start", sample_rate: 16000 });
+    await vi.advanceTimersByTimeAsync(0);
+    const call = (bridge as unknown as { call: { say: (s: string, t: string) => void } }).call;
+    call.say("customer", customer);
+    call.say("agent", "But to be honest prices seems a little bit high.");
+    await vi.advanceTimersByTimeAsync(3000);
+    call.say("agent", "Let me show you the annual plan, it brings the price down.");
+    const lines = msgs.filter((m) => m.type === "transcript");
+    expect(lines.map((m) => m.speaker)).toEqual(["customer", "agent"]);
+    expect(lines[1]?.text).toMatch(/annual plan/);
     bridge.handle({ type: "end" });
     await vi.advanceTimersByTimeAsync(50);
   });

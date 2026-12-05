@@ -6,11 +6,11 @@ export default function HomeRoute() {
   return (
     <SafeBoundary name="home.screen">
       <HomeScreen
-        today={
+        today={(questions) => (
           <SafeBoundary name="home.reviewQueue">
-            <ReviewQueueCard />
+            <ReviewQueueCard questions={questions} />
           </SafeBoundary>
-        }
+        )}
       />
     </SafeBoundary>
   );

@@ -1,14 +1,19 @@
 /**
- * Home Review Queue card with count badge + Morning Brief card (V3, V5).
+ * Home "Needs you" (V3, UX2-10) + Morning Brief card (V5).
  * Mounted from `apps/app/app/home.tsx`; Home places it above Recent calls (UX-003).
  */
 
-import { Badge, Button, Panel, Stack, space, Text } from "@sotto/ui";
+import { Badge, Button, IconButton, Panel, Popover, Stack, space, Text } from "@sotto/ui";
+import { type Href, router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useFeature } from "../../components/FeatureGate";
 import { SafeBoundary } from "../../components/SafeBoundary";
+import { allDeviceCalls, type DeviceCall } from "../../lib/deviceHistory";
+import { formatWhen } from "../../lib/format";
+import type { Locale, StringKey } from "../../lib/i18n";
 import { useI18n } from "../../lib/locale";
+import { rowTitle } from "../history/title";
 import {
   type CoachReviewItem,
   dismissReview,
@@ -23,17 +28,35 @@ import { briefLines } from "./brief";
 import { useCoachText } from "./strings";
 import { startReview, VoiceReviewHost } from "./VoiceReviewModal";
 
-export function ReviewQueueCard() {
+/** UX2-10: Needs you lists at most this many rows (reviews first, then open questions). */
+export const NEEDS_MAX = 3;
+
+/** An open question shown under Needs you: the team's open count (staff) or one the agent sent. */
+export type NeedsQuestion = {
+  id: string;
+  title: string;
+  detail: string;
+  /** The page that answers it; none for an agent's own question waiting on the manager. */
+  action?: { label: string; href: Href };
+};
+
+/**
+ * UX2-10 "Needs you": pending call reviews and open questions, at most three rows, each titled
+ * with the contact or company and the date (never the call's id), one "Review" action and an
+ * overflow menu for the snooze choices and Dismiss. Hidden when there is nothing to do. The
+ * morning brief (V5) keeps its own card above it.
+ */
+export function ReviewQueueCard({ questions = [] }: { questions?: readonly NeedsQuestion[] }) {
   return (
     <SafeBoundary name="coach.home">
-      <ReviewQueueInner />
+      <ReviewQueueInner questions={questions} />
     </SafeBoundary>
   );
 }
 
-function ReviewQueueInner() {
+function ReviewQueueInner({ questions }: { questions: readonly NeedsQuestion[] }) {
   const tc = useCoachText();
-  const { locale } = useI18n();
+  const { t, locale } = useI18n();
   const briefFeature = useFeature("morning_brief");
   const reviewFeature = useFeature("call_review");
   const voiceFeature = useFeature("voice_coach");
@@ -68,7 +91,7 @@ function ReviewQueueInner() {
     void load();
   }, [load]);
 
-  if (!reviewsAllowed && briefFeature.state !== "available") return null;
+  if (!reviewsAllowed && briefFeature.state !== "available" && questions.length === 0) return null;
 
   async function handleSnooze(id: string, preset: "1h" | "tomorrow_morning" | "custom") {
     try {
@@ -101,6 +124,21 @@ function ReviewQueueInner() {
     }
   }
 
+  const reviewRows = reviews
+    .slice(0, NEEDS_MAX)
+    .map((item) => (
+      <ReviewRow
+        key={item.id}
+        item={item}
+        onSnooze={(preset) => handleSnooze(item.id, preset)}
+        onDismiss={() => handleDismiss(item.id)}
+      />
+    ));
+  const questionRows = questions
+    .slice(0, Math.max(0, NEEDS_MAX - reviewRows.length))
+    .map((q) => <QuestionRow key={q.id} question={q} />);
+  const rows = [...reviewRows, ...questionRows];
+
   return (
     <Stack gap="md" testID="coach-home-cards">
       {briefFeature.state === "available" && briefPrefs ? (
@@ -128,68 +166,21 @@ function ReviewQueueInner() {
         </Panel>
       ) : null}
 
-      {reviewsAllowed ? (
-        <Panel sunken testID="review-queue-card">
+      {rows.length > 0 ? (
+        <Panel testID="home-needs">
           <Stack gap="sm">
             <View style={styles.headerRow}>
-              <Text variant="label" weight="semibold" accessibilityRole="header">
-                {tc("queue.title")}
+              <Text variant="heading" weight="semibold" accessibilityRole="header">
+                {t("home.needs")}
               </Text>
-              <Badge
-                label={tc("queue.badge", { count: pendingCount })}
-                testID="review-queue-badge"
-              />
+              {pendingCount > 0 ? (
+                <Badge
+                  label={tc("queue.badge", { count: pendingCount })}
+                  testID="review-queue-badge"
+                />
+              ) : null}
             </View>
-            {reviews.length === 0 ? (
-              <Text variant="label" tone="muted" testID="review-queue-empty">
-                {tc("queue.empty")}
-              </Text>
-            ) : (
-              reviews.map((item) => (
-                <Panel key={item.id} testID={`review-item-${item.id}`}>
-                  <Stack gap="xs">
-                    <View style={styles.headerRow}>
-                      <Text variant="label" weight="semibold">
-                        {item.call_id}
-                      </Text>
-                      {item.status === "snoozed" ? <Badge label={tc("queue.snoozed")} /> : null}
-                    </View>
-                    <View style={styles.actionRow}>
-                      <Button
-                        variant="primary"
-                        label={tc("queue.start")}
-                        onPress={() => startReview(item.call_id, item.id)}
-                        testID={`review-start-${item.id}`}
-                      />
-                      <Button
-                        variant="secondary"
-                        label={tc("queue.snooze1h")}
-                        onPress={() => handleSnooze(item.id, "1h")}
-                        testID={`review-snooze-1h-${item.id}`}
-                      />
-                      <Button
-                        variant="secondary"
-                        label={tc("queue.snoozeTomorrow")}
-                        onPress={() => handleSnooze(item.id, "tomorrow_morning")}
-                        testID={`review-snooze-tomorrow-${item.id}`}
-                      />
-                      <Button
-                        variant="secondary"
-                        label={tc("queue.snoozePick")}
-                        onPress={() => handleSnooze(item.id, "custom")}
-                        testID={`review-snooze-custom-${item.id}`}
-                      />
-                      <Button
-                        variant="secondary"
-                        label={tc("queue.dismiss")}
-                        onPress={() => handleDismiss(item.id)}
-                        testID={`review-dismiss-${item.id}`}
-                      />
-                    </View>
-                  </Stack>
-                </Panel>
-              ))
-            )}
+            {rows}
           </Stack>
         </Panel>
       ) : null}
@@ -198,18 +189,129 @@ function ReviewQueueInner() {
   );
 }
 
+/** The row's title: the linked contact or company of the call kept on this device, else a plain
+ * "Call review"; never the call's id. */
+export function reviewTitle(
+  item: Pick<CoachReviewItem, "call_id" | "created_at">,
+  calls: readonly Pick<DeviceCall, "id" | "title" | "company" | "started_at">[],
+  t: (key: StringKey) => string,
+  untitled: string,
+  locale: Locale,
+): { title: string; when: string } {
+  const call = calls.find((c) => c.id === item.call_id);
+  const at = call?.started_at ?? item.created_at;
+  const when = formatWhen(new Date(at).toISOString(), locale);
+  if (!call) return { title: untitled, when };
+  return {
+    title: rowTitle({ customer: call.title, company: call.company ?? "", startedAt: at }, t),
+    when,
+  };
+}
+
+function ReviewRow({
+  item,
+  onSnooze,
+  onDismiss,
+}: {
+  item: CoachReviewItem;
+  onSnooze: (preset: "1h" | "tomorrow_morning" | "custom") => void;
+  onDismiss: () => void;
+}) {
+  const tc = useCoachText();
+  const { t, locale } = useI18n();
+  const [menu, setMenu] = useState(false);
+  const { title, when } = reviewTitle(item, allDeviceCalls(), t, tc("queue.untitled"), locale);
+  const choose = (run: () => void) => () => {
+    setMenu(false);
+    run();
+  };
+  const menuItems: { id: string; label: string; run: () => void }[] = [
+    { id: "snooze-1h", label: tc("queue.snooze1h"), run: () => onSnooze("1h") },
+    {
+      id: "snooze-tomorrow",
+      label: tc("queue.snoozeTomorrow"),
+      run: () => onSnooze("tomorrow_morning"),
+    },
+    { id: "snooze-custom", label: tc("queue.snoozePick"), run: () => onSnooze("custom") },
+    { id: "dismiss", label: tc("queue.dismiss"), run: onDismiss },
+  ];
+  return (
+    <View style={styles.row} testID={`review-item-${item.id}`}>
+      <View style={styles.grow}>
+        <Text weight="medium" numberOfLines={1} testID={`review-title-${item.id}`}>
+          {`\u2068${title}\u2069`}
+        </Text>
+        <Text variant="label" tone="muted">
+          {item.status === "snoozed" ? `${when} · ${tc("queue.snoozed")}` : when}
+        </Text>
+      </View>
+      <Button
+        variant="primary"
+        label={tc("queue.review")}
+        onPress={() => startReview(item.call_id, item.id)}
+        testID={`review-start-${item.id}`}
+      />
+      <Popover
+        open={menu}
+        onClose={() => setMenu(false)}
+        role="menu"
+        align="end"
+        accessibilityLabel={tc("queue.more")}
+        trigger={
+          <IconButton
+            icon="more"
+            label={tc("queue.more")}
+            onPress={() => setMenu((o) => !o)}
+            testID={`review-more-${item.id}`}
+          />
+        }
+      >
+        {menuItems.map((m) => (
+          <Button
+            key={m.id}
+            variant="ghost"
+            label={m.label}
+            onPress={choose(m.run)}
+            testID={`review-${m.id}-${item.id}`}
+          />
+        ))}
+      </Popover>
+    </View>
+  );
+}
+
+function QuestionRow({ question: q }: { question: NeedsQuestion }) {
+  return (
+    <View style={styles.row} testID={`needs-question-${q.id}`}>
+      <View style={styles.grow}>
+        <Text weight="medium" numberOfLines={2}>
+          {q.title}
+        </Text>
+        <Text variant="label" tone="muted">
+          {q.detail}
+        </Text>
+      </View>
+      {q.action ? (
+        <Button
+          variant="secondary"
+          label={q.action.label}
+          onPress={() => q.action && router.push(q.action.href)}
+          testID={`needs-question-${q.id}-open`}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm },
+  grow: { flex: 1, minWidth: 160 },
   // Wraps instead of squeezing the title when the card is narrow (Home's side column, UX-003).
   headerRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: space.xs,
-  },
-  actionRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
     gap: space.xs,
   },
 });

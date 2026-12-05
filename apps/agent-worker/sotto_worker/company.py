@@ -73,6 +73,7 @@ CLIENT_STAGES = (
     "suggest_backup",
     "call_state",
     "context_merge",
+    "context_intake",
     "quality_judge",
     "summary",
 )

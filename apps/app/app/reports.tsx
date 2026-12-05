@@ -1,4 +1,7 @@
 /**
+ * Insights (UX2-08, D-144): one page with three tabs. Overview is the reports; Coaching and
+ * Patterns (Company Intelligence, managers and admins) were pages of their own.
+ *
  * Reports (owner, 22 Oct): calls, minutes, chance to close and speed; calls per day; where calls
  * come from; where cards come from; skill scores; and, for admins and managers, one row per
  * agent with their trend and the skill to coach. Agents see only their own calls.
@@ -16,14 +19,17 @@ import {
   SegmentedControl,
   Spinner,
   space,
+  type TabItem,
+  Tabs,
   Text,
   useTheme,
 } from "@sotto/ui";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { AppLink } from "../components/AppLink";
 import { FeatureGate, useFeature } from "../components/FeatureGate";
 import { PageHeader } from "../components/PageHeader";
+import { CoachingView } from "../features/coaching/CoachingView";
+import { PatternsTab } from "../features/intelligence/PatternsTab";
 import { buildReport, dayAxis, type Report, type UsageRow } from "../features/reports/data";
 import { topObjections } from "../features/reports/objections";
 import { SOURCE_META } from "../lib/callSource";
@@ -32,19 +38,59 @@ import { allDeviceCalls } from "../lib/deviceHistory";
 import { formatDay } from "../lib/format";
 import { countKey } from "../lib/i18n";
 import { useI18n } from "../lib/locale";
+import { ROLE_AREAS, useRole } from "../lib/role";
 import { useCloud } from "../lib/useCloud";
+import { useTabParam } from "../lib/useTabParam";
 
 type Span = "7" | "30" | "90";
 
-export default () => (
-  <FeatureGate feature="reports">
-    <ReportsScreen />
-  </FeatureGate>
-);
-function ReportsScreen() {
+type InsightsTab = "overview" | "coaching" | "patterns";
+
+export default function InsightsScreen() {
+  const { t } = useI18n();
+  const { role } = useRole();
+  const patterns = useFeature("company_intelligence");
+  // Patterns is for roles that see team-wide intelligence, and hidden when not for this person.
+  const showPatterns =
+    ROLE_AREAS[role].includes("/intelligence") && patterns.state !== "no_permission";
+  const tabs: readonly InsightsTab[] = showPatterns
+    ? ["overview", "coaching", "patterns"]
+    : ["overview", "coaching"];
+  const [tab, setTab] = useTabParam(tabs, "overview");
+  const items: TabItem<InsightsTab>[] = [
+    { value: "overview", label: t("insights.tab.overview"), testID: "insights-tab-overview" },
+    { value: "coaching", label: t("insights.tab.coaching"), testID: "insights-tab-coaching" },
+    { value: "patterns", label: t("insights.tab.patterns"), testID: "insights-tab-patterns" },
+  ];
+  return (
+    <Screen scroll maxWidth={layout.contentMaxWidth} testID="insights" style={styles.page}>
+      <PageHeader icon="reports" title={t("nav.insights")} subtitle={t("insights.subtitle")} />
+      <Tabs
+        accessibilityLabel={t("insights.tabs")}
+        tabs={items.filter((i) => tabs.includes(i.value))}
+        value={tab}
+        onChange={setTab}
+        testID="insights-tabs"
+      />
+      <View style={styles.tabBody}>
+        {tab === "coaching" ? (
+          <CoachingView />
+        ) : tab === "patterns" ? (
+          <PatternsTab />
+        ) : (
+          <FeatureGate feature="reports">
+            <ReportsOverview />
+          </FeatureGate>
+        )}
+      </View>
+    </Screen>
+  );
+}
+
+/** Insights › Overview: the reports for the chosen period. */
+function ReportsOverview() {
   const { t } = useI18n();
   const cloud = useCloud();
-  const intel = useFeature("company_intelligence");
   const role = cloud.status === "signed_in" ? cloud.me.user.role : "agent";
   const [span, setSpan] = useState<Span>("30");
   const [rows, setRows] = useState<UsageRow[] | null | "error">(null);
@@ -68,32 +114,23 @@ function ReportsScreen() {
   );
   const team = role === "admin" || role === "manager";
   return (
-    <Screen scroll maxWidth={layout.contentMaxWidth} testID="reports" style={styles.page}>
-      <PageHeader
-        icon="reports"
-        title={t("reports.title")}
-        subtitle={t(team ? "reports.subtitle.team" : "reports.subtitle.mine")}
-        actions={
-          <SegmentedControl
-            accessibilityLabel={t("reports.span")}
-            value={span}
-            onChange={setSpan}
-            testID="reports-span"
-            options={[
-              { value: "7", label: t("reports.days", { n: 7 }) },
-              { value: "30", label: t("reports.days", { n: 30 }) },
-              { value: "90", label: t("reports.days", { n: 90 }) },
-            ]}
-          />
-        }
-      />
-      {intel.state === "available" ? (
-        <AppLink href="/intelligence" testID="reports-intelligence-link">
-          <Text tone="primary" weight="medium">
-            {t("intelligence.link")}
-          </Text>
-        </AppLink>
-      ) : null}
+    <View testID="reports" style={styles.overview}>
+      <View style={styles.overviewHead}>
+        <Text variant="secondary" tone="muted" style={styles.grow}>
+          {t(team ? "reports.subtitle.team" : "reports.subtitle.mine")}
+        </Text>
+        <SegmentedControl
+          accessibilityLabel={t("reports.span")}
+          value={span}
+          onChange={setSpan}
+          testID="reports-span"
+          options={[
+            { value: "7", label: t("reports.days", { n: 7 }) },
+            { value: "30", label: t("reports.days", { n: 30 }) },
+            { value: "90", label: t("reports.days", { n: 90 }) },
+          ]}
+        />
+      </View>
       {rows === "error" ? (
         <EmptyState
           mascot="offline"
@@ -107,7 +144,7 @@ function ReportsScreen() {
       ) : (
         <ReportsLoading />
       )}
-    </Screen>
+    </View>
   );
 }
 
@@ -461,6 +498,16 @@ function Agents({ rows }: { rows: Report["agents"] }) {
 
 const styles = StyleSheet.create({
   page: { paddingTop: space.xl },
+  tabBody: { marginTop: space.lg },
+  overview: { gap: space.lg },
+  overviewHead: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.md,
+  },
+  grow: { flexGrow: 1, flexShrink: 1, flexBasis: 240 },
   body: { gap: space.lg },
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: space.md },
   tileLabel: { flexDirection: "row", alignItems: "center", gap: space.xs },

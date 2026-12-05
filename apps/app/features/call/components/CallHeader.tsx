@@ -79,7 +79,10 @@ export function CallHeader({
   const source = useCallSource();
   const miniHint = ct("mini.buttonHint", { keys: `${LRI}${shortcutKeys().mini}${PDI}` });
   return (
-    <View style={[styles.bar, { backgroundColor: color.background }, wide ? styles.barWide : null]}>
+    <View
+      testID="call-header"
+      style={[styles.bar, { backgroundColor: color.background }, wide ? styles.barWide : null]}
+    >
       {rail ? <RailToggle open={rail.open} onToggle={rail.onToggle} /> : null}
       <View style={styles.titleBlock}>
         <Text
@@ -215,12 +218,12 @@ function RailToggle({ open, onToggle }: { open: boolean; onToggle: () => void })
         focus.ring,
       ]}
     >
-      {/* A panel glyph: two columns, the end one is the rail. */}
+      {/* A panel glyph: two columns, the start one is the panel (UX2-03: it opens there). */}
       <View style={[styles.railGlyph, { borderColor: color.text }]}>
         <View
           style={[
             styles.railGlyphPane,
-            { borderStartColor: color.text },
+            { borderEndColor: color.text },
             open ? { backgroundColor: color.text } : null,
           ]}
         />
@@ -288,9 +291,9 @@ const styles = StyleSheet.create({
     borderWidth: size.stroke,
     borderRadius: 3,
     flexDirection: "row",
-    justifyContent: "flex-end",
+    justifyContent: "flex-start",
   },
-  railGlyphPane: { width: 7, borderStartWidth: size.stroke },
+  railGlyphPane: { width: 7, borderEndWidth: size.stroke },
   pressed: { opacity: 0.8 },
   clock: { flexDirection: "row", alignItems: "center", gap: 4 },
   bar: {

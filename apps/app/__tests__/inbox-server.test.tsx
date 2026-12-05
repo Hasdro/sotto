@@ -63,7 +63,10 @@ describe("inbox on this server (D-020, R2 steps 4-5)", () => {
       json: async () =>
         url.endsWith("/api/escalations") ? { escalations: [item] } : { entries: [] },
     })) as unknown as typeof fetch;
-    await renderRouter({ _layout: RootLayout, inbox: InboxScreen }, { initialUrl: "/inbox" });
+    await renderRouter(
+      { _layout: RootLayout, inbox: InboxScreen, playbook: PlaybookScreen },
+      { initialUrl: "/inbox" },
+    );
     expect(await screen.findByTestId(`excerpt-${ITEM.id}`)).toHaveTextContent(
       /We have a cat\.[\s\S]*Do you allow pets/,
     );
@@ -89,7 +92,10 @@ describe("inbox on this server (D-020, R2 steps 4-5)", () => {
       json: async () =>
         url.endsWith("/api/escalations") ? { escalations: [item] } : { entries: [] },
     })) as unknown as typeof fetch;
-    await renderRouter({ _layout: RootLayout, inbox: InboxScreen }, { initialUrl: "/inbox" });
+    await renderRouter(
+      { _layout: RootLayout, inbox: InboxScreen, playbook: PlaybookScreen },
+      { initialUrl: "/inbox" },
+    );
     const excerpt = await screen.findByTestId(`excerpt-${ITEM.id}`);
     expect(screen.queryByText("Unanswered questions")).toBeNull();
     expect(

@@ -264,7 +264,7 @@ function CompanyDnaSection() {
           variant="secondary"
           size="md"
           label={t("dna.section.open")}
-          onPress={() => router.push("/settings#knowledge" as never)}
+          onPress={() => router.push("/admin/knowledge")}
         />
       </View>
     </Section>

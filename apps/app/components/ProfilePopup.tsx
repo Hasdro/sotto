@@ -1,8 +1,9 @@
 /**
  * The profile popup (owner, 21 Oct): opens from the person's name in the menu and shows who is
- * signed in, their company and plan. UI-002: instead of repeating the sidebar's Account and
- * Settings rows it shows the theme and language (one tap to change them) and the keyboard
- * shortcuts, with Sign out apart under a divider.
+ * signed in, their company and plan, and the theme and language (one tap to change them).
+ * UX2-07 (D-144): it is also the menu for the personal pages that left the sidebar: Settings
+ * (⌘,), Account (on a server), the Setup guide and the keyboard shortcuts, with Sign out apart
+ * under a divider. Without an account it shows the menu alone.
  */
 import {
   Badge,
@@ -21,10 +22,10 @@ import { useRouter } from "expo-router";
 import { useEffect, useRef } from "react";
 import { Animated, Easing, Modal, Platform, Pressable, StyleSheet, View } from "react-native";
 import { scrollToAnchor } from "../lib/anchor";
-import { signOut } from "../lib/cloud";
+import { cloudOrigin, signOut } from "../lib/cloud";
 import { desktop } from "../lib/desktop";
 import { useI18n } from "../lib/locale";
-import { paletteKeys, shortcutKeys } from "../lib/platform";
+import { paletteKeys, settingsKeys, shortcutKeys } from "../lib/platform";
 import { usePrefs } from "../lib/prefs";
 import { useCloud } from "../lib/useCloud";
 
@@ -49,12 +50,11 @@ export function ProfilePopup({ open, onClose }: { open: boolean; onClose: () => 
       useNativeDriver: false,
     }).start();
   }, [open, shown]);
-  if (cloud.status !== "signed_in") return null;
-  const { user, company } = cloud.me;
-  const appearance = () => {
+  const signedIn = cloud.status === "signed_in";
+  const go = (href: "/settings" | "/settings#appearance" | "/account" | "/setup") => {
     onClose();
-    router.push("/settings#appearance");
-    scrollToAnchor("/settings#appearance");
+    router.push(href);
+    scrollToAnchor(href);
   };
   // ⌘K works in any browser; the call shortcuts belong to the desktop app. Phones have neither.
   const keys = shortcutKeys();
@@ -63,6 +63,7 @@ export function ProfilePopup({ open, onClose }: { open: boolean; onClose: () => 
       ? []
       : [
           [t("palette.open"), paletteKeys()],
+          [t("nav.settings"), settingsKeys()],
           ...(desktop()
             ? ([
                 [t("profile.key.listen"), keys.listen],
@@ -71,16 +72,32 @@ export function ProfilePopup({ open, onClose }: { open: boolean; onClose: () => 
               ] as [string, string][])
             : []),
         ];
-  const rows: [string, string][] = [
-    [t("profile.email"), user.email],
-    [t("profile.role"), t(`role.short.${user.role}`)],
-    ...(company
-      ? ([
-          [t("profile.company"), company.name],
-          [t("profile.seats"), `${company.seats_used} / ${company.seats}`],
-        ] as [string, string][])
+  const me = signedIn ? cloud.me : null;
+  const rows: [string, string][] = me
+    ? [
+        [t("profile.email"), me.user.email],
+        [t("profile.role"), t(`role.short.${me.user.role}`)],
+        ...(me.company
+          ? ([
+              [t("profile.company"), me.company.name],
+              [t("profile.seats"), `${me.company.seats_used} / ${me.company.seats}`],
+            ] as [string, string][])
+          : []),
+      ]
+    : [];
+  const menu: { href: "/settings" | "/account" | "/setup"; label: string; testID: string }[] = [
+    { href: "/settings", label: t("nav.settings"), testID: "profile-settings" },
+    ...(cloudOrigin()
+      ? [{ href: "/account" as const, label: t("nav.account"), testID: "profile-account" }]
       : []),
+    { href: "/setup", label: t("profile.setup"), testID: "profile-setup" },
   ];
+  const chevron = (
+    // The chevron glyph points down: turn it toward the end of the line.
+    <View style={{ transform: [{ rotate: rtl ? "90deg" : "-90deg" }] }}>
+      <Icon name="chevron" size={14} color={color.textMuted} />
+    </View>
+  );
   return (
     <Modal transparent visible={open} onRequestClose={onClose} animationType="none">
       <Pressable
@@ -106,38 +123,42 @@ export function ProfilePopup({ open, onClose }: { open: boolean; onClose: () => 
           },
         ]}
       >
-        <View style={styles.head}>
-          <View style={[styles.avatar, { backgroundColor: card.answer.fill }]}>
-            <Text variant="heading" weight="semibold" color={card.answer.text}>
-              {user.name.slice(0, 1).toUpperCase()}
-            </Text>
-          </View>
-          <View style={styles.flex}>
-            <Text variant="heading" weight="semibold" numberOfLines={1}>
-              {user.name}
-            </Text>
-            {company ? (
-              <Badge
-                label={t(`home.plan.${company.status}`)}
-                tone={company.status === "active" ? "answer" : "question"}
-              />
-            ) : null}
-          </View>
-        </View>
-        {rows.map(([k, v]) => (
-          <View key={k} style={[styles.row, { borderTopColor: color.border }]}>
-            <Text variant="label" tone="muted">
-              {k}
-            </Text>
-            <Text variant="label" weight="medium" numberOfLines={1} style={styles.value}>
-              {v}
-            </Text>
-          </View>
-        ))}
+        {me ? (
+          <>
+            <View style={styles.head}>
+              <View style={[styles.avatar, { backgroundColor: card.answer.fill }]}>
+                <Text variant="heading" weight="semibold" color={card.answer.text}>
+                  {me.user.name.slice(0, 1).toUpperCase()}
+                </Text>
+              </View>
+              <View style={styles.flex}>
+                <Text variant="heading" weight="semibold" numberOfLines={1}>
+                  {me.user.name}
+                </Text>
+                {me.company ? (
+                  <Badge
+                    label={t(`home.plan.${me.company.status}`)}
+                    tone={me.company.status === "active" ? "answer" : "question"}
+                  />
+                ) : null}
+              </View>
+            </View>
+            {rows.map(([k, v]) => (
+              <View key={k} style={[styles.row, { borderTopColor: color.border }]}>
+                <Text variant="label" tone="muted">
+                  {k}
+                </Text>
+                <Text variant="label" weight="medium" numberOfLines={1} style={styles.value}>
+                  {v}
+                </Text>
+              </View>
+            ))}
+          </>
+        ) : null}
         <Pressable
           accessibilityRole="link"
           accessibilityLabel={`${t("settings.appearance")}: ${t(`settings.theme.${prefs.theme}`)} · ${t(`lang.${locale}`)}`}
-          onPress={appearance}
+          onPress={() => go("/settings#appearance")}
           testID="profile-appearance"
           style={(state) => [
             styles.row,
@@ -153,12 +174,28 @@ export function ProfilePopup({ open, onClose }: { open: boolean; onClose: () => 
             <Text variant="label" weight="medium" numberOfLines={1} style={styles.value}>
               {`${t(`settings.theme.${prefs.theme}`)} · ${t(`lang.${locale}`)}`}
             </Text>
-            {/* The chevron glyph points down: turn it toward the end of the line. */}
-            <View style={{ transform: [{ rotate: rtl ? "90deg" : "-90deg" }] }}>
-              <Icon name="chevron" size={14} color={color.textMuted} />
-            </View>
+            {chevron}
           </View>
         </Pressable>
+        {menu.map((item) => (
+          <Pressable
+            key={item.href}
+            accessibilityRole="link"
+            onPress={() => go(item.href)}
+            testID={item.testID}
+            style={(state) => [
+              styles.row,
+              styles.linkRow,
+              { borderTopColor: color.border },
+              hovered(state) ? { backgroundColor: color.surfaceSunken } : null,
+            ]}
+          >
+            <Text variant="label" weight="medium">
+              {item.label}
+            </Text>
+            {chevron}
+          </Pressable>
+        ))}
         {shortcuts.length > 0 ? (
           <View
             testID="profile-shortcuts"
@@ -179,26 +216,30 @@ export function ProfilePopup({ open, onClose }: { open: boolean; onClose: () => 
             ))}
           </View>
         ) : null}
-        <View
-          testID="profile-signout-divider"
-          style={[styles.divider, { backgroundColor: color.border }]}
-        />
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            onClose();
-            void signOut();
-          }}
-          testID="profile-signout"
-          style={(state) => [
-            styles.signOut,
-            hovered(state) || state.pressed ? { backgroundColor: color.surfaceSunken } : null,
-          ]}
-        >
-          <Text variant="secondary" weight="medium" color={color.danger}>
-            {t("profile.signOut")}
-          </Text>
-        </Pressable>
+        {signedIn ? (
+          <>
+            <View
+              testID="profile-signout-divider"
+              style={[styles.divider, { backgroundColor: color.border }]}
+            />
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                onClose();
+                void signOut();
+              }}
+              testID="profile-signout"
+              style={(state) => [
+                styles.signOut,
+                hovered(state) || state.pressed ? { backgroundColor: color.surfaceSunken } : null,
+              ]}
+            >
+              <Text variant="secondary" weight="medium" color={color.danger}>
+                {t("profile.signOut")}
+              </Text>
+            </Pressable>
+          </>
+        ) : null}
       </Animated.View>
     </Modal>
   );

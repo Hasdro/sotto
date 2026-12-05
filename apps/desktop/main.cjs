@@ -142,8 +142,11 @@ function guard(win) {
 
 // The mini window (owner, 22 Oct 2026): the newest card, always on top beside Zoom or the
 // softphone, in the top-right corner. The main window owns the call and sends it the card.
+// UX2-01: opt-in. Off by default until the main window reports the Settings switch; while off
+// the tray item is hidden, ⌃⌥M does nothing and the window never opens.
+let miniEnabled = false;
 function showMini(show) {
-  if (!show) {
+  if (!show || !miniEnabled) {
     miniWin?.hide();
     return;
   }
@@ -201,7 +204,15 @@ function trayTemplate() {
   }
   items.push(
     { label: `Open ${NAME}`, click: focusMain },
-    { label: "Show the mini window", accelerator: SHORTCUTS.mini, click: () => showMini(true) },
+    ...(miniEnabled
+      ? [
+          {
+            label: "Show the mini window",
+            accelerator: SHORTCUTS.mini,
+            click: () => showMini(true),
+          },
+        ]
+      : []),
     {
       label: "Start or end listening",
       accelerator: SHORTCUTS.listen,
@@ -246,6 +257,12 @@ ipcMain.on("mini-state", (event, state) => {
 });
 ipcMain.handle("mini-last", () => lastMini);
 ipcMain.on("mini-show", (_event, show) => showMini(Boolean(show)));
+ipcMain.on("mini-enabled", (event, enabled) => {
+  if (event.sender !== mainWin?.webContents) return; // the main window's Settings decide
+  miniEnabled = Boolean(enabled);
+  if (!miniEnabled) showMini(false);
+  updateTray();
+});
 ipcMain.on("mini-action", (event, action) => {
   if (event.sender !== miniWin?.webContents) return;
   if (action === "open" && mainWin) {
@@ -261,9 +278,10 @@ function registerShortcuts() {
   const send = (what) => mainWin?.webContents.send("shortcut", what);
   globalShortcut.register(SHORTCUTS.listen, () => send("listen"));
   globalShortcut.register(SHORTCUTS.copy, () => send("copy"));
-  globalShortcut.register(SHORTCUTS.mini, () =>
-    showMini(!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible())),
-  );
+  globalShortcut.register(SHORTCUTS.mini, () => {
+    if (!miniEnabled) return;
+    showMini(!(miniWin && !miniWin.isDestroyed() && miniWin.isVisible()));
+  });
 }
 app.on("will-quit", () => globalShortcut.unregisterAll());
 
@@ -308,7 +326,12 @@ app.whenReady().then(() => {
   const { safeStorage } = require("electron");
   const secure = createSecureStore({ safeStorage, dir: app.getPath("userData") });
   registerSecureStore({ ipcMain, store: secure, origin: ORIGIN });
-  safetyIpc = registerSafetyIpc({ ipcMain, logger: safetyLogger, origin: ORIGIN });
+  safetyIpc = registerSafetyIpc({
+    ipcMain,
+    logger: safetyLogger,
+    origin: ORIGIN,
+    isMainSender: (e) => e.sender === mainWin?.webContents,
+  });
   // UX-21: open the OS privacy pane for the microphone or the computer's sound (fixed list).
   registerPrivacy({ ipcMain, shell, platform: process.platform, origin: ORIGIN });
   // INT-08: due follow-up steps; a click focuses the window and opens the step (never sends).

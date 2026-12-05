@@ -390,6 +390,16 @@ export class LocalCall {
   ): void {
     if (this.ended) return;
     const line = text.slice(0, MAX_LINE_CHARS);
+    // UX2-15: an agent line that echoes the customer (speakers, no headphones) is dropped before
+    // it reaches the transcript, the agent context or the echo gate's agent voice. Practice
+    // scripts are typed lines, never an echo.
+    if (
+      speaker === "agent" &&
+      !opts?.fromScenario &&
+      this.session.isAgentEcho({ startMs: start, endMs: end, text: line })
+    ) {
+      return;
+    }
     if (speaker === "agent" && !opts?.fromScenario && !opts?.echoRecorded) {
       this.session.onAgentVoice({ startMs: start, endMs: end, text: line });
     }
@@ -456,6 +466,9 @@ export class LocalCall {
       tokens: this.deps.tokens,
       clock: this.clock,
       onTurn: (e, t0) => {
+        // UX2-15: the customer's echo on the mic is not the agent's voice; turn() drops it.
+        if (this.session.isAgentEcho({ startMs: e.start_ms, endMs: e.end_ms, text: e.text }))
+          return;
         this.session.onAgentVoice({ startMs: e.start_ms, endMs: e.end_ms, text: e.text });
         this.turn("agent", e.text, e.start_ms, e.end_ms, t0, { echoRecorded: true });
       },

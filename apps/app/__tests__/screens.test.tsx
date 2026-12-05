@@ -35,19 +35,17 @@ async function drawerClosed() {
 }
 
 describe("mock screens", () => {
-  it("navigation lists the five areas", async () => {
+  it("navigation lists the six sections (UX2-07)", async () => {
     await open("/history");
     await openMenu();
-    for (const name of ["Call", "History", "Playbook", "Inbox", "Admin"]) {
+    for (const name of ["Home", "Call", "History", "Playbook", "Insights", "Admin"]) {
       expect(screen.getByRole("link", { name: new RegExp(`^${name}`) })).toBeOnTheScreen();
     }
   });
 
-  it("managers and admins see the trial banner with days, seats and minutes (R3)", async () => {
+  it("the sample trial (9 days left, limits under 80 %) shows no trial banner (R3, UX2-10)", async () => {
     await open("/history");
-    expect(screen.getByTestId("plan-banner")).toHaveTextContent(
-      /Free trial: 9 days left · 3 of 5 seats · 412 of 1,000 call minutes/,
-    );
+    expect(screen.queryByTestId("plan-banner")).toBeNull();
   });
 
   it("the menu's Search button opens the quick search, which finds Admin pages (UX-001)", async () => {
@@ -117,28 +115,44 @@ describe("mock screens", () => {
     await open("/history");
     await openMenu();
     await fireEvent.press(screen.getByTestId("role-switch-agent"));
-    for (const name of ["Call", "History"]) {
+    for (const name of ["Call", "History", "Playbook"]) {
       expect(screen.getByRole("link", { name: new RegExp(`^${name}`) })).toBeOnTheScreen();
     }
-    expect(screen.queryByRole("link", { name: /^Playbook/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /^Inbox/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Insights/ })).toBeNull();
     expect(screen.queryByRole("link", { name: /^Admin/ })).toBeNull();
+    // No open-question count for a role that never sees the questions.
+    expect(screen.getByRole("link", { name: /^Playbook/ })).not.toHaveTextContent(/\d/);
     await fireEvent.press(screen.getByTestId("role-switch-manager"));
-    expect(screen.getByRole("link", { name: /^Inbox/ })).toBeOnTheScreen();
+    expect(screen.getByRole("link", { name: /^Insights/ })).toBeOnTheScreen();
     expect(screen.queryByRole("link", { name: /^Admin/ })).toBeNull();
   });
 
-  it.each(["/playbook", "/inbox"])(
-    "an agent who opens %s by URL gets the no-access page (draft D-050 (backlog))",
-    async (path) => {
-      await open(path);
-      await openMenu();
-      await fireEvent.press(screen.getByTestId("role-switch-agent"));
-      expect(screen.getByTestId("no-access")).toBeOnTheScreen();
-      expect(screen.queryByTestId("playbook-search")).toBeNull();
-      await fireEvent.press(screen.getByTestId("role-switch-admin")); // the choice is remembered
-    },
-  );
+  it("an agent who opens /admin by URL gets the no-access page (draft D-050 (backlog))", async () => {
+    await open("/admin");
+    await openMenu();
+    await fireEvent.press(screen.getByTestId("role-switch-agent"));
+    expect(screen.getByTestId("no-access")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId("role-switch-admin")); // the choice is remembered
+  });
+
+  it("an agent who opens the old /inbox reads the playbook answers, never the questions (D-144)", async () => {
+    await open("/history");
+    await openMenu();
+    await fireEvent.press(screen.getByTestId("role-switch-agent"));
+    await fireEvent.press(screen.getByRole("link", { name: /^Playbook/ }));
+    await drawerClosed();
+    expect(screen.getByTestId("playbook-search")).toBeOnTheScreen();
+    expect(screen.queryByTestId("playbook-add")).toBeNull();
+    await open("/inbox");
+    expect(screen.getByTestId("inbox-filter")).toBeOnTheScreen(); // an admin sees the questions
+    await openMenu();
+    await fireEvent.press(screen.getByTestId("role-switch-agent"));
+    await fireEvent.press(screen.getByLabelText("Close menu", { exact: true }));
+    await drawerClosed();
+    expect(screen.getByTestId("playbook-search")).toBeOnTheScreen();
+    expect(screen.queryByTestId("inbox-filter")).toBeNull();
+    expect(screen.queryByTestId("no-access")).toBeNull();
+  });
 
   it("a page outside the role's areas shows why instead of the page", async () => {
     await open("/admin/settings");
@@ -195,7 +209,7 @@ describe("navigation shell (D-023)", () => {
     await openMenu();
     expect(screen.getByTestId("nav-drawer")).toBeOnTheScreen();
     expect(screen.getByTestId("menu-button")).toBeExpanded();
-    for (const name of ["Call", "History", "Playbook", "Inbox", "Admin"]) {
+    for (const name of ["Home", "Call", "History", "Playbook", "Insights", "Admin"]) {
       expect(screen.getByRole("link", { name: new RegExp(`^${name}`) })).toBeOnTheScreen();
     }
     expect(screen.getByRole("link", { name: /^History/ })).toBeSelected();
@@ -203,12 +217,12 @@ describe("navigation shell (D-023)", () => {
     expect(screen.getByText("Company admin")).toBeOnTheScreen();
   });
 
-  it("shows the open-question count on Inbox and a dot on the menu button", async () => {
+  it("shows the open-question count on Playbook and a dot on the menu button (UX2-09)", async () => {
     await open("/history");
     expect(screen.getByTestId("menu-dot")).toBeOnTheScreen();
     expect(screen.getByLabelText("Open menu, 2 open questions")).toBeOnTheScreen();
     await openMenu();
-    expect(screen.getByRole("link", { name: /^Inbox/ })).toHaveTextContent(/Inbox\s*2/);
+    expect(screen.getByRole("link", { name: /^Playbook/ })).toHaveTextContent(/Playbook\s*2/);
   });
 
   it("a tap on the scrim closes the drawer", async () => {

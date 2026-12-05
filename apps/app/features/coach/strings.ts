@@ -53,6 +53,9 @@ const en = {
   "queue.snoozePick": "Pick a time",
   "queue.dismiss": "Dismiss",
   "queue.snoozed": "Snoozed",
+  "queue.review": "Review",
+  "queue.more": "More actions",
+  "queue.untitled": "Call review",
 
   "brief.title": "Morning brief",
   "brief.voice": "Listen",
@@ -131,6 +134,9 @@ const ar: Record<CoachTextKey, string> = {
   "queue.snoozePick": "اختر وقتاً",
   "queue.dismiss": "تجاهل",
   "queue.snoozed": "مؤجلة",
+  "queue.review": "راجِع",
+  "queue.more": "خيارات أخرى",
+  "queue.untitled": "مراجعة مكالمة",
 
   "brief.title": "موجز الصباح",
   "brief.voice": "استماع",

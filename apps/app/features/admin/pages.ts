@@ -74,6 +74,13 @@ export const ADMIN_GROUPS: readonly AdminGroup[] = [
         icon: "spark",
         terms: "learned instructions ratings learning التعليمات التقييمات",
       },
+      // UX2-12: the company's Sales DNA moved here from personal Settings.
+      {
+        href: "/admin/knowledge",
+        label: "settings.knowledge",
+        icon: "spark",
+        terms: "sales dna company offer icp pricing knowledge المعرفة ماذا نبيع",
+      },
       {
         href: "/admin/memory",
         label: { en: "Style memory", ar: "ذاكرة الأسلوب" },

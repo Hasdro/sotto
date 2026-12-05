@@ -75,7 +75,10 @@ describe("config health banner", () => {
     mockHealth = { status: "ok", reasons: [] };
     await wrap("admin");
     expect(screen.queryByTestId("health-banner")).toBeNull();
-    expect(screen.getByTestId("plan-banner")).toBeOnTheScreen();
+    // Managers and admins see the trial with days, seats and minutes (R3) once ≤ 7 days are left.
+    expect(screen.getByTestId("plan-banner")).toHaveTextContent(
+      /Free trial: 3 days left · 2 of 5 seats · 10 of 300 call minutes/,
+    );
   });
 
   it("an agent only sees what is theirs to fix", async () => {

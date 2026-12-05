@@ -22,7 +22,7 @@ import {
   useTheme,
   Wordmark,
 } from "@sotto/ui";
-import { usePathname } from "expo-router";
+import { usePathname, useRouter } from "expo-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -56,34 +56,23 @@ import { RoleSwitch } from "./RoleSwitch";
 import { Tutorial } from "./Tutorial";
 
 type NavItem = {
-  href:
-    | "/home"
-    | "/call"
-    | "/history"
-    | "/reports"
-    | "/coaching"
-    | "/intelligence"
-    | "/playbook"
-    | "/inbox"
-    | "/admin"
-    | "/settings"
-    | "/account";
+  href: "/home" | "/call" | "/history" | "/playbook" | "/reports" | "/admin";
   label: StringKey;
   /** Sotto's own icon beside every section name (owner, 22 Oct). */
   icon: IconName;
 };
 
+/**
+ * UX2-07 (D-144): six sections at most. Coaching and Company Intelligence are Insights tabs, the
+ * Inbox is Playbook › Open questions, and Settings and Account live in the profile menu.
+ */
 export const NAV: readonly NavItem[] = [
   { href: "/home", label: "nav.home", icon: "home" },
   { href: "/call", label: "nav.call", icon: "call" },
   { href: "/history", label: "nav.history", icon: "history" },
-  { href: "/reports", label: "nav.reports", icon: "reports" },
-  { href: "/coaching", label: "nav.coaching", icon: "spark" },
-  { href: "/intelligence", label: "nav.intelligence", icon: "spark" },
   { href: "/playbook", label: "nav.playbook", icon: "playbook" },
-  { href: "/inbox", label: "nav.inbox", icon: "inbox" },
+  { href: "/reports", label: "nav.insights", icon: "reports" },
   { href: "/admin", label: "nav.admin", icon: "admin" },
-  { href: "/settings", label: "nav.settings", icon: "settings" },
 ];
 
 export function isActive(pathname: string, href: string): boolean {
@@ -91,15 +80,37 @@ export function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-const ACCOUNT: NavItem = { href: "/account", label: "nav.account", icon: "account" };
-
-/** The nav items the current role may open (R3); Account when signed in to a server (D-022). */
+/** The nav items the current role may open (R3). */
 function useNav(): readonly NavItem[] {
   const { role } = useRole();
-  const items = NAV.filter(
-    (item) => item.href !== "/account" && ROLE_AREAS[role].includes(item.href),
-  );
-  return cloudOrigin() ? [...items, ACCOUNT] : items;
+  return NAV.filter((item) => ROLE_AREAS[role].includes(item.href));
+}
+
+/** The open-question count, for roles that see escalations (the Playbook item's badge). */
+function useQuestionsBadge(): number {
+  const { role } = useRole();
+  const openCount = useOpenCount();
+  return ROLE_AREAS[role].includes("/inbox") ? openCount : 0;
+}
+
+/** ⌘, (Ctrl+, on Windows) opens Settings, now that it has left the sidebar. Pure; for tests. */
+export function isSettingsShortcut(e: { metaKey?: boolean; ctrlKey?: boolean; key?: string }) {
+  return (e.metaKey === true || e.ctrlKey === true) && e.key === ",";
+}
+
+function useSettingsShortcut() {
+  const router = useRouter();
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!isSettingsShortcut(e)) return;
+      e.preventDefault();
+      router.push("/settings");
+    };
+    const doc = (globalThis as { document?: Document }).document;
+    doc?.addEventListener("keydown", onKey);
+    return () => doc?.removeEventListener("keydown", onKey);
+  }, [router]);
 }
 
 /**
@@ -132,6 +143,7 @@ export function ShellBanner() {
 export function AppShell({ children }: { children: ReactNode }) {
   // INT-08 (T-081 hub line): desktop notices for due follow-ups on every page, once per app.
   useFollowupNotices();
+  useSettingsShortcut();
   const wide = useIsWide();
   const { color } = useTheme();
   const { role } = useRole();
@@ -174,7 +186,7 @@ function NavPanel({ onClose }: { onClose?: () => void }) {
   const { role } = useRole();
   const pathname = usePathname();
   const nav = useNav();
-  const openCount = useOpenCount();
+  const openCount = useQuestionsBadge();
   const cloud = useCloud();
   const signedIn = cloud.status === "signed_in";
   const persona = signedIn ? { name: cloud.me.user.name } : personaFor(role);
@@ -208,7 +220,7 @@ function NavPanel({ onClose }: { onClose?: () => void }) {
               aria-current={active ? "page" : undefined}
               testID={`nav-${item.href.slice(1)}`}
               accessibilityLabel={
-                item.href === "/inbox" && openCount > 0
+                item.href === "/playbook" && openCount > 0
                   ? `${t(item.label)} ${openCount}`
                   : t(item.label)
               }
@@ -228,9 +240,9 @@ function NavPanel({ onClose }: { onClose?: () => void }) {
                 style={styles.grow}
                 numberOfLines={1}
               >
-                {item.href === "/inbox" && openCount > 0 ? `${t(item.label)} ` : t(item.label)}
+                {item.href === "/playbook" && openCount > 0 ? `${t(item.label)} ` : t(item.label)}
               </Text>
-              {item.href === "/inbox" && openCount > 0 ? <Count n={openCount} /> : null}
+              {item.href === "/playbook" && openCount > 0 ? <Count n={openCount} /> : null}
             </AppLink>
           );
         })}
@@ -246,7 +258,6 @@ function NavPanel({ onClose }: { onClose?: () => void }) {
         // The button's name is the person's own visible name (WCAG label in name); the hint
         // says what pressing it does.
         accessibilityHint={t("profile.open")}
-        disabled={!signedIn}
         onPress={() => setProfile(true)}
         testID="profile-open"
         style={({ pressed }) => [
@@ -335,9 +346,8 @@ function TopBar({ open, onOpen }: { open: boolean; onOpen: () => void }) {
   const { color } = useTheme();
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
-  const nav = useNav();
-  const openCount = useOpenCount();
-  const dot = openCount > 0 && nav.some((item) => item.href === "/inbox");
+  const openCount = useQuestionsBadge();
+  const dot = openCount > 0;
   // Phone top bar: floating glass chrome (D-041) over the canvas, no hairline.
   const glass = useGlassStyle();
   return (
