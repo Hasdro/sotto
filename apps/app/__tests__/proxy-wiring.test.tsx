@@ -14,12 +14,18 @@ const mockEmpty = () => ({
   [Symbol.asyncIterator]: () => ({ next: async () => ({ done: true, value: undefined }) }),
 });
 const mockStageOpts: Record<string, unknown>[] = [];
-const route = { provider: "openai", model: "m", settings: {} };
+const route = {
+  provider: "openai_compatible",
+  model: "m",
+  base_url: "https://llm.example.com/v1",
+  api_key_env: "EXAMPLE_LLM_KEY",
+  settings: {},
+};
 const mockBundle = {
   company: { name: "Acme", tone: "", call_goal: "", context: "" },
   keys: {},
   llm_proxy: true,
-  key_status: { OPENAI_API_KEY: 1 },
+  key_status: { EXAMPLE_LLM_KEY: 1 },
   stages: { summary: route, suggest: route, context_intake: route },
   prompts: {
     suggest: { body: "{{turn.text}}" },

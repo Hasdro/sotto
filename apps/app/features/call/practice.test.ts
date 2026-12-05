@@ -157,7 +157,7 @@ describe("a practice call", () => {
 });
 
 describe("the call start gate (SEC-01, SEC-06)", () => {
-  const live = { ...bundle, keys: {}, llm_proxy: true, key_status: { GROQ_API_KEY: 1 } };
+  const live = { ...bundle, keys: {}, llm_proxy: true, key_status: { EXAMPLE_LLM_KEY: 1 } };
   const start = async (b: typeof live = live) => {
     const bridge = connectLocal(b as CallBundle, handlers as never);
     bridge.send({ type: "start", scenario_id: null } as never);
