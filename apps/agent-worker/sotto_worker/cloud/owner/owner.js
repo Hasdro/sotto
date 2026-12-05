@@ -777,43 +777,6 @@ function renderMatrixForCompany() {
 }
 $("#matrixCompany")?.addEventListener("change", renderMatrixForCompany);
 $("#matrixSearch")?.addEventListener("input", renderMatrixForCompany);
-function confirmAction({ title, body, blast, confirmLabel = "Confirm", requireText = null }) {
-  return new Promise((resolve) => {
-    const dlg = $("#confirmDialog");
-    $("#confirmTitle").textContent = title;
-    $("#confirmBody").textContent = body;
-    const blastEl = $("#confirmBlast");
-    blastEl.textContent = blast || "";
-    blastEl.hidden = !blast;
-    const typeWrap = $("#confirmTypeWrap");
-    const input = $("#confirmInput");
-    const okBtn = $("#confirmOk");
-    const cancelBtn = $("#confirmCancel");
-    okBtn.textContent = confirmLabel;
-    input.value = "";
-    if (requireText) {
-      typeWrap.hidden = false;
-      $("#confirmTypeLabel").textContent = `Type "${requireText}" to confirm`;
-      okBtn.disabled = true;
-      input.oninput = () => {
-        okBtn.disabled = input.value !== requireText;
-      };
-    } else {
-      typeWrap.hidden = true;
-      okBtn.disabled = false;
-      input.oninput = null;
-    }
-    const done = (yes) => {
-      dlg.close();
-      resolve(yes);
-    };
-    cancelBtn.onclick = () => done(false);
-    okBtn.onclick = () => done(true);
-    dlg.oncancel = () => resolve(false);
-    dlg.showModal();
-    cancelBtn.focus();
-  });
-}
 function confirmKill(f) {
   return confirmAction({
     title: `Turn off ${featureName(f.id)} for everyone?`,

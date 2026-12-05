@@ -2225,6 +2225,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             "index.html",
             "company.html",
             "company.js",
+            "confirm.js",
             "logs.html",
             "logs.js",
             "local-models.html",

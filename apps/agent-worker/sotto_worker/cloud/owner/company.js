@@ -117,43 +117,6 @@ $("#sCopy").addEventListener("click", () =>
     () => toast("Select the text and copy it"),
   ),
 );
-function confirmAction({ title, body, blast, confirmLabel = "Confirm", requireText = null }) {
-  return new Promise((resolve) => {
-    const dlg = $("#confirmDialog");
-    $("#confirmTitle").textContent = title;
-    $("#confirmBody").textContent = body;
-    const blastEl = $("#confirmBlast");
-    blastEl.textContent = blast || "";
-    blastEl.hidden = !blast;
-    const typeWrap = $("#confirmTypeWrap");
-    const input = $("#confirmInput");
-    const okBtn = $("#confirmOk");
-    const cancelBtn = $("#confirmCancel");
-    okBtn.textContent = confirmLabel;
-    input.value = "";
-    if (requireText) {
-      typeWrap.hidden = false;
-      $("#confirmTypeLabel").textContent = `Type "${requireText}" to confirm`;
-      okBtn.disabled = true;
-      input.oninput = () => {
-        okBtn.disabled = input.value !== requireText;
-      };
-    } else {
-      typeWrap.hidden = true;
-      okBtn.disabled = false;
-      input.oninput = null;
-    }
-    const done = (yes) => {
-      dlg.close();
-      resolve(yes);
-    };
-    cancelBtn.onclick = () => done(false);
-    okBtn.onclick = () => done(true);
-    dlg.oncancel = () => resolve(false);
-    dlg.showModal();
-    cancelBtn.focus();
-  });
-}
 
 // --- tiles (D-092): one tile per section; a tile opens its section in #tileDialog -------------
 // The section node is moved into the dialog while open and moved back on close, so every
