@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="/owner/fonts.css">
   <link rel="stylesheet" href="/owner/components.css">
   <link rel="stylesheet" href="/owner/owner.css">
+  <script src="/owner/selector.js" defer></script>
+  <script src="/owner/override.js" defer></script>
   <script src="/owner/logs.js" defer></script>
 </head>
 <body>
@@ -39,20 +41,7 @@
     </section>
     <section class="panel narrow" aria-labelledby="override-heading">
       <h2 id="override-heading">Per-user override (D-095)</h2>
-      <form id="logs-user-form">
-        <label for="logsUserCompany">Company</label>
-        <select id="logsUserCompany" name="company_id"></select>
-        <label for="logsUserId">User ID</label>
-        <input id="logsUserId" name="user_id" placeholder="user-id" autocomplete="off" spellcheck="false" required>
-        <label for="logsUserMode">Override</label>
-        <select id="logsUserMode" name="mode">
-          <option value="inherit">Inherit company</option>
-          <option value="on">Force on</option>
-          <option value="off">Force off</option>
-        </select>
-        <p><button type="submit" class="primary">Save user override</button></p>
-      </form>
-      <div id="logs-user-list"><div class="skel" aria-hidden="true"><span class="skel-line"></span><span class="skel-line skel-line--short"></span></div></div>
+      <div id="logs-user-override"></div>
     </section>
   </div></main>
 </div>

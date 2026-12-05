@@ -1384,3 +1384,60 @@ ul.plain li label {
 .field-hint:empty {
   display: none;
 }
+
+/* Shared searchable selector (SS-203). The list is fixed-positioned by selector.js so table
+   wrappers do not clip it. */
+.ss-select {
+  position: relative;
+  inline-size: 100%;
+}
+.ss-select-list {
+  position: fixed;
+  z-index: 50;
+  max-block-size: 16rem;
+  max-inline-size: min(28rem, 92vw);
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--ss-space-xs);
+  list-style: none;
+  border: 1px solid var(--ss-border-strong);
+  border-radius: var(--ss-radius-lg);
+  background: var(--ss-surface);
+  box-shadow: var(--ss-glass-shadow);
+}
+.ss-select-list[hidden] {
+  display: none;
+}
+.ss-select-list li {
+  display: flex;
+  flex-direction: column;
+  padding: var(--ss-space-sm) var(--ss-space-md);
+  border-radius: var(--ss-radius-md, 6px);
+  cursor: pointer;
+}
+.ss-select-list li.is-active {
+  background: var(--ss-primary);
+  color: var(--ss-on-primary);
+}
+.ss-select-list li.is-active .ss-select-desc {
+  color: inherit;
+}
+.ss-select-list li.ss-select-empty {
+  cursor: default;
+  color: var(--ss-text-muted);
+}
+.ss-select-desc {
+  font-size: var(--ss-text-label);
+  color: var(--ss-text-muted);
+  overflow-wrap: anywhere;
+}
+.pick-cell .ss-select {
+  min-inline-size: 14rem;
+}
+.override-row {
+  align-items: center;
+  justify-content: space-between;
+}
+.override-who {
+  flex: 1 1 14rem;
+}

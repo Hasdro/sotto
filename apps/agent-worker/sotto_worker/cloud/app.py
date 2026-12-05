@@ -2472,6 +2472,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             "company.html",
             "company.js",
             "confirm.js",
+            "selector.js",
+            "override.js",
             "savebar.js",
             "validate.js",
             "logs.html",
