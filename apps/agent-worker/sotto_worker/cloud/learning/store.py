@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS learned_versions (
 CREATE TABLE IF NOT EXISTS learning_state (
   company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
   active_version INTEGER NOT NULL DEFAULT 0,
-  review_before_apply INTEGER NOT NULL DEFAULT 0
+  review_before_apply INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS learning_seen (
   company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -99,6 +99,7 @@ class LearningStore:
     def rate(self, who: Principal, data: dict[str, Any]) -> dict[str, Any]:
         self.s.require_feature(who, "card_ratings")
         call_id = _call_id(data.get("call_id"))
+        self.s.require_own_call(who, call_id)
         card_id = data.get("card_id")
         if not isinstance(card_id, str) or not 0 < len(card_id) <= 80:
             raise CloudError("invalid", "card_id is required")
@@ -184,6 +185,11 @@ class LearningStore:
         rows = self.s._q("SELECT * FROM learning_state WHERE company_id=?", (company_id,))
         return rows[0] if rows else None
 
+    @staticmethod
+    def _review_on(st: sqlite3.Row | None) -> bool:
+        """Missing learning_state row defaults review_before_apply to True (SEC-04)."""
+        return True if st is None else bool(st["review_before_apply"])
+
     def _version(self, company_id: str, version: int) -> sqlite3.Row | None:
         rows = self.s._q(
             "SELECT * FROM learned_versions WHERE company_id=? AND version=?",
@@ -268,6 +274,7 @@ class LearningStore:
         per call, and only after that person rated at least three cards in it."""
         self.s.require_feature(who, "learned_instructions")
         call_id = _call_id(data.get("call_id"))
+        self.s.require_own_call(who, call_id)
         if self.ratings_in_call(who, call_id) < MIN_RATINGS:
             raise CloudError("too_few_ratings", f"rate at least {MIN_RATINGS} cards first")
         raw = data.get("instructions")
@@ -300,7 +307,8 @@ class LearningStore:
             for text in texts
         ] + kept_off
         st = self._state(who.company)
-        review = bool(st and st["review_before_apply"])
+        review_on = self._review_on(st)
+        needs_review = who.role != "admin" or review_on
         with self.s._tx() as db:
             done = db.execute(
                 "SELECT version, status FROM learned_versions WHERE company_id=?"
@@ -309,7 +317,7 @@ class LearningStore:
             ).fetchone()
             if done:  # a retried upload never makes a second version
                 return {"version": int(done["version"]), "status": done["status"]}
-            status = "pending" if review else "applied"
+            status = "pending" if needs_review else "applied"
             version = self._write_version(
                 db,
                 who.company,
@@ -321,7 +329,7 @@ class LearningStore:
             )
             self.s.audit(
                 db,
-                "learning.proposed" if review else "learning.applied",
+                "learning.proposed" if needs_review else "learning.applied",
                 f"v{version} from call {call_id}: {len(texts)} instructions",
                 company_id=who.company,
                 actor=who,
@@ -361,7 +369,7 @@ class LearningStore:
         ]
         return {
             "active_version": active,
-            "review_before_apply": bool(st and st["review_before_apply"]),
+            "review_before_apply": self._review_on(st),
             "items": self._active_items(who.company),
             "versions": versions,
             "pending": [v["version"] for v in versions if v["status"] == "pending"],
