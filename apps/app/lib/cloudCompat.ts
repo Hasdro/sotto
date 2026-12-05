@@ -5,7 +5,7 @@
  */
 import {
   type CallBundle,
-  makeLLM,
+  makeStageLLM,
   PlaybookIndex,
   realClock,
   renderPrompt,
@@ -13,6 +13,7 @@ import {
 } from "@sotto/engine";
 import { cloudApi, cloudState, refreshCloud } from "./cloud";
 import { deviceCall, deviceCalls } from "./deviceHistory";
+import { makeProxyFactory } from "./llmProxy";
 
 type Init = { method?: string; body?: unknown };
 const LIVE_STAGES = new Set(["trigger", "suggest", "suggest_backup"]);
@@ -121,7 +122,13 @@ async function measure(stage: string) {
     .filter((l) => l.speaker === "customer" && index.lookup(l.text) === null)
     .map((l) => l.text)
     .slice(0, 3);
-  const llm = makeLLM(route, b.keys ?? {}, realClock);
+  const proxyFactory = makeProxyFactory();
+  const llm = makeStageLLM(stage, route, {
+    keys: b.keys ?? {},
+    clock: realClock,
+    proxyFactory,
+    proxyEnabled: Boolean(proxyFactory) && b.llm_proxy !== false,
+  });
   const times: number[] = [];
   for (const q of questions) {
     const text = renderPrompt(prompt.body, {

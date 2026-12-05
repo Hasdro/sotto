@@ -23,6 +23,7 @@ let mockFeatures: Record<string, { state: string }> = {};
 jest.mock("../../lib/cloud", () => ({
   CloudError: class extends Error {},
   cloudApi: (...args: unknown[]) => mockApi(...(args as [])),
+  cloudOrigin: () => "https://srv.test",
   cloudState: () => ({ status: "signed_in", me: { features: mockFeatures } }),
   setCallLive: (on: boolean) => mockLive.push(on),
 }));

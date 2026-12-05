@@ -17,7 +17,10 @@ import { LocaleProvider } from "../lib/locale";
 
 jest.mock("@sotto/engine", () => ({
   ...jest.requireActual("@sotto/engine"),
-  buildRuntime: () => ({ router: {}, company: {} }),
+  buildRuntime: (...a: unknown[]) => {
+    mockBuildArgs.push(a);
+    return { router: {}, company: {} };
+  },
   draftFollowUp: jest.fn(async () => ({ subject: "Your demo", body: "Thanks for today." })),
 }));
 
@@ -25,6 +28,7 @@ let mockCloud: unknown = { status: "off" };
 jest.mock("../lib/useCloud", () => ({ useCloud: () => mockCloud }));
 type Call = { path: string; method: string; body: unknown };
 const mockCalls: Call[] = [];
+const mockBuildArgs: unknown[][] = [];
 let mockRoutes: Record<string, (body: unknown) => unknown> = {};
 jest.mock("../lib/cloud", () => {
   class CloudError extends Error {
@@ -38,6 +42,7 @@ jest.mock("../lib/cloud", () => {
   }
   return {
     CloudError,
+    cloudOrigin: () => "https://srv.test",
     refreshFeatures: jest.fn(),
     cloudApi: jest.fn(async (path: string, init: { method?: string; body?: unknown } = {}) => {
       const method = init.method ?? "GET";
@@ -395,6 +400,7 @@ describe("FollowUp card (UX-05, draft D-045 (backlog))", () => {
     );
     expect(screen.getByTestId("email-subject").props.value).toBe("Your demo");
     expect(screen.getAllByTestId("followup")).toHaveLength(1);
+    expect(typeof mockBuildArgs.at(-1)?.[3]).toBe("function"); // SEC-01: server proxy factory
     expect(screen.queryByTestId("whatsapp-action")).toBeNull();
     await fireEvent.press(screen.getByTestId("followup-channel-whatsapp"));
     await waitFor(() => expect(screen.getByTestId("whatsapp-name")).toBeTruthy());

@@ -10,6 +10,7 @@ import { Badge, Button, Panel, SegmentedControl, Stack, space, Text, TextField }
 import { useCallback, useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { FeatureGate } from "../../components/FeatureGate";
+import { makeProxyFactory } from "../../lib/llmProxy";
 import { MAX_ANSWER_WORDS, wordCount } from "../escalations/flow";
 import { type BootstrapSource, type BootstrapState, bootstrapApi, type Draft } from "./api";
 import { draftPairs } from "./draft";
@@ -84,7 +85,13 @@ function Bootstrap({ bundle, onApproved, fetchFn }: PanelProps) {
                 source === "website" ? { source, url: url.trim() } : { source },
               )
             ).text;
-      const runtime = buildRuntime(bundle, undefined, fetchFn ?? defaultFetch());
+      const fetchImpl = fetchFn ?? defaultFetch();
+      const runtime = buildRuntime(
+        bundle,
+        undefined,
+        fetchImpl,
+        makeProxyFactory({ fetchFn: fetchImpl }),
+      );
       const pairs = await draftPairs({
         router: runtime.router,
         bundle,
