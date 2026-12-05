@@ -7,6 +7,8 @@ const hintOf = (scope) => scope.locator(".field-hint").first();
 async function view(page, name) {
   await page.locator(`button[data-view="${name}"]`).click({ force: true });
   await page.locator(`#v-${name}`).waitFor({ state: "visible", timeout: 10_000 });
+  // SS-108b: the view's blocks stay hidden behind a skeleton until its load finishes.
+  await page.locator(`#v-${name} > .skel`).waitFor({ state: "detached", timeout: 10_000 });
 }
 
 // Empty -> disabled + hint naming `label`; after `fill()` -> enabled and the hint is gone.
