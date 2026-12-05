@@ -227,6 +227,8 @@ export type CallBundle = {
   keys: Record<string, string> | null;
   plan?: PlanState;
   key_status?: Record<string, number>;
+  /** Task 1.2: when true, cloud-hosted LLM stages run through the server proxy. */
+  llm_proxy?: boolean;
   /** R11: the org's active learned instructions (null/absent: feature off or an older server). */
   learned?: { version: number; instructions: string[] } | null;
   /** R11 / A4: merged company + personal style memory rules injected into suggest prompt. */

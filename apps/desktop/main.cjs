@@ -36,6 +36,7 @@ const {
   attachWindowSafety,
   registerSafetyIpc,
 } = require("./crash-safety.cjs");
+const { safeDecodePathname, isOwnAppSender: checkOwnAppSender } = require("./ipc-guard.cjs");
 
 const WEB = path.join(__dirname, "web");
 const ORIGIN = "app://sotto";
@@ -95,8 +96,16 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 async function serve(request) {
-  const { pathname } = new URL(request.url);
-  let file = path.normalize(path.join(WEB, decodeURIComponent(pathname)));
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return new Response("not found", { status: 404 });
+  }
+  const { pathname } = url;
+  const decoded = safeDecodePathname(pathname);
+  if (decoded === null) return new Response("not found", { status: 404 });
+  let file = path.normalize(path.join(WEB, decoded));
   if (path.relative(WEB, file).startsWith("..")) return new Response("not found", { status: 404 });
   const exists = fs.existsSync(file) && fs.statSync(file).isFile();
   if (!exists) {
@@ -248,6 +257,10 @@ function createTray() {
   updateTray();
 }
 
+function isOwnAppSender(event) {
+  return checkOwnAppSender(event, { mainWin, miniWin, origin: ORIGIN });
+}
+
 ipcMain.on("mini-state", (event, state) => {
   if (event.sender !== mainWin?.webContents) return; // only the main window feeds it
   const changed = Boolean(state?.live) !== Boolean(lastMini?.live);
@@ -255,8 +268,14 @@ ipcMain.on("mini-state", (event, state) => {
   if (changed) updateTray();
   if (miniWin && !miniWin.isDestroyed()) miniWin.webContents.send("mini-state", state);
 });
-ipcMain.handle("mini-last", () => lastMini);
-ipcMain.on("mini-show", (_event, show) => showMini(Boolean(show)));
+ipcMain.handle("mini-last", (event) => {
+  if (!isOwnAppSender(event)) return null;
+  return lastMini;
+});
+ipcMain.on("mini-show", (event, show) => {
+  if (!isOwnAppSender(event)) return;
+  showMini(Boolean(show));
+});
 ipcMain.on("mini-enabled", (event, enabled) => {
   if (event.sender !== mainWin?.webContents) return; // the main window's Settings decide
   miniEnabled = Boolean(enabled);
@@ -445,7 +464,10 @@ function watchCalls() {
   child.on("error", () => {}); // no helper, no auto pick-up: the Start button still works
   app.on("will-quit", () => child.kill());
 }
-ipcMain.handle("call-state", () => callState);
+ipcMain.handle("call-state", (event) => {
+  if (!isOwnAppSender(event)) return { app: null };
+  return callState;
+});
 app.whenReady().then(watchCalls);
 
 app.on("window-all-closed", () => {

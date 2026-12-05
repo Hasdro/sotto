@@ -194,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     store = open_store(env)
     static = args.static if args.static.exists() else None
+    trusted_raw = env.get("SOTTO_TRUSTED_PROXY", "127.0.0.1,::1")
+    trusted_proxies = tuple(entry.strip() for entry in trusted_raw.split(",") if entry.strip())
     config = CloudConfig(
         public_origin=origin,
         owner_origin=env.get("SOTTO_OWNER_ORIGIN") or None,
@@ -203,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
         recordings=Recordings(data_dir(env) / "recordings"),
         mailer=load_mailer(data_dir(env) / "email.json", Vault(secret(env, data_dir(env)))),
         run_scheduler=True,  # T-081: one in-process runner (follow-up steps, weekly jobs)
+        trusted_proxies=trusted_proxies,
     )
     app = create_cloud_app(config, store, Seed.load())
     import uvicorn
@@ -214,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
         port=args.port,
         log_level="warning",
         proxy_headers=True,
-        forwarded_allow_ips=env.get("SOTTO_TRUSTED_PROXY", "127.0.0.1"),
+        forwarded_allow_ips=trusted_raw,
     )
     return 0
 
