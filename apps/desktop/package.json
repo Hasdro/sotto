@@ -36,6 +36,7 @@
       "deep-link.cjs",
       "notify.cjs",
       "crash-safety.cjs",
+      "ipc-guard.cjs",
       "web/**/*",
       "package.json",
       "build-assets/trayTemplate.png",
