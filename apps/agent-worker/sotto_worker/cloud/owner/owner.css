@@ -715,6 +715,17 @@ dialog.ss-sheet.ss-glass {
     0 0 0 1px var(--ss-glass-ring),
     var(--ss-glass-shadow-elevated);
 }
+/* The modal dialog is already positioned, so the × anchors to it. */
+.ss-confirm-close {
+  position: absolute;
+  top: var(--ss-space-sm);
+  inset-inline-end: var(--ss-space-sm);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: var(--ss-text-title);
+  line-height: 1;
+}
 dialog h2 {
   margin: 0 0 var(--ss-space-sm);
   font-size: var(--ss-text-title);

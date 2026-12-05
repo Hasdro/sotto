@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/owner/fonts.css">
 <link rel="stylesheet" href="/owner/components.css">
 <link rel="stylesheet" href="/owner/owner.css">
+<script src="/owner/confirm.js" defer></script>
 <script src="/owner/owner.js" defer></script>
 <script src="/owner/platform.js" defer></script>
 </head>
@@ -392,6 +393,7 @@
 
 <dialog id="confirmDialog" class="ss-sheet ss-glass" aria-labelledby="confirmTitle">
   <form method="dialog">
+    <button type="button" id="confirmClose" class="ghost ss-confirm-close" aria-label="Close">×</button>
     <h2 id="confirmTitle">Confirm action</h2>
     <p id="confirmBody"></p>
     <p id="confirmBlast" class="note"></p>
