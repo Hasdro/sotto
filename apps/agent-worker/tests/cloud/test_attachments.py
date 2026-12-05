@@ -3,11 +3,17 @@ upload, company isolation, and the follow-up email carries the chosen file (prev
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
+import pytest
 from starlette.testclient import TestClient
 
+from sotto_worker.cloud.app import CloudConfig, create_cloud_app
+from sotto_worker.cloud.bundle import Seed
+from sotto_worker.cloud.scheduler.runner import DAY_MS
 from sotto_worker.cloud.store import CloudStore
+from tests.cloud.conftest import ORIGIN, SignUp
 from tests.cloud.fake_smtp import FakeSmtp
 from tests.cloud.test_email import (  # noqa: F401 (fixtures)
     agent,
@@ -111,3 +117,127 @@ def test_the_email_carries_the_chosen_attachment(
     mclient.put("/api/v1/company/features/email_attachments", json={"enabled": False}, headers=h)
     r = mclient.post("/api/v1/email/preview", json={**draft(), "attachments": [fid]}, headers=ag)
     assert r.status_code == 403
+
+
+# --- issue screenshot uploads: magic bytes, rate limit, serving headers, orphan prune (SEC-07) ---
+
+ISSUES = "/api/v1/issue-attachments"
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+MAGIC = {
+    "image/png": PNG,
+    "image/jpeg": b"\xff\xd8\xff\xe0" + b"0" * 64,
+    "image/gif": b"GIF89a" + b"0" * 64,
+    "image/webp": b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"0" * 64,
+}
+
+
+def test_issue_upload_accepts_each_image_magic(client: TestClient, sign_up: SignUp) -> None:
+    auth = sign_up()["auth"]
+    for kind, blob in MAGIC.items():
+        r = client.post(ISSUES, content=blob, headers={**auth, "content-type": kind})
+        assert r.status_code == 201, (kind, r.text)
+    gif87 = client.post(
+        ISSUES, content=b"GIF87a" + b"0" * 8, headers={**auth, "content-type": "image/gif"}
+    )
+    assert gif87.status_code == 201
+
+
+@pytest.mark.parametrize(
+    "blob", [b"<html><script>alert(1)</script></html>", b"plain text", b"\x89PNG"]
+)
+def test_issue_upload_rejects_non_image_bytes(
+    client: TestClient, sign_up: SignUp, blob: bytes
+) -> None:
+    auth = sign_up()["auth"]
+    r = client.post(ISSUES, content=blob, headers={**auth, "content-type": "image/png"})
+    assert r.status_code == 400
+    assert r.json()["code"] == "invalid"
+    assert r.json()["error"] == "send a valid PNG, JPEG, WebP or GIF image"
+
+
+def test_issue_upload_rejects_magic_of_another_type(client: TestClient, sign_up: SignUp) -> None:
+    auth = sign_up()["auth"]
+    for kind in MAGIC:
+        other = next(b for k, b in MAGIC.items() if k != kind)
+        r = client.post(ISSUES, content=other, headers={**auth, "content-type": kind})
+        assert r.status_code == 400, kind
+    riff_not_webp = b"RIFF\x10\x00\x00\x00WAVEfmt " + b"0" * 16
+    r = client.post(ISSUES, content=riff_not_webp, headers={**auth, "content-type": "image/webp"})
+    assert r.status_code == 400
+
+
+def test_issue_upload_is_limited_per_user(client: TestClient, sign_up: SignUp) -> None:
+    a = sign_up("Acme", "admin@acme.test")["auth"]
+    b = sign_up("Beta", "admin@beta.test")["auth"]
+    for _ in range(10):
+        r = client.post(ISSUES, content=PNG, headers={**a, "content-type": "image/png"})
+        assert r.status_code == 201, r.text
+    r = client.post(ISSUES, content=PNG, headers={**a, "content-type": "image/png"})
+    assert r.status_code == 429
+    assert r.json()["code"] == "rate_limited"
+    ok = client.post(ISSUES, content=PNG, headers={**b, "content-type": "image/png"})
+    assert ok.status_code == 201
+
+
+def test_owner_upload_checks_magic_and_is_limited(owner: TestClient) -> None:
+    path = "/api/owner/issue-attachments"
+    head = {"origin": ORIGIN, "content-type": "image/png"}
+    bad = owner.post(path, content=b"<html>", headers=head)
+    assert bad.status_code == 400
+    assert bad.json()["code"] == "invalid"
+    for _ in range(9):  # the rejected upload above used one slot of the ten
+        assert owner.post(path, content=PNG, headers=head).status_code == 201
+    assert owner.post(path, content=PNG, headers=head).status_code == 429
+
+
+def test_issue_get_is_sandboxed_and_inline(client: TestClient, sign_up: SignUp) -> None:
+    auth = sign_up()["auth"]
+    url = client.post(ISSUES, content=PNG, headers={**auth, "content-type": "image/png"}).json()[
+        "url"
+    ]
+    got = client.get(f"{ISSUES}/{url.rsplit('/', 1)[1]}")
+    assert got.status_code == 200
+    assert got.headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert got.headers["content-disposition"] == "inline"
+    assert got.headers["content-type"] == "image/png"
+
+
+def test_prune_deletes_only_old_unreferenced_attachments(
+    client: TestClient, sign_up: SignUp, store: CloudStore
+) -> None:
+    auth = sign_up()["auth"]
+    day = 24 * 3600 * 1000
+    now = 10 * day
+    tokens = {n: f"{i:032x}" for i, n in enumerate(["old_orphan", "old_used", "new_orphan"], 1)}
+    for name, t in tokens.items():
+        store.save_issue_attachment(t, "image/png", PNG)
+        age = now - 2 * day if name.startswith("old") else now - 1000
+        with store._tx() as db:
+            db.execute("UPDATE issue_attachments SET created_at = ? WHERE token = ?", (age, t))
+    r = client.post(
+        "/api/v1/bug-reports",
+        json={
+            "title": "Broken",
+            "description": "x",
+            "screenshot_url": f"{ORIGIN}{ISSUES}/{tokens['old_used']}",
+        },
+        headers={**auth, "origin": ORIGIN},
+    )
+    assert r.status_code == 201, r.text
+    assert store.prune_orphan_issue_attachments(now - day) == 1
+    assert store.issue_attachment(tokens["old_orphan"]) is None
+    assert store.issue_attachment(tokens["old_used"]) is not None
+    assert store.issue_attachment(tokens["new_orphan"]) is not None
+
+
+def test_prune_job_runs_daily_through_the_scheduler(store: CloudStore, seed: Seed) -> None:
+    app = create_cloud_app(CloudConfig(public_origin=ORIGIN, static_dir=None), store, seed)
+    assert app.scheduler is not None
+    job = app.scheduler.jobs["orphan_attachments_prune"]
+    assert job.every_ms == DAY_MS
+    now = 10 * DAY_MS
+    store.save_issue_attachment("a" * 32, "image/png", PNG)
+    with store._tx() as db:
+        db.execute("UPDATE issue_attachments SET created_at = ?", (now - 2 * DAY_MS,))
+    assert "orphan_attachments_prune" in asyncio.run(app.scheduler.tick(now))["jobs"]
+    assert store.issue_attachment("a" * 32) is None

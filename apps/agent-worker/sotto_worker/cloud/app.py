@@ -358,6 +358,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         store, "otp_guess", per_key=5, window_s=3600, clock=config.clock
     )  # failed verifies
     crm_limit = RateLimit(per_key=10, total=200, window_s=3600)
+    attachment_limit = RateLimit(per_key=10, total=2000, window_s=3600)  # screenshot uploads
     persistent_limits = (
         login_limit,
         owner_limit,
@@ -493,6 +494,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         PersistentRateLimit.prune_all(store, persistent_limits, now)
 
     scheduler.register("rate_limits_prune", 3600 * 1000, rate_limits_prune_job)
+
+    async def orphan_attachments_prune_job(now: int) -> None:
+        store.prune_orphan_issue_attachments(now - DAY_MS)
+
+    scheduler.register("orphan_attachments_prune", DAY_MS, orphan_attachments_prune_job)
 
     def _coach_llm_factory(company_id: str) -> LLMAdapter:
         routing = apply_overrides(
@@ -1315,18 +1321,34 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024
     ATTACHMENT_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 
-    async def save_issue_attachment(request: Request) -> Response:
+    def has_image_magic(content_type: str, head: bytes) -> bool:
+        if content_type == "image/png":
+            return head[:8] == b"\x89PNG\r\n\x1a\n"
+        if content_type == "image/jpeg":
+            return head[:3] == b"\xff\xd8\xff"
+        if content_type == "image/gif":
+            return head[:6] in (b"GIF87a", b"GIF89a")
+        if content_type == "image/webp":
+            return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+        return False
+
+    async def save_issue_attachment(request: Request, user_id: str) -> Response:
         """Validate, store, and return the public URL JSON for one uploaded screenshot."""
         content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
         if content_type not in ATTACHMENT_TYPES:
             raise CloudError("invalid", "send a PNG, JPEG, WebP or GIF image")
-        data = b""
+        if not attachment_limit.hit(user_id):
+            return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many uploads; wait")
+        buf = bytearray()
         async for chunk in request.stream():
-            data += chunk
-            if len(data) > ATTACHMENT_MAX_BYTES:
+            buf += chunk
+            if len(buf) > ATTACHMENT_MAX_BYTES:
                 raise CloudError("too_large", "screenshot is too large (max 5 MB)")
-        if not data:
+        if not buf:
             raise CloudError("invalid", "send an image")
+        if not has_image_magic(content_type, bytes(buf[:12])):
+            raise CloudError("invalid", "send a valid PNG, JPEG, WebP or GIF image")
+        data = bytes(buf)
         token = secrets.token_hex(16)
         store.save_issue_attachment(token, content_type, data)
         origin = (config.public_origin or "http://localhost:8788").rstrip("/")
@@ -1347,7 +1369,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             owner = store.principal(cookie, kind="owner") if cookie else None
             if owner is None or not owner.is_owner:
                 return fail(HTTPStatus.UNAUTHORIZED, "signed_out", "sign in again")
-        return await save_issue_attachment(request)
+            who = owner
+        return await save_issue_attachment(request, who.user_id)
 
     @handle
     async def attachment_get(request: Request) -> Response:
@@ -1363,7 +1386,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         return Response(
             content=blob,
             media_type=content_type,
-            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "Content-Disposition": "inline",
+            },
         )
 
     @app_route
@@ -2423,8 +2450,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             status_code=HTTPStatus.CREATED,
         )
 
-    async def o_attachment_upload(r: Request, _who: Principal) -> Response:
-        return await save_issue_attachment(r)
+    async def o_attachment_upload(r: Request, who: Principal) -> Response:
+        return await save_issue_attachment(r, who.user_id)
 
     async def o_crm_secret(r: Request, who: Principal) -> Response:
         """Rotates the CRM's shared secret; the secret is shown once, only its hash is kept."""
