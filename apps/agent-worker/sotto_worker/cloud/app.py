@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import ipaddress
 import json
 import mimetypes
 import re
@@ -69,6 +70,7 @@ from sotto_worker.cloud.owner import memory as owner_memory
 from sotto_worker.cloud.owner import platform
 from sotto_worker.cloud.owner import routes as owner_routes
 from sotto_worker.cloud.owner import setup as owner_setup
+from sotto_worker.cloud.ratelimit import PersistentRateLimit
 from sotto_worker.cloud.recordings import KINDS, Recordings
 from sotto_worker.cloud.routing import local_models as lm_mod
 from sotto_worker.cloud.routing.job import weekly as routing_weekly
@@ -181,6 +183,7 @@ class CloudConfig:
     merge_runner: MergeRunner | None = None  # tests: fake style-memory merger
     run_scheduler: bool = False  # T-081: `serve` starts the in-process runner; tests tick by hand
     clock: Callable[[], int] = field(default=now_ms)  # ms; tests inject a fake clock
+    trusted_proxies: tuple[str, ...] = ("127.0.0.1", "::1")
 
 
 async def mint_stt_token(vendor: str, key: str) -> dict[str, Any]:
@@ -225,13 +228,19 @@ async def list_models(provider_id: str, url: str, key: str) -> list[str]:
 def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Headers:
     # Only FAILED sign-ins count, so real users cannot be locked out by volume alone; the owner
     # has a limiter of its own, so a flood on the app login never locks the owner out.
-    login_limit = RateLimit(per_key=10, total=300, window_s=600)
-    owner_limit = RateLimit(per_key=10, total=50, window_s=600)
-    password_limit = RateLimit(per_key=5, total=500, window_s=600)
+    login_limit = PersistentRateLimit(store, "login", per_key=10, window_s=600, clock=config.clock)
+    owner_limit = PersistentRateLimit(store, "owner", per_key=10, window_s=600, clock=config.clock)
+    password_limit = PersistentRateLimit(
+        store, "password", per_key=5, window_s=600, clock=config.clock
+    )
     escalation_limit = RateLimit(per_key=60, total=5000, window_s=3600)
-    signup_limit = RateLimit(per_key=5, total=60, window_s=3600)
+    signup_limit = PersistentRateLimit(
+        store, "signup", per_key=5, window_s=3600, clock=config.clock
+    )
     token_limit = RateLimit(per_key=60, total=2000, window_s=3600)
-    refresh_limit = RateLimit(per_key=30, total=3000, window_s=600)  # failures only
+    refresh_limit = PersistentRateLimit(
+        store, "refresh", per_key=30, window_s=600, clock=config.clock
+    )  # failures only
     zoho_limit = RateLimit(per_key=60, total=6000, window_s=60)  # org's daily Zoho credits
     send_limit = RateLimit(per_key=10, total=600, window_s=60)  # email + WhatsApp sends
     coach_llm_limit = RateLimit(per_key=30, total=2000, window_s=600)
@@ -239,21 +248,49 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     # UX-39 (draft D-053 (backlog)): reset requests, per address and per client (counted on every
     # request).
     # No small global cap: it would let anyone switch resets off for everyone (security review).
-    reset_limit = RateLimit(per_key=5, total=1_000_000, window_s=3600)  # per address
-    reset_client_limit = RateLimit(per_key=20, total=1_000_000, window_s=3600)  # per client
-    reset_guess_limit = RateLimit(per_key=5, total=1_000_000, window_s=3600)  # failed confirms
+    reset_limit = PersistentRateLimit(
+        store, "reset", per_key=5, window_s=3600, clock=config.clock
+    )  # per address
+    reset_client_limit = PersistentRateLimit(
+        store, "reset_client", per_key=20, window_s=3600, clock=config.clock
+    )  # per client
+    reset_guess_limit = PersistentRateLimit(
+        store, "reset_guess", per_key=5, window_s=3600, clock=config.clock
+    )  # failed confirms
     # ZC-06: each person reports failures at most this often; ZC-10: Zoho Forms sign-ups per
     # client address and in total (abuse cap: the owner rotates the secret if it leaks).
     failure_report_limit = RateLimit(per_key=30, total=20_000, window_s=3600)
     hook_limit = RateLimit(per_key=10, total=200, window_s=3600)
-    hook_secret_limit = RateLimit(per_key=10, total=1_000_000, window_s=3600)  # failures only
+    hook_secret_limit = PersistentRateLimit(
+        store, "hook_secret", per_key=10, window_s=3600, clock=config.clock
+    )  # failures only
     zoho_notify_limit = RateLimit(per_key=60, total=100_000, window_s=60)  # per Zoho channel
     # Round 3 (D-087): OTP requests and guesses, per address and per client (counted on every
     # request, like the reset flow); the CRM's new-company calls, per client address.
-    otp_limit = RateLimit(per_key=5, total=1_000_000, window_s=3600)  # per address
-    otp_client_limit = RateLimit(per_key=20, total=1_000_000, window_s=3600)  # per client
-    otp_guess_limit = RateLimit(per_key=5, total=1_000_000, window_s=3600)  # failed verifies
+    otp_limit = PersistentRateLimit(
+        store, "otp", per_key=5, window_s=3600, clock=config.clock
+    )  # per address
+    otp_client_limit = PersistentRateLimit(
+        store, "otp_client", per_key=20, window_s=3600, clock=config.clock
+    )  # per client
+    otp_guess_limit = PersistentRateLimit(
+        store, "otp_guess", per_key=5, window_s=3600, clock=config.clock
+    )  # failed verifies
     crm_limit = RateLimit(per_key=10, total=200, window_s=3600)
+    persistent_limits = (
+        login_limit,
+        owner_limit,
+        password_limit,
+        refresh_limit,
+        signup_limit,
+        reset_limit,
+        reset_client_limit,
+        reset_guess_limit,
+        otp_limit,
+        otp_client_limit,
+        otp_guess_limit,
+        hook_secret_limit,
+    )
     minter = config.stt_minter or mint_stt_token
     learning = LearningStore(store)
     tester = config.key_tester or list_models
@@ -362,6 +399,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     scheduler.register("key_rotation_purge", 3600 * 1000, purge_keys_job)
     scheduler.register("zoho_csv_weekly", 7 * DAY_MS, csv_export_job)
 
+    async def rate_limits_prune_job(now: int) -> None:
+        PersistentRateLimit.prune_all(store, persistent_limits, now)
+
+    scheduler.register("rate_limits_prune", 3600 * 1000, rate_limits_prune_job)
+
     def _coach_llm_factory(company_id: str) -> LLMAdapter:
         routing = apply_overrides(
             seed.routing, seed.catalog, platform.effective_routes(store, company_id)
@@ -441,15 +483,57 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     scheduler.register("coach_morning_brief", 3600 * 1000, _coach_morning_brief_job)
     scheduler.register("coach_review_reminders", 3600 * 1000, _coach_review_reminders_job)
 
+    trusted_nets: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = tuple(
+        ipaddress.ip_network(entry.strip(), strict=False)
+        for entry in config.trusted_proxies
+        if entry.strip()
+    )
+
+    def _parse_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+        candidate = raw.strip()
+        if not candidate:
+            return None
+        try:
+            return ipaddress.ip_address(candidate)
+        except ValueError:
+            return None
+
+    def _is_trusted(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        if any(addr in net for net in trusted_nets):
+            return True
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            mapped = addr.ipv4_mapped
+            return any(mapped in net for net in trusted_nets)
+        return False
+
     def ip_of(request: Request) -> str:
-        return request.client.host if request.client else "?"
+        peer = request.client.host if request.client else ""
+        peer_addr = _parse_ip(peer)
+        if peer_addr is None or not _is_trusted(peer_addr):
+            return peer or "?"
+        real_ip = _parse_ip(request.headers.get("x-real-ip", ""))
+        if real_ip is not None:
+            return str(real_ip)
+        for header_val in reversed(request.headers.getlist("x-forwarded-for")):
+            for part in reversed(header_val.split(",")):
+                addr = _parse_ip(part)
+                if addr is not None and not _is_trusted(addr):
+                    return str(addr)
+        return peer or "?"
 
     def ip_key(request: Request) -> str:
         """Rate-limit key: the IPv4 address, or the /64 of an IPv6 address (one home or VM)."""
         ip = ip_of(request)
-        if ":" in ip:
-            return ":".join(ip.split(":")[:4]) + "::/64"
-        return ip
+        addr = _parse_ip(ip)
+        if addr is None:
+            return ip
+        if isinstance(addr, ipaddress.IPv6Address):
+            if addr.ipv4_mapped is not None:
+                return str(addr.ipv4_mapped)
+            plain_v6 = ipaddress.IPv6Address(int(addr))
+            net = ipaddress.IPv6Network(f"{plain_v6}/64", strict=False)
+            return f"{net.network_address}/64"
+        return str(addr)
 
     def fail(status: HTTPStatus, code: str, message: str) -> JSONResponse:
         return JSONResponse({"error": message, "code": code}, status_code=status)
