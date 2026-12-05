@@ -736,6 +736,34 @@ dialog p {
   margin-top: var(--ss-space-md);
   word-break: break-all;
 }
+.hook-secret {
+  margin-block: var(--ss-space-md);
+  padding: var(--ss-space-md) var(--ss-space-lg);
+  background: var(--ss-surface-sunken);
+  border-radius: var(--ss-radius-lg);
+}
+.hook-secret dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--ss-space-sm) var(--ss-space-md);
+  align-items: center;
+  margin: var(--ss-space-md) 0;
+}
+.hook-secret dt {
+  color: var(--ss-text-muted);
+}
+.hook-secret dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ss-space-sm);
+  margin: 0;
+}
+.hook-secret code {
+  font-family: var(--ss-font-mono);
+  word-break: break-all;
+  user-select: all;
+}
 .empty {
   color: var(--ss-text-muted);
   padding: var(--ss-space-md) 0;

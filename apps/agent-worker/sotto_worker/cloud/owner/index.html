@@ -266,7 +266,7 @@
     </section>
 
     <section id="v-signups" class="view" hidden>
-      <header class="page-head"><h1 class="ss-page-title">Sign-up queue</h1><p class="ss-lead ss-muted">Companies created by the Zoho Forms sign-up (D-068): a 14-day trial and an invite to the first admin. Calls use AGN's providers once you approve the company.</p></header>
+      <header class="page-head"><h1 class="ss-page-title">Sign-up queue</h1><p class="ss-lead ss-muted">Companies created by the Zoho Forms sign-up: a 14-day trial and an invite to the first admin. Calls use AGN's providers once you approve the company.</p></header>
       <div class="panel"><h2>Webhook secret</h2><p id="hookState" class="note">Loading…</p>
         <p id="hookRefused" class="note" hidden></p>
         <ol class="note">
@@ -274,7 +274,17 @@
           <li>Send JSON fields <code>company</code>, <code>name</code>, <code>email</code>, <code>phone</code>.</li>
           <li>Add custom header <code>X-AGN-Signup-Secret</code> with the secret generated below.</li>
         </ol>
-        <div class="row"><button type="button" id="hookRotate" class="primary">New secret</button> <button type="button" id="hookTest" class="ghost">Send test sign-up</button></div></div>
+        <div id="hookSecretArea" class="hook-secret" role="group" aria-labelledby="hookSecretTitle" hidden>
+          <h3 id="hookSecretTitle">New webhook secret</h3>
+          <p class="note">Shown once. Copy all three into Zoho Forms now; the old secret has stopped working.</p>
+          <dl>
+            <dt>POST URL</dt><dd><code id="hookSecretUrl"></code><button type="button" id="hookCopyUrl">Copy URL</button></dd>
+            <dt>Header name</dt><dd><code id="hookSecretHeader"></code><button type="button" id="hookCopyHeader">Copy name</button></dd>
+            <dt>Header value</dt><dd><code id="hookSecretValue"></code><button type="button" id="hookCopyValue">Copy value</button></dd>
+          </dl>
+          <div class="row"><button type="button" id="hookSecretDone" class="primary">I have copied it</button></div>
+        </div>
+        <div class="row"><button type="button" id="hookRotate">New secret</button> <button type="button" id="hookTest" class="ghost" disabled>Send test sign-up</button></div></div>
       <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Sign-ups table"><table id="signups">
         <thead><tr><th scope="col">When</th><th scope="col">Company</th><th scope="col">Admin</th><th scope="col">Status</th><th scope="col">Invite</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>

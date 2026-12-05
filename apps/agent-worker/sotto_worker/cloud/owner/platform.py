@@ -278,16 +278,35 @@ def pending_signup(store: CloudStore, company_id: str) -> bool:
     )
 
 
-def approve_signup(store: CloudStore, owner: Principal, signup_id: str, *, ip: str) -> None:
+def approve_signup(
+    store: CloudStore, owner: Principal, signup_id: str, *, ip: str
+) -> tuple[str, str, str, str] | None:
+    """Stamp approved_at. Returns (company_id, user_id, email, name) of the first admin when no
+    invite went out yet (invited_at is NULL), else None."""
     _owner(owner)
-    rows = store._q("SELECT company_id FROM signups WHERE id = ?", (signup_id,))
+    rows = store._q(
+        "SELECT company_id, email, name, invited_at FROM signups WHERE id = ?", (signup_id,)
+    )
     if not rows or rows[0]["company_id"] is None:
         raise CloudError("not_found", "no such sign-up")
+    company_id = str(rows[0]["company_id"])
     with store._tx() as db:
         db.execute("UPDATE signups SET approved_at = ? WHERE id = ?", (now_ms(), signup_id))
-        store.audit(
-            db, "owner.signup.approved", "", company_id=rows[0]["company_id"], actor=owner, ip=ip
-        )
+        store.audit(db, "owner.signup.approved", "", company_id=company_id, actor=owner, ip=ip)
+    if rows[0]["invited_at"] is not None:
+        return None
+    admin = store._q(
+        "SELECT id FROM users WHERE company_id = ? AND email = ?", (company_id, rows[0]["email"])
+    )
+    if not admin:
+        return None
+    return company_id, str(admin[0]["id"]), str(rows[0]["email"]), str(rows[0]["name"])
+
+
+def clear_signup_invite(store: CloudStore, company_id: str) -> None:
+    """A send that failed leaves no invite on record, so the next Approve tries again."""
+    with store._tx() as db:
+        db.execute("UPDATE signups SET invited_at = NULL WHERE company_id = ?", (company_id,))
 
 
 # --- platform keys -------------------------------------------------------------------------------
