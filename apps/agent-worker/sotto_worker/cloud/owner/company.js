@@ -611,6 +611,15 @@ function renderUsers() {
               type: "button",
               class: "ghost",
               onclick: async () => {
+                if (
+                  u.active &&
+                  !(await confirmAction({
+                    title: `Disable ${u.name} (${u.email})?`,
+                    body: "They will be signed out immediately.",
+                    confirmLabel: "Disable user",
+                  }))
+                )
+                  return;
                 await api(`/api/owner/users/${u.id}/active`, {
                   method: "POST",
                   body: { active: !u.active },
@@ -645,6 +654,14 @@ function renderDevices() {
                 type: "button",
                 class: "ghost",
                 onclick: async () => {
+                  if (
+                    !(await confirmAction({
+                      title: `Sign out ${d.label} (${d.user.email})?`,
+                      body: "This device will be signed out and must sign in again.",
+                      confirmLabel: "Sign out",
+                    }))
+                  )
+                    return;
                   await api(`/api/owner/devices/${d.id}`, { method: "DELETE" });
                   load();
                   toast("Device signed out");

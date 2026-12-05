@@ -1210,7 +1210,19 @@ async function loadSpend() {
               input.value.trim() ? put(Number(input.value)) : toast("Enter a cap in US dollars"),
             "primary",
           ),
-          c.cap_usd === null ? null : btn("Remove cap", () => put(null)),
+          c.cap_usd === null
+            ? null
+            : btn("Remove cap", async () => {
+                if (
+                  !(await confirmAction({
+                    title: `Remove the monthly spend cap for ${c.name}?`,
+                    body: "Calls will continue with no spend guardrail.",
+                    confirmLabel: "Remove cap",
+                  }))
+                )
+                  return;
+                await put(null);
+              }),
         ),
       );
     }),
