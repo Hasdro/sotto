@@ -18,7 +18,12 @@ salesshield.agncompu.com {
 	}
 	# Zoho OAuth callback lands here (redirect URI is on this host); served by the management server.
 	handle /auth/zoho/* {
-		reverse_proxy 127.0.0.1:8788
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy 127.0.0.1:8788 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 	# The landing page. The manifest must never be cached stale, or buttons point at old files.
 	handle {
