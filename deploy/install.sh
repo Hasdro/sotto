@@ -151,12 +151,10 @@ chown -R sotto:sotto "$DATA_DIR"
 
 # 6. HTTPS and firewall ----------------------------------------------------------------------------
 say "Caddy (HTTPS for $SOTTO_DOMAIN)"
-cat >/etc/caddy/Caddyfile <<CADDY
+render_caddyfile() {
+	cat <<CADDY
 $SOTTO_DOMAIN {
 	encode zstd gzip
-	request_body {
-		max_size 64KB
-	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		-Server
@@ -164,34 +162,97 @@ $SOTTO_DOMAIN {
 	# Installers for Windows, Mac, Linux and the Chrome extension (deploy/publish-apps.sh).
 	handle /downloads/* {
 		root * /var/www
-		file_server browse
+		header Content-Disposition attachment
+		file_server
 	}
 	# The reset link carries a token in its fragment; no Referer may leave the page.
 	header /reset-password* Referrer-Policy no-referrer
+	handle /api/v1/recordings/* {
+		request_body {
+			max_size 125MB
+		}
+		reverse_proxy 127.0.0.1:$PORT {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	handle /api/v1/issue-attachments {
+		request_body {
+			max_size 6MB
+		}
+		reverse_proxy 127.0.0.1:$PORT {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	handle /api/v1/company/email/attachments* {
+		request_body {
+			max_size 6MB
+		}
+		reverse_proxy 127.0.0.1:$PORT {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	handle /api/v1/company/dna* {
+		request_body {
+			max_size 128KB
+		}
+		reverse_proxy 127.0.0.1:$PORT {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	handle /api/v1/llm/stream {
+		request_body {
+			max_size 256KB
+		}
+		reverse_proxy 127.0.0.1:$PORT {
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+		}
+	}
 	handle {
-		reverse_proxy 127.0.0.1:$PORT
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy 127.0.0.1:$PORT {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 }
 
 # The owner console: its own origin, so the app's pages can never use the owner's cookie.
 ${SOTTO_OWNER_ORIGIN#https://} {
 	encode zstd gzip
-	request_body {
-		max_size 64KB
-	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		-Server
 	}
 	redir / /owner 302
-	@app not path /owner /owner/* /api/owner/*
-	respond @app 404
-	reverse_proxy 127.0.0.1:$PORT
+	@app not path /owner /owner/* /api/owner/* /assets/fonts/* /api/owner/issue-attachments
+	handle @app {
+		respond 404
+	}
+	handle /api/owner/issue-attachments {
+		request_body {
+			max_size 6MB
+		}
+		reverse_proxy 127.0.0.1:$PORT {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	handle {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy 127.0.0.1:$PORT {
+			header_up X-Real-IP {remote_host}
+		}
+	}
 }
 
 # Extra sites (phase 9 landing page: deploy/caddy/salesshield.caddy via deploy/publish-landing.sh).
 import /etc/caddy/sites/*.caddy
 CADDY
+}
+render_caddyfile >/etc/caddy/Caddyfile
 install -d -m 755 /etc/caddy/sites
 install -d -m 755 /var/www/downloads
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || die "Caddyfile invalid"
