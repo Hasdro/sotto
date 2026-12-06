@@ -9,11 +9,12 @@ from sotto_worker.cloud.store import CloudStore, Principal
 
 
 def owner_setup_steps(store: CloudStore, owner: Principal | None = None) -> list[dict[str, Any]]:
-    """Return owner-role setup steps with live status, what-this-does, default, and Fix it href."""
+    """Owner setup steps: live status, what it does, default, and a Fix it href if it can fail."""
     if owner is not None:
         obs_store._require_owner(owner)
     logs_cfg = obs_store.get_logs_repo(store)
-    company_count = int(store._q("SELECT COUNT(*) AS c FROM companies")[0]["c"])
+    company_states = _company_states(store)
+    company_count = sum(company_states.values())
     provider_keys = (
         int(store._q("SELECT COUNT(*) AS c FROM platform_keys")[0]["c"])
         if _has_table(store, "platform_keys")
@@ -32,7 +33,7 @@ def owner_setup_steps(store: CloudStore, owner: Principal | None = None) -> list
                 if provider_keys > 0
                 else "Providers: not set up"
             ),
-            "fix_href": "/owner#providers",
+            "fix_href": "/owner#v-providers",
         },
         {
             "id": "call_logs",
@@ -56,7 +57,6 @@ def owner_setup_steps(store: CloudStore, owner: Principal | None = None) -> list
             "recommended_default": "Off by default; Allow cloud backup on",
             "ok": True,
             "status": "Local models: policy ready ✓",
-            "fix_href": "/owner/local-models.html",
         },
         {
             "id": "companies",
@@ -65,13 +65,33 @@ def owner_setup_steps(store: CloudStore, owner: Principal | None = None) -> list
             "recommended_default": "14-day trial with seat & minute limits",
             "ok": company_count > 0,
             "status": (
-                f"Companies: {company_count} active ✓"
+                f"Companies: {_states_text(company_states)} ✓"
                 if company_count > 0
                 else "Companies: none yet"
             ),
-            "fix_href": "/owner",
+            "fix_href": "/owner#v-companies",
         },
     ]
+
+
+_STATE_WORDS = (
+    ("trial", "Trial"),
+    ("active", "Active"),
+    ("expired", "Expired"),
+    ("suspended", "Suspended"),
+)
+
+
+def _company_states(store: CloudStore) -> dict[str, int]:
+    """Companies per plan state (the same words as the Companies view)."""
+    counts: dict[str, int] = {}
+    for c in store.owner_companies():
+        counts[str(c["status"])] = counts.get(str(c["status"]), 0) + 1
+    return counts
+
+
+def _states_text(counts: dict[str, int]) -> str:
+    return ", ".join(f"{counts[k]} {word}" for k, word in _STATE_WORDS if counts.get(k))
 
 
 def _has_table(store: CloudStore, name: str) -> bool:
