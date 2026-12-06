@@ -128,6 +128,9 @@ export async function run({ ctx, page, assert }) {
       "#ovrForm",
       "Client ID",
       async () => {
+        // SS-306: the company is a searchable picker now, so it is chosen like a user would.
+        await page.fill("#ovrCompany", "Test — do not use");
+        await page.keyboard.press("Enter");
         await page.fill("#ovrId", "id");
         await page.fill("#ovrSecret", "secret");
       },

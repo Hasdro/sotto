@@ -155,11 +155,13 @@
 
     <section id="v-spend" class="view" hidden>
       <header class="page-head"><h1 class="ss-page-title">Spend</h1><p class="ss-lead ss-muted">Estimated AI and speech-to-text spend on AGN's keys this month, from the calls each company's apps report and the seed price table (D-060, D-061).</p></header>
-      <div class="panel" id="spendPolicy"><p class="note">At 80% an alert is sent (calls continue). At 100% AGN platform keys are withheld until you raise the cap or the month ends (BYO keys are unaffected).</p></div>
+      <div class="panel" id="spendPolicy"><p class="note">At 80% an alert is sent (calls continue). At 100% AGN platform keys are withheld until you raise the cap or the month ends (BYO keys are unaffected).</p>
+        <p class="note" id="spendScope"></p>
+        <p class="note" id="spendCapNote"></p></div>
       <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Spend table"><table id="spend">
-        <thead><tr><th scope="col">Company</th><th scope="col">This month (estimate)</th><th scope="col">Cap</th><th scope="col">State</th><th scope="col">New cap (USD)</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody></tbody></table></section></div>
+        <thead><tr><th scope="col">Company</th><th scope="col">This month (estimate) <small>Platform keys only</small></th><th scope="col">Company monthly spend cap</th><th scope="col">State</th><th scope="col">New cap (USD)</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody></tbody><tfoot></tfoot></table></section></div>
       <p class="ss-muted" id="spendNote"></p>
     </section>
 
@@ -176,7 +178,7 @@
         <p id="promptPlatVars" class="note"></p>
         <label for="promptScope">Level</label>
         <select id="promptScope"><option value="platform">Platform (every company)</option><option value="company">One company</option></select>
-        <label for="promptCompany">Company</label><select id="promptCompany"></select>
+        <label for="promptCompany">Company</label><div id="promptCompanyHost"></div>
         <div id="promptCompanyModeWrap" hidden>
           <label for="promptCompanyMode">Company mode</label>
           <div class="row">
@@ -249,7 +251,7 @@
     </section>
 
     <section id="v-zoho" class="view" hidden>
-      <header class="page-head"><h1 class="ss-page-title">Zoho clients</h1><p class="ss-lead ss-muted">One AGN client for every company (D-064). With multi-DC on in the Zoho API console the client ID stays the same and each data centre has its own secret. The server picks by the data centre Zoho reports.</p></header>
+      <header class="page-head"><h1 class="ss-page-title">Zoho clients</h1><p class="ss-lead ss-muted">One AGN client for every company. Multi-DC means the same client ID works in every Zoho data centre (region), each with its own secret; the server picks the secret by the region Zoho reports for the company.</p></header>
       <div class="panel"><h2>Main client <small>set in Account</small></h2><p id="zohoMain" class="note">Loading…</p></div>
       <form id="dcForm" class="panel narrow">
         <h2>Data-centre secret</h2>
@@ -263,7 +265,7 @@
       <div class="panel"><h2>Per data centre</h2><div id="dcList"></div></div>
       <form id="ovrForm" class="panel narrow">
         <h2>Company override <small>only for a company that must use its own Zoho app</small></h2>
-        <label for="ovrCompany">Company</label><select id="ovrCompany"></select>
+        <label for="ovrCompany">Company</label><div id="ovrCompanyHost"></div>
         <label for="ovrDc">Data centre</label>
         <select id="ovrDc" data-dc-picker></select>
         <label for="ovrId">Client ID</label><input id="ovrId" autocomplete="off" spellcheck="false" required>
