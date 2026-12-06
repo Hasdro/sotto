@@ -1000,6 +1000,7 @@ function confirmRestore(f) {
     body: `${featureName(f.id)} starts working again for every company that is entitled to it.`,
     blast: "Affects: every company · apps follow within 10 minutes.",
     confirmLabel: "Turn back on",
+    requireText: f.id,
   });
 }
 async function setKill(f, killed) {
