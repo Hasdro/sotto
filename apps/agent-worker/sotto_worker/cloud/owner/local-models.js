@@ -112,9 +112,9 @@
       );
       const head = h(
         "div",
-        { role: "row", class: "note" },
+        { class: "note col-head" },
         ...["Company", "Text", "Voice", "Allow cloud backup"].map((t) =>
-          h("strong", { role: "columnheader", class: "note" }, t, " "),
+          h("strong", { class: "note" }, t, " "),
         ),
       );
       listEl.replaceChildren(

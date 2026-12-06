@@ -61,7 +61,7 @@ export async function run({ ctx, page, assert }) {
       (await page.locator(`#${p.prefix}Company`).getAttribute("role")) === "combobox",
       `${p.name}: shared override component is mounted`,
     );
-    const heads = (await page.locator(`${p.root} [role="columnheader"]`).allInnerTexts()).map((t) =>
+    const heads = (await page.locator(`${p.root} .col-head strong`).allInnerTexts()).map((t) =>
       t.trim(),
     );
     for (const hd of p.headers)

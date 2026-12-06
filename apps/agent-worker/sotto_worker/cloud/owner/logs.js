@@ -103,10 +103,8 @@
       });
       const head = h(
         "div",
-        { role: "row", class: "note" },
-        ...["Company", "Enabled"].map((t) =>
-          h("strong", { role: "columnheader", class: "note" }, t, " "),
-        ),
+        { class: "note col-head" },
+        ...["Company", "Enabled"].map((t) => h("strong", { class: "note" }, t, " ")),
       );
       listEl.replaceChildren(
         ...(rows.length ? [head, ...rows] : [h("p", { class: "note" }, "No companies yet.")]),
