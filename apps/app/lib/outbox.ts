@@ -2,7 +2,7 @@
  * Persistent offline outbox (S4, §3.5): queues follow-ups, feedback, and diagnostics while offline,
  * survives app restarts, and sends once online with no duplicates.
  */
-import { logEvent, registerCriticalHook } from "./obs";
+import { logEvent } from "./obs";
 
 export type OutboxItem<T = unknown> = {
   id: string;
@@ -214,13 +214,9 @@ function installOnlineHook(): void {
   }
 }
 
-// Install listeners on module load so pre-restart items flush once back online, and L5 errors queue.
+// Install listeners on module load so pre-restart items flush once back online.
 installOnlineHook();
 cachedCount = loadOwned().length;
-registerCriticalHook((entry) => {
-  if (entry.stage === "outbox") return;
-  enqueue("safety_error", entry, { dedupeKey: `err:${entry.stage}:${entry.event}:${entry.tsMs}` });
-});
 
 /** Test helpers: inject custom storage or reset state between tests. */
 export function _setOutboxStorageForTest(s: OutboxStorage | null): void {

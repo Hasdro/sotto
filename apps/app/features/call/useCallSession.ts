@@ -81,6 +81,11 @@ export function useCallSession(opts: {
   const cloud = useCloud();
   // Signed in to the management server (D-022): calls run on this device with this bundle.
   const bundle = cloud.status === "signed_in" ? cloud.bundle : null;
+  // A mid-call refresh swaps the bundle object; the session must not close for that (QUAL-07).
+  // The effect below reads the latest through this ref and re-runs only on null <-> present.
+  const bundleRef = useRef(bundle);
+  bundleRef.current = bundle;
+  const hasBundle = bundle !== null;
 
   useEffect(() => {
     // `attempt` is a dependency on purpose: bumping it reconnects.
@@ -141,15 +146,15 @@ export function useCallSession(opts: {
     };
     const b = mockLocale
       ? connectMockBridge(handlers, { locale: mockLocale, autostart: true })
-      : bundle
-        ? connectLocal(bundle, handlers)
+      : hasBundle && bundleRef.current
+        ? connectLocal(bundleRef.current, handlers)
         : connectBridge(bridgeUrl(), handlers, socketFactory);
     bridge.current = b;
     return () => {
       b.close();
       bridge.current = null;
     };
-  }, [mockLocale, attempt, socketFactory, bundle, enabled]);
+  }, [mockLocale, attempt, socketFactory, hasBundle, enabled]);
 
   // While offline, try again every RETRY_MS for as long as it lasts, so starting `pnpm demo`
   // after the app just works. A failed attempt leaves the state "offline", so this must be an
