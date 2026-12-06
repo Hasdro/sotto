@@ -362,21 +362,35 @@ class CoachingStore:
     ) -> dict[str, Any]:
         """The manager's approval: the (edited) question and answer become one playbook entry."""
         who.require("admin", "manager")
-        row = self._open(who, sid)
-        question = data.get("question") or row["question"]
-        answer = data.get("answer") or row["answer"]
-        entry = self.s.add_entry(who, {"question": question, "answer": answer}, ip=ip)
+        t = now_ms()
         with self.s._tx() as db:
+            cur = db.execute(
+                "UPDATE playbook_suggestions SET status='approved', decided_at=?, decided_by=?"
+                " WHERE id=? AND company_id=? AND status='open'",
+                (t, who.user_id, sid, who.company),
+            )
+            if cur.rowcount == 0:
+                raise CloudError("not_found", "no such open suggestion")
+            row = db.execute(
+                "SELECT question, answer, escalation_id FROM playbook_suggestions"
+                " WHERE id=? AND company_id=?",
+                (sid, who.company),
+            ).fetchone()
+            if row is None:
+                raise CloudError("not_found", "no such open suggestion")
+            question = data.get("question") or row["question"]
+            answer = data.get("answer") or row["answer"]
+            entry = self.s._insert_playbook_entry(db, who, question=question, answer=answer, ip=ip)
             db.execute(
-                "UPDATE playbook_suggestions SET status='approved', answer=?, playbook_id=?,"
-                " decided_at=?, decided_by=? WHERE id=? AND company_id=?",
-                (str(answer), entry, now_ms(), who.user_id, sid, who.company),
+                "UPDATE playbook_suggestions SET answer=?, playbook_id=?"
+                " WHERE id=? AND company_id=?",
+                (str(answer), entry, sid, who.company),
             )
             if row["escalation_id"]:
                 db.execute(
                     "UPDATE escalations SET status='added', updated_at=? WHERE id=?"
                     " AND company_id=?",
-                    (now_ms(), row["escalation_id"], who.company),
+                    (t, row["escalation_id"], who.company),
                 )
             self.s.audit(
                 db,
@@ -390,13 +404,20 @@ class CoachingStore:
 
     def reject(self, who: Principal, sid: str, *, ip: str = "") -> dict[str, Any]:
         who.require("admin", "manager")
-        row = self._open(who, sid)
         with self.s._tx() as db:
-            db.execute(
+            cur = db.execute(
                 "UPDATE playbook_suggestions SET status='rejected', decided_at=?, decided_by=?"
-                " WHERE id=? AND company_id=?",
+                " WHERE id=? AND company_id=? AND status='open'",
                 (now_ms(), who.user_id, sid, who.company),
             )
+            if cur.rowcount == 0:
+                raise CloudError("not_found", "no such open suggestion")
+            row = db.execute(
+                "SELECT question FROM playbook_suggestions WHERE id=? AND company_id=?",
+                (sid, who.company),
+            ).fetchone()
+            if row is None:
+                raise CloudError("not_found", "no such open suggestion")
             self.s.audit(
                 db,
                 "playbook_suggestion.rejected",

@@ -1641,19 +1641,63 @@ class CloudStore:
             raise CloudError("invalid", f"kind must be one of {', '.join(PLAYBOOK_KINDS)}")
         return q, a, tags, details, follow_up, kind
 
-    def add_entry(self, who: Principal, data: dict[str, Any], *, ip: str = "") -> str:
+    def _insert_playbook_entry(
+        self,
+        db: sqlite3.Connection,
+        who: Principal,
+        *,
+        question: Any,
+        answer: Any,
+        ip: str = "",
+        tags: Any = None,
+        details: Any = None,
+        follow_up: Any = None,
+        kind: Any = None,
+    ) -> str:
         who.require("admin", "manager")
-        q, a, tags, details, follow_up, kind = self._entry_enriched(data)
+        q, a, clean_tags, clean_details, clean_follow_up, clean_kind = self._entry_enriched(
+            {
+                "question": question,
+                "answer": answer,
+                "tags": tags,
+                "details": details,
+                "follow_up": follow_up,
+                "kind": kind,
+            }
+        )
         entry_id = str(uuid.uuid4())
-        with self._tx() as db:
-            db.execute(
-                "INSERT INTO playbook("
-                " id, company_id, question, answer, tags_json, details, follow_up, kind, updated_at"
-                ") VALUES (?,?,?,?,?,?,?,?,?)",
-                (entry_id, who.company, q, a, json.dumps(tags), details, follow_up, kind, now_ms()),
-            )
-            self.audit(db, "playbook.add", q, company_id=who.company, actor=who, ip=ip)
+        db.execute(
+            "INSERT INTO playbook("
+            " id, company_id, question, answer, tags_json, details, follow_up, kind, updated_at"
+            ") VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                entry_id,
+                who.company,
+                q,
+                a,
+                json.dumps(clean_tags),
+                clean_details,
+                clean_follow_up,
+                clean_kind,
+                now_ms(),
+            ),
+        )
+        self.audit(db, "playbook.add", q, company_id=who.company, actor=who, ip=ip)
         return entry_id
+
+    def add_entry(self, who: Principal, data: dict[str, Any], *, ip: str = "") -> str:
+        with self._tx() as db:
+            return self._insert_playbook_entry(
+                db,
+                who,
+                question=data.get("question"),
+                answer=data.get("answer"),
+                ip=ip,
+                tags=data.get("tags"),
+                details=data.get("details"),
+                follow_up=data.get("follow_up"),
+                kind=data.get("kind"),
+            )
 
     def update_entry(
         self, who: Principal, entry_id: str, data: dict[str, Any], *, ip: str = ""
@@ -1751,22 +1795,28 @@ class CloudStore:
         self, who: Principal, item_id: str, answer: str, *, add: bool, ip: str = ""
     ) -> None:
         who.require("admin", "manager")
-        rows = self._q(
-            "SELECT * FROM escalations WHERE id = ? AND company_id = ?", (item_id, who.company)
-        )
-        if not rows:
-            raise CloudError("not_found", "question not found")
-        q, a, _ = self._entry({"question": rows[0]["question"], "answer": answer})
         with self._tx() as db:
-            db.execute(
-                "UPDATE escalations SET answer = ?, status = ?, updated_at = ? WHERE id = ?",
-                (a, "added" if add else "answered", now_ms(), item_id),
-            )
+            row = db.execute(
+                "SELECT * FROM escalations WHERE id = ? AND company_id = ?",
+                (item_id, who.company),
+            ).fetchone()
+            if row is None:
+                raise CloudError("not_found", "question not found")
+            q, a, _ = self._entry({"question": row["question"], "answer": answer})
             if add:
+                cur = db.execute(
+                    "UPDATE escalations SET answer = ?, status = 'added', updated_at = ?"
+                    " WHERE id = ? AND company_id = ? AND status = 'open'",
+                    (a, now_ms(), item_id, who.company),
+                )
+                if cur.rowcount == 0:
+                    raise CloudError("conflict", "escalation already resolved")
+                self._insert_playbook_entry(db, who, question=q, answer=a, ip=ip)
+            else:
                 db.execute(
-                    "INSERT INTO playbook(id, company_id, question, answer, tags_json, updated_at)"
-                    " VALUES (?,?,?,?,?,?)",
-                    (str(uuid.uuid4()), who.company, q, a, "[]", now_ms()),
+                    "UPDATE escalations SET answer = ?, status = 'answered', updated_at = ?"
+                    " WHERE id = ? AND company_id = ?",
+                    (a, now_ms(), item_id, who.company),
                 )
             self.audit(
                 db,
