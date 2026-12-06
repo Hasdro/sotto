@@ -18,8 +18,6 @@ const tileState = {
   engine: null, // {total, customized}
 };
 let currentTile = null; // section key open in #tileDialog, or null
-let issueShotUrl = null;
-let githubReady = null; // {configured, repo} from GET /api/owner/github, or null while unknown
 
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -263,117 +261,13 @@ $("#tileDialog").addEventListener("close", () => {
   currentTile = null;
 });
 
-// --- GitHub issue reporting (D-085) ----------------------------------------------------------
-// One icon button in the page head (JS-added so every page head gets one). The dialog
-// auto-fills the exact page address: location.href plus the open tile's section fragment.
+// --- GitHub issue reporting (D-085): the dialog and its logic live in report-issue.js --------
+// The dialog auto-fills the exact page address: location.href plus the open tile's section fragment.
 function pageAddress() {
   const base = location.href.split("#")[0];
   return currentTile ? `${base}#${SECTIONS[currentTile].sec}` : base;
 }
-function bugIcon() {
-  // Stroke bug icon, same style as the sidebar icons (fill none, stroke currentColor).
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("class", "ico");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("focusable", "false");
-  svg.innerHTML =
-    '<ellipse cx="12" cy="14" rx="5" ry="6"/><path d="M12 8V5M9 5.5 7 3.5M15 5.5 17 3.5M7 12H3.5M7 16H3.5M17 12h3.5M17 16h3.5M10 14h4"/>';
-  return svg;
-}
-function addIssueButton() {
-  for (const head of document.querySelectorAll(".page-head")) {
-    if (head.querySelector(".issue-btn")) continue;
-    const wrap = h("div", { class: "page-head-text" });
-    while (head.firstChild) wrap.append(head.firstChild);
-    const btn = h(
-      "button",
-      {
-        type: "button",
-        class: "ss-icon-btn issue-btn",
-        "aria-label": "Report an issue on GitHub",
-        title: "Report an issue on GitHub",
-        onclick: openIssueDialog,
-      },
-      bugIcon(),
-    );
-    head.append(wrap, btn);
-  }
-}
-async function openIssueDialog() {
-  $("#issueAddr").value = pageAddress();
-  $("#issueTitleInput").value = "";
-  $("#issueDesc").value = "";
-  $("#issueShot").value = "";
-  $("#issueShotState").textContent = "";
-  $("#issueMsg").textContent = "";
-  issueShotUrl = null;
-  if (githubReady === null) {
-    try {
-      githubReady = await api("/api/owner/github");
-    } catch {
-      githubReady = { configured: false };
-    }
-  }
-  window.Validate.refreshAll();
-  $("#issueMsg").textContent = githubReady.configured
-    ? ""
-    : "GitHub is not set up yet — add the repo and token in the owner console › Account › GitHub issues.";
-  $("#issueDialog").showModal();
-}
-$("#issueCancel").addEventListener("click", () => $("#issueDialog").close());
-window.Validate.bind({
-  buttons: $("#issueSubmit"),
-  after: $("#issueSubmit").parentElement,
-  blocked: () => !githubReady?.configured,
-  rules: [{ el: $("#issueTitleInput"), label: "Summary" }],
-});
-$("#issueShot").addEventListener("change", async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  $("#issueShotState").textContent = "Uploading…";
-  try {
-    const res = await fetch("/api/owner/issue-attachments", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "content-type": file.type },
-      body: file,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `upload failed (${res.status})`);
-    issueShotUrl = data.url;
-    $("#issueShotState").textContent = "Screenshot attached.";
-  } catch (err) {
-    issueShotUrl = null;
-    $("#issueShotState").textContent = err.message;
-  }
-});
-$("#issueSubmit").addEventListener("click", async () => {
-  const title = $("#issueTitleInput").value.trim();
-  const body = $("#issueDesc").value.trim();
-  if (!title) {
-    $("#issueMsg").textContent = "Add a one-line summary first.";
-    return;
-  }
-  $("#issueMsg").textContent = "Sending…";
-  try {
-    const r = await api("/api/owner/github/issues", {
-      method: "POST",
-      body: {
-        title,
-        body,
-        page_url: $("#issueAddr").value,
-        ...(issueShotUrl ? { screenshot_url: issueShotUrl } : {}),
-      },
-    });
-    $("#issueMsg").textContent = `Created: ${r.issue_url}`;
-    toast("Issue created on GitHub");
-    setTimeout(() => $("#issueDialog").close(), 1200);
-  } catch (err) {
-    $("#issueMsg").textContent = err.message;
-  }
-});
-addIssueButton();
+window.ReportIssue.init({ api, toast, pageAddress });
 
 async function load() {
   if (!id) {

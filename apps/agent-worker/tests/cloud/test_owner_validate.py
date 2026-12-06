@@ -24,9 +24,12 @@ def test_every_primary_action_site_is_bound(client: TestClient) -> None:
     owner = client.get("/owner/owner.js").text
     platform = client.get("/owner/platform.js").text
     company = client.get("/owner/company.js").text
-    # Create, password, Zoho, SMTP, GitHub, issue, bug-report Save
-    assert owner.count("Validate.bind") >= 7
+    shared = client.get("/owner/report-issue.js").text
+    # Create, password, Zoho, SMTP, GitHub, bug-report Save; the issue dialog (SS-208) binds once
+    # in report-issue.js, shared by both pages.
+    assert owner.count("Validate.bind") >= 6
+    assert shared.count("Validate.bind") == 1
     assert platform.count("Validate.bind") >= 8
-    assert company.count("Validate.bind") >= 3  # Add provider, Save source, Send to GitHub
+    assert company.count("Validate.bind") >= 2  # Add provider, Save source
     # Set cap keeps its toast as the fallback for any path that still reaches submit.
     assert "Enter a cap in US dollars" in platform
