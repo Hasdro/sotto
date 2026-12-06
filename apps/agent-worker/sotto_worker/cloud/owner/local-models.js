@@ -1,4 +1,4 @@
-// Owner console JS controller for Local & Offline Models (L6, D-095, D-096)
+// Owner console JS controller for Local & Offline Models (L6, D-096)
 (() => {
   const listEl = document.getElementById("local-models-list");
   const statusEl = document.getElementById("local-models-status");
@@ -110,8 +110,15 @@
           policyCheckbox(c, "allow_cloud_backup", "Allow cloud backup"),
         ),
       );
+      const head = h(
+        "div",
+        { role: "row", class: "note" },
+        ...["Company", "Text", "Voice", "Allow cloud backup"].map((t) =>
+          h("strong", { role: "columnheader", class: "note" }, t, " "),
+        ),
+      );
       listEl.replaceChildren(
-        ...(rows.length ? rows : [h("p", { class: "note" }, "No companies yet.")]),
+        ...(rows.length ? [head, ...rows] : [h("p", { class: "note" }, "No companies yet.")]),
       );
 
       if (override)
