@@ -913,6 +913,34 @@ async function setEntitled(c, feature, box) {
 // --- audit and account ---------------------------------------------------------------------
 let auditOffset = 0;
 const AUDIT_LIMIT = 50;
+const EPOCH_MS = /\b[1-4]\d{12}\b/g;
+function humaneEpochs(text) {
+  return text.replace(EPOCH_MS, (m) => fmtDateTime(Number(m)));
+}
+function maskIp(ip) {
+  if (!ip) return "";
+  if (ip.includes(":")) {
+    const groups = ip.split(":");
+    return groups.length > 4 ? `${groups.slice(0, 4).join(":")}:xxxx:xxxx:xxxx:xxxx` : ip;
+  }
+  const parts = ip.split(".");
+  return parts.length === 4 ? `${parts.slice(0, 3).join(".")}.xxx` : ip;
+}
+function auditIpCell(ip) {
+  if (!ip) return h("td", {}, "—");
+  const btn = h(
+    "button",
+    { type: "button", class: "ip-mask", title: "Click to reveal the full address" },
+    maskIp(ip),
+  );
+  let shown = false;
+  btn.addEventListener("click", () => {
+    shown = !shown;
+    btn.textContent = shown ? ip : maskIp(ip);
+    btn.title = shown ? "Click to mask the address" : "Click to reveal the full address";
+  });
+  return h("td", {}, btn);
+}
 function auditDetailCell(detail) {
   const text = String(detail || "").trim();
   if (!text) return h("td", {}, "—");
@@ -921,13 +949,28 @@ function auditDetailCell(detail) {
     (text.startsWith("[") && text.endsWith("]"))
   ) {
     try {
-      const pretty = JSON.stringify(JSON.parse(text), null, 2);
+      const pretty = humaneEpochs(JSON.stringify(JSON.parse(text), null, 2));
       return h("td", {}, h("details", {}, h("summary", {}, "JSON details"), h("pre", {}, pretty)));
     } catch {
       /* fall through to plain text */
     }
   }
-  return h("td", {}, text);
+  return h("td", {}, humaneEpochs(text));
+}
+function auditHideLabel(hiddenActions) {
+  const names = (hiddenActions || []).join(", ");
+  return names ? `Hide key deliveries & Zoho reads (${names})` : "Hide key deliveries & Zoho reads";
+}
+function fillAuditActions(actions) {
+  const sel = $("#auditAction");
+  if (!sel) return;
+  const keep = sel.value;
+  const list = actions || [];
+  sel.replaceChildren(
+    h("option", { value: "" }, "All actions"),
+    ...list.map((name) => h("option", { value: name }, name)),
+  );
+  sel.value = list.includes(keep) ? keep : "";
 }
 async function loadAudit(resetOffset = true) {
   if (resetOffset) auditOffset = 0;
@@ -949,10 +992,16 @@ async function loadAudit(resetOffset = true) {
   const act = $("#auditAction")?.value?.trim();
   if (q) params.set("q", q);
   if (cid) params.set("company_id", cid);
-  if (act) params.set("action", act);
+  if (act) {
+    params.set("action", act);
+    params.set("exact", "1");
+  }
   if ($("#auditHideNoise")?.checked) params.set("hide_noise", "1");
   const data = await api(`/api/owner/audit?${params.toString()}`);
   const items = data.items || [];
+  fillAuditActions(data.actions);
+  const hideLabel = $("#auditHideLabel");
+  if (hideLabel) hideLabel.textContent = auditHideLabel(data.hidden_actions);
   $("#audit tbody").replaceChildren(
     ...(items.length
       ? items.map((a) =>
@@ -964,7 +1013,7 @@ async function loadAudit(resetOffset = true) {
             h("td", {}, a.actor || "—"),
             h("td", {}, a.action),
             auditDetailCell(a.detail),
-            h("td", {}, a.ip || "—"),
+            auditIpCell(a.ip),
           ),
         )
       : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, "Nothing logged yet."))]),
@@ -974,14 +1023,15 @@ async function loadAudit(resetOffset = true) {
   if (pageEl) {
     const start = total ? auditOffset + 1 : 0;
     const end = auditOffset + items.length;
-    pageEl.textContent = `Showing ${start}–${end} of ${total}`;
+    const hidden = $("#auditHideNoise")?.checked ? (data.hidden ?? 0) : 0;
+    pageEl.textContent = `Showing ${start}–${end} · ${total} shown · ${hidden} hidden`;
   }
   if ($("#auditPrev")) $("#auditPrev").disabled = auditOffset === 0;
   if ($("#auditNext")) $("#auditNext").disabled = !data.has_more;
 }
 $("#auditSearch")?.addEventListener("input", () => loadAudit(true));
 $("#auditCompany")?.addEventListener("change", () => loadAudit(true));
-$("#auditAction")?.addEventListener("input", () => loadAudit(true));
+$("#auditAction")?.addEventListener("change", () => loadAudit(true));
 $("#auditHideNoise")?.addEventListener("change", () => loadAudit(true));
 $("#auditPrev")?.addEventListener("click", () => {
   auditOffset = Math.max(0, auditOffset - AUDIT_LIMIT);
