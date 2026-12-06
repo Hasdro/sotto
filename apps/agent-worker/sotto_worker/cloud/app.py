@@ -65,7 +65,7 @@ from sotto_worker.cloud.intelligence import IntelligenceStore
 from sotto_worker.cloud.intelligence import routes as intelligence_routes
 from sotto_worker.cloud.learning import routes as learning_routes
 from sotto_worker.cloud.learning.store import LearningStore
-from sotto_worker.cloud.mail import render_escalation, send_with_retries
+from sotto_worker.cloud.mail import render_escalation
 from sotto_worker.cloud.memory import api as memory_api
 from sotto_worker.cloud.memory import routes as memory_routes
 from sotto_worker.cloud.memory.merge import MergeRunner
@@ -73,6 +73,7 @@ from sotto_worker.cloud.memory.store import MemoryStore
 from sotto_worker.cloud.metering.store import Metering
 from sotto_worker.cloud.obs import call_logs as obs_call_logs
 from sotto_worker.cloud.obs import store as obs_store
+from sotto_worker.cloud.outbox import CloudOutbox, Handler
 from sotto_worker.cloud.owner import coach as owner_coach
 from sotto_worker.cloud.owner import local_models as owner_local_models
 from sotto_worker.cloud.owner import logs as owner_logs
@@ -378,7 +379,27 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     tester = config.key_tester or list_models
     stt_key_env = {"assemblyai": "ASSEMBLYAI_API_KEY", "speechmatics": "SPEECHMATICS_API_KEY"}
     static_root = config.static_dir.resolve() if config.static_dir else None
-    scheduler = Scheduler(store, clock=config.clock, log=config.log)
+    # REL-01: mail and call logs wait in the SQLite outbox; the handlers are filled in below.
+    outbox_handlers: dict[str, Handler] = {}
+    outbox = CloudOutbox(store, outbox_handlers, log=config.log)
+    outbox_inflight: set[asyncio.Task[int]] = set()
+
+    def outbox_kick() -> None:
+        """Sends what is due right now (the 1-minute escalation SLA, R2); the scheduler retries
+        the rest. The task is tracked so shutdown waits for it."""
+
+        async def run() -> int:
+            try:
+                return await outbox.drain(config.clock())
+            except Exception as err:
+                config.log(f"outbox drain failed: {type(err).__name__}")
+                return 0
+
+        task = asyncio.create_task(run())
+        outbox_inflight.add(task)
+        task.add_done_callback(outbox_inflight.discard)
+
+    scheduler = Scheduler(store, clock=config.clock, log=config.log, outbox=outbox)
     coaching = CoachingStore(store)
     intel = IntelligenceStore(store)
     card_tone = CardToneStore(store)
@@ -455,13 +476,13 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             return
         key = hashlib.sha256(subject.encode()).hexdigest()[:16]
         for r in store._q("SELECT email FROM users WHERE role = 'owner'"):
-            try:
-                await config.mailer.send(
-                    EmailMessage(to=str(r["email"]), subject=subject, text=text),
-                    idempotency_key=f"spend-{key}",
-                )
-            except Exception as err:  # the alert row is recorded; the console shows the level
-                config.log(f"spend alert email failed: {type(err).__name__}")
+            outbox.enqueue(
+                "platform_mail",
+                idempotency_key=f"spend-{key}-{r['email']}",
+                payload={"to": str(r["email"]), "subject": subject, "text": text, "via": "mailer"},
+                now=config.clock(),
+            )
+        outbox_kick()
 
     def cap_withheld(company_id: str) -> bool:
         return metering.cap_reached(company_id)
@@ -655,6 +676,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     STATUS = {
         "forbidden": HTTPStatus.FORBIDDEN,
         "not_found": HTTPStatus.NOT_FOUND,
+        "conflict": HTTPStatus.CONFLICT,
         "email_taken": HTTPStatus.CONFLICT,
         "too_large": HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
         "no_seats": HTTPStatus.CONFLICT,
@@ -907,8 +929,6 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         data = await body(request)
         return JSONResponse(store.set_company_defaults(who, data, ip=ip_of(request)))
 
-    pending_resets: set[asyncio.Task[None]] = set()
-
     async def send_reset(user: Any, token: str, origin: str) -> None:
         """The reset email, from the org's mailbox, else the platform's (the existing path)."""
         link = f"{origin}/reset-password#token={token}"  # a fragment: never in server logs
@@ -918,80 +938,101 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             f"Choose a new password here (the link works once, for 30 minutes):\n{link}\n\n"
             "If it was not you, ignore this email; your password stays the same."
         )
-        try:
-            scope = email_data.active_scope(store, str(user["company_id"]))
-            account = email_data.account(store, scope) if scope else None
-            if account is not None:
-                await (config.smtp_sender or send_mail)(
-                    account,
-                    Outgoing(
-                        to=(str(user["email"]),),
-                        cc=(),
-                        subject=subject,
-                        text=text,
-                        message_id_seed=f"reset-{token[:12]}",
-                    ),
-                )
-            elif config.mailer is not None:
-                await config.mailer.send(
-                    EmailMessage(to=str(user["email"]), subject=subject, text=text),
-                    idempotency_key=f"reset-{token[:12]}",
-                )
-            else:
-                config.log("password reset: no mailbox is set up")
-        except Exception as err:  # the person can ask again; never leak why
-            config.log(f"password reset email failed: {type(err).__name__}")
+        scope = email_data.active_scope(store, str(user["company_id"]))
+        account = email_data.account(store, scope) if scope else None
+        if account is not None:
+            await (config.smtp_sender or send_mail)(
+                account,
+                Outgoing(
+                    to=(str(user["email"]),),
+                    cc=(),
+                    subject=subject,
+                    text=text,
+                    message_id_seed=f"reset-{token[:12]}",
+                ),
+            )
+        elif config.mailer is not None:
+            await config.mailer.send(
+                EmailMessage(to=str(user["email"]), subject=subject, text=text),
+                idempotency_key=f"reset-{token[:12]}",
+            )
+        else:
+            config.log("password reset: no mailbox is set up")
 
-    async def reset_in_background(email: str, ip: str) -> None:
-        found = await asyncio.to_thread(store.reset_request, email, ip=ip)
+    async def deliver_reset(payload: dict[str, Any], _key: str) -> None:
+        """One attempt: look-up, a fresh token, the mail. The token is never stored in the
+        outbox; a retry mints another (the earlier unused one stops working)."""
+        found = await asyncio.to_thread(
+            store.reset_request, str(payload["email"]), ip=str(payload["ip"])
+        )
         if found is not None:
             # The link uses the configured public origin, never the request's Host header.
             await send_reset(found[1], found[0], config.public_origin or "http://localhost:8788")
 
-    # --- Round 3: platform mail (D-087/D-089) ----------------------------------------------------
-    async def send_platform_mail(
-        to_email: str, subject: str, text: str, *, idempotency_key: str
-    ) -> bool:
-        """Sends from the platform mailbox: the DB platform SMTP scope first (the canonical
-        sender, D-089), else the legacy file-based mailer. Returns False when no mailbox is
-        set up; never raises — a missing mailbox must not break a signup."""
-        try:
-            account = email_data.account(store, email_data.PLATFORM)
-            if account is not None:
-                await (config.smtp_sender or send_mail)(
-                    account,
-                    Outgoing(
-                        to=(to_email,),
-                        cc=(),
-                        subject=subject,
-                        text=text,
-                        message_id_seed=idempotency_key[:60],
-                    ),
-                )
-                return True
-            if config.mailer is not None:
-                await config.mailer.send(
-                    EmailMessage(to=to_email, subject=subject, text=text),
-                    idempotency_key=idempotency_key[:60],
-                )
-                return True
-            config.log(f"platform mail (no mailbox): {subject} -> {to_email}")
-            return False
-        except Exception as err:  # the person can ask again; never leak why
-            config.log(f"platform mail failed: {type(err).__name__}")
-            return False
+    outbox_handlers["scoped_mail"] = deliver_reset
 
-    async def send_otp_email(email: str, code: str) -> bool:
-        """The 6-digit sign-in code, from the platform sender. The idempotency key is random:
-        the code itself must never appear in a Message-ID or a mail log."""
-        return await send_platform_mail(
+    # --- Round 3: platform mail (D-087/D-089) ----------------------------------------------------
+    def mailbox_ready() -> bool:
+        return email_data.account(store, email_data.PLATFORM) is not None or (
+            config.mailer is not None
+        )
+
+    async def deliver_platform_mail(payload: dict[str, Any], key: str) -> None:
+        """One attempt, from the platform mailbox: the DB platform SMTP scope first (the
+        canonical sender, D-089), else the legacy file-based mailer. Raises on failure so the
+        outbox retries; "via": "mailer" keeps manager and spend mail on the legacy mailer."""
+        to_email, subject, text = str(payload["to"]), str(payload["subject"]), str(payload["text"])
+        if payload.get("via") == "mailer":
+            if config.mailer is None:
+                raise RuntimeError("no mailbox")
+            await config.mailer.send(
+                EmailMessage(to=to_email, subject=subject, text=text), idempotency_key=key
+            )
+            return
+        account = email_data.account(store, email_data.PLATFORM)
+        if account is not None:
+            await (config.smtp_sender or send_mail)(
+                account,
+                Outgoing(
+                    to=(to_email,), cc=(), subject=subject, text=text, message_id_seed=key[:60]
+                ),
+            )
+        elif config.mailer is not None:
+            await config.mailer.send(
+                EmailMessage(to=to_email, subject=subject, text=text), idempotency_key=key[:60]
+            )
+        else:
+            raise RuntimeError("no mailbox")
+
+    outbox_handlers["platform_mail"] = deliver_platform_mail
+
+    def queue_platform_mail(
+        to_email: str, subject: str, text: str, *, key: str, company_id: str | None = None
+    ) -> None:
+        """Queues one platform mail and sends it now; a missing mailbox never breaks a signup."""
+        if not mailbox_ready():
+            config.log(f"platform mail (no mailbox): {subject}")
+            return
+        outbox.enqueue(
+            "platform_mail",
+            idempotency_key=key,
+            payload={"to": to_email, "subject": subject, "text": text},
+            company_id=company_id,
+            now=config.clock(),
+        )
+        outbox_kick()
+
+    def queue_otp_email(email: str, code: str) -> None:
+        """The 6-digit sign-in code, from the platform sender. The code is in the queued mail
+        until it is sent or given up; it never appears in the key (so not in a Message-ID)."""
+        queue_platform_mail(
             email,
             "Your AGN Sales Shield sign-in code",
             "Your AGN Sales Shield sign-in code is:\n\n"
             f"{code}\n\n"
             "It works once, for 10 minutes. Enter it in the app to sign in.\n\n"
             "If it was not you, ignore this email.",
-            idempotency_key=f"otp-{secrets.token_hex(8)}",
+            key=f"otp-{email}-{config.clock()}",
         )
 
     def welcome_subject(language: str) -> str:
@@ -1037,27 +1078,23 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             "— AGN Sales Shield"
         )
 
-    pending_welcome: set[asyncio.Task[Any]] = set()
-
-    async def send_welcome_in_background(
-        email: str, name: str, company: str, *, otp_code: str | None, language: str
+    def welcome_later(
+        email: str,
+        name: str,
+        company: str,
+        *,
+        company_id: str,
+        otp_code: str | None,
+        language: str,
     ) -> None:
-        await send_platform_mail(
+        """Queues the welcome email; a missing mailbox never blocks signup."""
+        queue_platform_mail(
             email,
             welcome_subject(language),
             welcome_text(name, company, otp_code=otp_code, language=language),
-            idempotency_key=f"welcome-{email}",
+            key=f"welcome-{company_id}-{email}",
+            company_id=company_id,
         )
-
-    def welcome_later(
-        email: str, name: str, company: str, *, otp_code: str | None, language: str
-    ) -> None:
-        """Sends the welcome email in the background; a missing mailbox never blocks signup."""
-        task = asyncio.create_task(
-            send_welcome_in_background(email, name, company, otp_code=otp_code, language=language)
-        )
-        pending_welcome.add(task)
-        task.add_done_callback(pending_welcome.discard)
 
     @handle
     async def reset_request(request: Request) -> Response:
@@ -1069,9 +1106,13 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if EMAIL_SHAPE.match(email):
             # Look-up, token and mail all happen in the background, so a known address answers
             # exactly like an unknown one (no timing difference; security review).
-            task = asyncio.create_task(reset_in_background(email, ip_of(request)))
-            pending_resets.add(task)
-            task.add_done_callback(pending_resets.discard)
+            outbox.enqueue(
+                "scoped_mail",
+                idempotency_key=f"reset-{email}-{config.clock()}",
+                payload={"email": email, "ip": ip_of(request)},
+                now=config.clock(),
+            )
+            outbox_kick()
         return JSONResponse(
             {"ok": True, "message": "If that address has an account, we sent a reset link."},
             headers={"Cache-Control": "no-store"},
@@ -1112,7 +1153,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if cookie and not app_origin_ok(request):
             return origin_refused()
         data = await body(request)
-        store.signup(
+        signed_up_company, _signed_up_user = store.signup(
             company=str(data.get("company", "")),
             name=str(data.get("name", "")),
             email=str(data.get("email", "")),
@@ -1129,6 +1170,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             str(data.get("email", "")),
             str(data.get("name", "")),
             str(data.get("company", "")),
+            company_id=signed_up_company,
             otp_code=None,
             language="ar" if str(data.get("language", "")) == "ar" else "en",
         )
@@ -1178,12 +1220,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
                 email,
                 str(data.get("admin_name", "")),
                 str(data.get("company_name", "")),
+                company_id=company_id,
                 otp_code=code,
                 language=language,
             )
-            task = asyncio.create_task(send_otp_email(email, code))
-            pending_welcome.add(task)
-            task.add_done_callback(pending_welcome.discard)
+            queue_otp_email(email, code)
         return JSONResponse(
             {
                 "company_id": company_id,
@@ -1192,9 +1233,6 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             },
             status_code=HTTPStatus.CREATED,
         )
-
-    async def otp_in_background(email: str, code: str) -> None:
-        await send_otp_email(email, code)
 
     @handle
     async def otp_request(request: Request) -> Response:
@@ -1216,9 +1254,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             # is the shape that works in both.)
             code = store.request_otp(email, purpose, ip=ip_of(request))
             if code is not None:
-                task = asyncio.create_task(otp_in_background(email, code))
-                pending_resets.add(task)
-                task.add_done_callback(pending_resets.discard)
+                queue_otp_email(email, code)
         return JSONResponse(
             {"ok": True, "message": "If that address has an account, we sent a code."},
             headers={"Cache-Control": "no-store"},
@@ -1709,25 +1745,39 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
-    pending_obs: set[asyncio.Task[Any]] = set()
+    async def deliver_call_log(payload: dict[str, Any], _key: str) -> None:
+        await obs_call_logs.publish_call_log(
+            store,
+            Principal(**payload["who"]),
+            obs_call_logs.CallLogPayload(**payload["log"]),
+            transport=config.github_transport,
+        )
+
+    outbox_handlers["obs_call_log"] = deliver_call_log
 
     def _spawn_call_log(who: Principal, payload: obs_call_logs.CallLogPayload) -> None:
         if not obs_store.call_logs_enabled_for(store, who.company, who.user_id):
             return
         if obs_store.get_logs_repo(store) is None:
             return
-
-        async def _send() -> None:
-            try:
-                await obs_call_logs.publish_call_log(
-                    store, who, payload, transport=config.github_transport
-                )
-            except Exception as err:
-                config.log(f"call log publish failed: {type(err).__name__}")
-
-        task = asyncio.create_task(_send())
-        pending_obs.add(task)
-        task.add_done_callback(pending_obs.discard)
+        outbox.enqueue(
+            "obs_call_log",
+            idempotency_key=f"calllog-{who.company}-{payload.call_id}",
+            payload={
+                "who": {
+                    "user_id": who.user_id,
+                    "company_id": who.company_id,
+                    "role": who.role,
+                    "device_id": who.device_id,
+                    "email": who.email,
+                    "name": who.name,
+                },
+                "log": dataclasses.asdict(payload),
+            },
+            company_id=who.company,
+            now=config.clock(),
+        )
+        outbox_kick()
 
     @app_route
     async def usage(request: Request, who: Principal) -> Response:
@@ -2026,8 +2076,6 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             email_managers(who, item, str(data.get("question", ""))[:500], excerpt[-2000:])
         return JSONResponse({"id": item}, status_code=HTTPStatus.CREATED)
 
-    pending_mail: set[asyncio.Task[bool]] = set()
-
     def email_managers(who: Principal, item: str, question: str, excerpt: str) -> None:
         """One email per new question to the company's managers, in the background (R2)."""
         mailer = config.mailer
@@ -2049,12 +2097,19 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             },
         )
         for address in to:
-            msg = EmailMessage(to=address, subject=message.subject, text=message.text)
-            task = asyncio.create_task(
-                send_with_retries(mailer, msg, f"esc-{item}-{address}", log=config.log)
+            outbox.enqueue(
+                "platform_mail",
+                idempotency_key=f"esc-{item}-{address}",
+                payload={
+                    "to": address,
+                    "subject": message.subject,
+                    "text": message.text,
+                    "via": "mailer",
+                },
+                company_id=who.company,
+                now=config.clock(),
             )
-            pending_mail.add(task)
-            task.add_done_callback(pending_mail.discard)
+        outbox_kick()
 
     @app_route
     async def escalations_get(_request: Request, who: Principal) -> Response:
@@ -3013,6 +3068,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             stop.set()
             if task is not None:
                 await task
+            await asyncio.gather(*outbox_inflight, return_exceptions=True)
             await llm_client.aclose()
 
     allowed = {o.rstrip("/") for o in config.allowed_origins}
@@ -3020,8 +3076,12 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         allowed.add(config.public_origin.rstrip("/"))
     else:
         allowed.update(LOCAL_ORIGINS)
-    out = Headers(Starlette(routes=routes, lifespan=lifespan), frozenset(allowed))
+    web = Starlette(routes=routes, lifespan=lifespan)
+    web.state.outbox = outbox
+    web.state.scheduler = scheduler
+    out = Headers(web, frozenset(allowed))
     out.scheduler = scheduler
+    out.outbox = outbox
     return out
 
 
@@ -3029,6 +3089,7 @@ class Headers:
     """Security headers everywhere; CORS (and preflight) on the app API only."""
 
     scheduler: Scheduler | None = None  # T-081: the server's one runner (tests call tick)
+    outbox: CloudOutbox | None = None  # REL-01: the persistent mail and call-log outbox
 
     def __init__(self, app: ASGIApp, allowed_origins: frozenset[str] = frozenset()) -> None:
         self.app = app
