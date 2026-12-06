@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -370,6 +371,47 @@ def test_migration_from_legacy_learning_store(tmp_path: Path) -> None:
         mem = MemoryStore(store)
         rules = mem.get_style_memory(cid, agent.user_id)
         assert rules == ["Never promise same-day delivery."]
+    finally:
+        store.close()
+
+
+def test_learning_store_reads_and_writes_the_company_scope(tmp_path: Path) -> None:
+    """ARCH-03 (D-145): LearningStore's edit and revert are versions of this company scope, a
+    memory edit is the list LearningStore reads next, and each API keeps its own write limits
+    (learning: 8 instructions of at most 220 characters; memory: 12 rules of at most 240)."""
+    store = _make_store(tmp_path)
+    try:
+        learning, mem = LearningStore(store), MemoryStore(store)
+        org = _create_company_and_users(store, "OneCo", "one.test")
+        cid, admin, agent = org["company_id"], org["admin"], org["agent"]
+        learning.save(admin, {"items": [{"text": "Rule one."}, {"text": "Rule two."}]})
+        company = mem.admin_overview(admin)["company"]
+        assert company["active_version"] == 1
+        assert [i["text"] for i in company["items"]] == ["Rule one.", "Rule two."]
+
+        long_rule = " ".join(["abcdefghij"] * 21)  # 21 words, 230 characters
+        ten = [f"Memory rule {i}." for i in range(10)]
+        mem.edit_rules(admin, "company", None, [{"text": t} for t in [*ten, long_rule]])
+        assert learning.active_for_call(agent) == {
+            "version": 2,
+            "instructions": [*ten, long_rule],
+        }
+        assert learning.version_of(agent) == 2
+        with pytest.raises(CloudError):
+            learning.save(admin, {"items": [{"text": f"Rule {i}."} for i in range(9)]})
+        with pytest.raises(CloudError):
+            learning.save(admin, {"items": [{"text": long_rule}]})
+        with pytest.raises(CloudError):
+            mem.edit_rules(admin, "company", None, [{"text": f"Rule {i}."} for i in range(13)])
+
+        learning.revert(admin, 1)
+        versions = mem.admin_overview(admin)["company"]["versions"]
+        assert [(v["version"], v["origin"]) for v in versions] == [
+            (3, "revert"),
+            (2, "edit"),
+            (1, "edit"),
+        ]
+        assert mem.get_style_memory(cid, agent.user_id) == ["Rule one.", "Rule two."]
     finally:
         store.close()
 

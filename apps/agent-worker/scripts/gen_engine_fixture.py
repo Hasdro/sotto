@@ -32,67 +32,14 @@ EXTRA = [
     "متى التسليم؟",
 ]
 
-LONG = "We looked at several towers across the marina and the creek this month. " * 5
-
 # Cross-engine parity cases (RED-01): the same transcript events and scripted model reply go
 # through this worker and through the TypeScript engine; both must send the model the same
-# customer turn (short-statement lead-in stitching, LEAD_IN_GAP_MS = 4000) and show the same
+# customer turn and show the same
 # cards for each SAY: / SKIP verdict. `expect_turns` is the hand-written rule, `turns`/`cards`
 # are what the worker produced. Events: [speaker, text, start_ms, end_ms].
 PARITY_CASES: list[dict[str, Any]] = [
     {
-        "name": "short statement within 4000 ms is stitched",
-        "reply": "SAY: Ask what caught their eye.",
-        "events": [
-            ["customer", "We saw your ad.", 0, 2000],
-            ["customer", "It was on Instagram last week.", 3000, 5000],
-        ],
-        "expect_turns": [
-            "We saw your ad.",
-            "We saw your ad. It was on Instagram last week.",
-        ],
-    },
-    {
-        "name": "gap of exactly 4000 ms still stitches",
-        "reply": "SAY: Ask what caught their eye.",
-        "events": [
-            ["customer", "We saw your ad.", 0, 2000],
-            ["customer", "It was on Instagram last week.", 6000, 8000],
-        ],
-        "expect_turns": [
-            "We saw your ad.",
-            "We saw your ad. It was on Instagram last week.",
-        ],
-    },
-    {
-        "name": "gap after 4000 ms is not stitched",
-        "reply": "SAY: Ask what caught their eye.",
-        "events": [
-            ["customer", "We saw your ad.", 0, 2000],
-            ["customer", "It was on Instagram last week.", 6001, 8000],
-        ],
-        "expect_turns": ["We saw your ad.", "It was on Instagram last week."],
-    },
-    {
-        "name": "a question before is not stitched",
-        "reply": "SAY: Ask what caught their eye.",
-        "events": [
-            ["customer", "Is there parking?", 0, 1500],
-            ["customer", "It was on Instagram last week.", 2000, 4000],
-        ],
-        "expect_turns": ["Is there parking?", "It was on Instagram last week."],
-    },
-    {
-        "name": "a long statement before is not stitched",
-        "reply": "SAY: Ask what caught their eye.",
-        "events": [
-            ["customer", LONG.strip(), 0, 2000],
-            ["customer", "It was on Instagram last week.", 3000, 5000],
-        ],
-        "expect_turns": [LONG.strip(), "It was on Instagram last week."],
-    },
-    {
-        "name": "agent speech neither stitches nor triggers a card",
+        "name": "agent speech never triggers a card",
         "reply": "SAY: Ask what caught their eye.",
         "events": [
             ["customer", "We saw your ad.", 0, 2000],

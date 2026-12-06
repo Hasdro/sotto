@@ -58,7 +58,7 @@ def test_owner_console_bug_status_list_matches_server_enum() -> None:
     import re
     from pathlib import Path
 
-    from sotto_worker.cloud.store import BUG_STATUSES
+    from sotto_worker.cloud.repositories.bugs import BUG_STATUSES
 
     js = (Path(bugreports.__file__).parent / "owner" / "owner.js").read_text()
     block = re.search(r"const BUG_STATUS_OPTIONS = \[(.*?)\];", js, re.S)

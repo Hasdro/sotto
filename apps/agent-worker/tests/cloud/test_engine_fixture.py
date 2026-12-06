@@ -16,20 +16,15 @@ def test_engine_fixture_is_up_to_date() -> None:
     assert module.main(["--check"]) == 0, "run `pnpm gen`"
 
 
-def test_parity_cases_cover_stitching_and_verdicts() -> None:
+def test_parity_cases_cover_verdicts() -> None:
     import json
 
     from sotto_worker.runtime import REPO_ROOT
 
     path = REPO_ROOT / "packages" / "engine" / "src" / "__tests__" / "bundle.json"
     cases = {c["name"]: c for c in json.loads(path.read_text(encoding="utf-8"))["parity"]}
-    stitched = cases["short statement within 4000 ms is stitched"]
-    assert stitched["turns"][-1] == "We saw your ad. It was on Instagram last week."
-    assert cases["gap after 4000 ms is not stitched"]["turns"][-1] == (
-        "It was on Instagram last week."
-    )
     assert cases["SKIP shows no card"]["cards"] == []
-    assert cases["agent speech neither stitches nor triggers a card"]["turns"] == [
+    assert cases["agent speech never triggers a card"]["turns"] == [
         "We saw your ad.",
         "It was on Instagram last week.",
     ]

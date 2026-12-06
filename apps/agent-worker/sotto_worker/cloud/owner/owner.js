@@ -1366,8 +1366,8 @@ window.ReportIssue.init({ api, toast, pageAddress });
 
 // --- bug reports (D-086): review queue -------------------------------------------------------
 let bugReports = [];
-// The one status list: value = the server's slug (store.BUG_STATUSES, checked by pytest),
-// label = Title Case. The filter and the edit form are both built from it.
+// The one status list: value = the server's slug (BUG_STATUSES in repositories/bugs.py,
+// checked by pytest), label = Title Case. The filter and the edit form are both built from it.
 const BUG_STATUS_OPTIONS = [
   ["new", "New"],
   ["reviewed", "Reviewed"],

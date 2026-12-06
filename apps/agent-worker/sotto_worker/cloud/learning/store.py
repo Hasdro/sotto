@@ -1,22 +1,25 @@
-"""Ratings and learned instructions on the management server (R11, D-034).
+"""Ratings and learned instructions on the management server (R11, D-034, D-145).
 
 Ratings are per person and per org and carry no words from the call: card id, type, source,
 up/down and reason chips. The card text and the customer turns stay on the agent's device; the
 device builds the minimised packet and runs the learning prompt itself (D-022), then sends only
 the resulting instructions here.
 
-Learned instructions are one list per org, versioned. Every change (a learning run, an admin edit,
-a revert) is a new version; a version from a learning run waits for approval when the org turned
-on "review before apply". The active list reaches clients in the call bundle, so a call that is
-already running never changes (the bundle is not swapped during a call)."""
+Learned instructions are one list per org, versioned. Since D-145 (ARCH-03) that list is style
+memory's company scope (cloud/memory), so this API and /api/v1/memory/* share one history. Every
+change (a learning run, an admin edit, a revert) is a new version; a version from a learning run
+waits for approval when the org turned on "review before apply" (one switch for both APIs). The
+active list reaches clients in the call bundle, so a call that is already running never changes
+(the bundle is not swapped during a call). `learned_versions` and `learning_state` are no longer
+written: memory's first-read migration copies an org's list out of them."""
 
 from __future__ import annotations
 
 import json
 import secrets
-import sqlite3
 from typing import Any
 
+from sotto_worker.cloud.memory.store import MemoryStore
 from sotto_worker.cloud.store import CloudError, CloudStore, Principal, now_ms
 
 MAX_ITEMS = 8
@@ -27,7 +30,6 @@ REASONS = ("wrong", "too_long", "not_our_style", "too_formal", "not_relevant", "
 # Only AI advice cards are rateable: playbook, holding and system cards are not (D-034).
 RATEABLE_SOURCES = ("ai", "backup")
 RATEABLE_TYPES = ("answer", "question", "objection", "signal", "warning")
-KEPT_VERSIONS = 50
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS card_ratings (
@@ -90,6 +92,7 @@ def _call_id(value: object) -> str:
 class LearningStore:
     def __init__(self, store: CloudStore) -> None:
         self.s = store
+        self.memory = MemoryStore(store)
 
     # --- ratings -------------------------------------------------------------------------------
     def rate(self, who: Principal, data: dict[str, Any]) -> dict[str, Any]:
@@ -176,29 +179,16 @@ class LearningStore:
             "people": sorted(people.values(), key=lambda p: -(p["up"] + p["down"])),
         }
 
-    # --- learned instructions ------------------------------------------------------------------
-    def _state(self, company_id: str) -> sqlite3.Row | None:
-        rows = self.s._q("SELECT * FROM learning_state WHERE company_id=?", (company_id,))
-        return rows[0] if rows else None
+    # --- learned instructions: style memory's company scope (D-145) ---------------------------
+    def _review_on(self, company_id: str) -> bool:
+        """The one review switch, shared with style memory; while nobody has set it, a learning
+        run waits for review (SEC-04)."""
+        stored = self.memory.company_review(company_id)
+        return True if stored is None else stored
 
-    @staticmethod
-    def _review_on(st: sqlite3.Row | None) -> bool:
-        """Missing learning_state row defaults review_before_apply to True (SEC-04)."""
-        return True if st is None else bool(st["review_before_apply"])
-
-    def _version(self, company_id: str, version: int) -> sqlite3.Row | None:
-        rows = self.s._q(
-            "SELECT * FROM learned_versions WHERE company_id=? AND version=?",
-            (company_id, version),
-        )
-        return rows[0] if rows else None
-
-    def _active_items(self, company_id: str) -> list[dict[str, Any]]:
-        st = self._state(company_id)
-        if not st or not st["active_version"]:
-            return []
-        row = self._version(company_id, int(st["active_version"]))
-        return list(json.loads(row["items"])) if row else []
+    def _version(self, company_id: str, version: int) -> dict[str, Any] | None:
+        versions = self.memory.company_versions(company_id)
+        return next((v for v in versions if v["version"] == version), None)
 
     def version_of(self, who: Principal) -> int | None:
         """The active version number for the feature check (None when unavailable)."""
@@ -206,64 +196,18 @@ class LearningStore:
             return None
         if self.s.feature_state(who, "learned_instructions").state != "available":
             return None
-        st = self._state(who.company)
-        return int(st["active_version"]) if st else 0
+        return self.memory.company_active(who.company)[0]
 
     def active_for_call(self, who: Principal) -> dict[str, Any] | None:
         """What the bundle carries: the enabled instructions of the active version, in order.
         None when the feature is not available to this person (D-036: withheld, not hidden)."""
         if self.s.feature_state(who, "learned_instructions").state != "available":
             return None
-        st = self._state(who.company)
-        version = int(st["active_version"]) if st else 0
-        items = [i["text"] for i in self._active_items(who.company) if i.get("enabled", True)]
-        return {"version": version, "instructions": items}
-
-    def _write_version(
-        self,
-        db: sqlite3.Connection,
-        company_id: str,
-        items: list[dict[str, Any]],
-        *,
-        origin: str,
-        status: str,
-        actor: Principal,
-        source_call: str | None = None,
-    ) -> int:
-        last = db.execute(
-            "SELECT COALESCE(MAX(version), 0) AS v FROM learned_versions WHERE company_id=?",
-            (company_id,),
-        ).fetchone()["v"]
-        version = int(last) + 1
-        db.execute(
-            "INSERT INTO learned_versions(company_id, version, items, status, origin, source_call,"
-            " actor_id, created_at) VALUES (?,?,?,?,?,?,?,?)",
-            (
-                company_id,
-                version,
-                json.dumps(items),
-                status,
-                origin,
-                source_call,
-                actor.user_id,
-                now_ms(),
-            ),
-        )
-        if status == "applied":
-            self._activate(db, company_id, version)
-        db.execute(
-            "DELETE FROM learned_versions WHERE company_id=? AND version<=?",
-            (company_id, version - KEPT_VERSIONS),
-        )
-        return version
-
-    @staticmethod
-    def _activate(db: sqlite3.Connection, company_id: str, version: int) -> None:
-        db.execute(
-            "INSERT INTO learning_state(company_id, active_version) VALUES (?,?)"
-            " ON CONFLICT(company_id) DO UPDATE SET active_version=excluded.active_version",
-            (company_id, version),
-        )
+        version, items = self.memory.company_active(who.company)
+        return {
+            "version": version,
+            "instructions": [i["text"] for i in items if i.get("enabled", True)],
+        }
 
     def propose(self, who: Principal, data: dict[str, Any], *, ip: str = "") -> dict[str, Any]:
         """A learning run's result from the agent's device: the full new list (≤ 8). Allowed once
@@ -281,7 +225,7 @@ class LearningStore:
             c = clean_instruction(t)
             if c not in texts:
                 texts.append(c)
-        current = self._active_items(who.company)
+        current = self.memory.company_active(who.company)[1]
         kept_off = [i for i in current if not i.get("enabled", True)]
         if len(texts) > MAX_ITEMS - len(kept_off):
             raise CloudError("invalid", f"at most {MAX_ITEMS} instructions")
@@ -302,25 +246,19 @@ class LearningStore:
             }
             for text in texts
         ] + kept_off
-        st = self._state(who.company)
-        review_on = self._review_on(st)
-        needs_review = who.role != "admin" or review_on
+        needs_review = who.role != "admin" or self._review_on(who.company)
         with self.s._tx() as db:
-            done = db.execute(
-                "SELECT version, status FROM learned_versions WHERE company_id=?"
-                " AND origin='learning' AND source_call=?",
-                (who.company, call_id),
-            ).fetchone()
+            done = self.memory.company_version_from_call(db, who.company, call_id)
             if done:  # a retried upload never makes a second version
                 return {"version": int(done["version"]), "status": done["status"]}
             status = "pending" if needs_review else "applied"
-            version = self._write_version(
+            version = self.memory.write_company_version(
                 db,
                 who.company,
                 items,
                 origin="learning",
                 status=status,
-                actor=who,
+                actor_id=who.user_id,
                 source_call=call_id,
             )
             self.s.audit(
@@ -338,35 +276,17 @@ class LearningStore:
         number of versions this admin has not seen yet (the "New instructions" badge)."""
         who.require("admin")
         self.s.require_feature(who, "learned_instructions")
-        st = self._state(who.company)
-        active = int(st["active_version"]) if st else 0
-        rows = self.s._q(
-            "SELECT v.*, u.name AS actor FROM learned_versions v LEFT JOIN users u"
-            " ON u.id = v.actor_id WHERE v.company_id=? ORDER BY v.version DESC",
-            (who.company,),
-        )
+        active, items = self.memory.company_active(who.company)
+        versions = self.memory.company_versions(who.company)
         seen = self.s._q(
             "SELECT version FROM learning_seen WHERE company_id=? AND user_id=?",
             (who.company, who.user_id),
         )
         seen_v = int(seen[0]["version"]) if seen else 0
-        versions = [
-            {
-                "version": int(r["version"]),
-                "status": r["status"],
-                "origin": r["origin"],
-                "source_call": r["source_call"],
-                "actor": r["actor"] or "",
-                "created_at": int(r["created_at"]),
-                "items": json.loads(r["items"]),
-                "active": int(r["version"]) == active,
-            }
-            for r in rows
-        ]
         return {
             "active_version": active,
-            "review_before_apply": self._review_on(st),
-            "items": self._active_items(who.company),
+            "review_before_apply": self._review_on(who.company),
+            "items": items,
             "versions": versions,
             "pending": [v["version"] for v in versions if v["status"] == "pending"],
             "new": sum(1 for v in versions if v["origin"] == "learning" and v["version"] > seen_v),
@@ -380,7 +300,7 @@ class LearningStore:
         raw = data.get("items")
         if not isinstance(raw, list) or len(raw) > MAX_ITEMS:
             raise CloudError("invalid", f"at most {MAX_ITEMS} instructions")
-        old = {i["id"]: i for i in self._active_items(who.company)}
+        old = {i["id"]: i for i in self.memory.company_active(who.company)[1]}
         t = now_ms()
         items: list[dict[str, Any]] = []
         for entry in raw:
@@ -402,8 +322,8 @@ class LearningStore:
                 }
             )
         with self.s._tx() as db:
-            version = self._write_version(
-                db, who.company, items, origin="edit", status="applied", actor=who
+            version = self.memory.write_company_version(
+                db, who.company, items, origin="edit", status="applied", actor_id=who.user_id
             )
             self.s.audit(
                 db,
@@ -423,13 +343,13 @@ class LearningStore:
         if row is None:
             raise CloudError("not_found", "no such version")
         with self.s._tx() as db:
-            new = self._write_version(
+            new = self.memory.write_company_version(
                 db,
                 who.company,
-                json.loads(row["items"]),
+                row["items"],
                 origin="revert",
                 status="applied",
-                actor=who,
+                actor_id=who.user_id,
                 source_call=row["source_call"],
             )
             self.s.audit(
@@ -452,12 +372,7 @@ class LearningStore:
         if row is None or row["status"] != "pending":
             raise CloudError("not_found", "no such version waiting for review")
         with self.s._tx() as db:
-            db.execute(
-                "UPDATE learned_versions SET status=? WHERE company_id=? AND version=?",
-                ("applied" if approve else "rejected", who.company, version),
-            )
-            if approve:
-                self._activate(db, who.company, version)
+            self.memory.decide_company_version(db, who.company, version, approve)
             self.s.audit(
                 db,
                 "learning.approved" if approve else "learning.rejected",
@@ -473,13 +388,9 @@ class LearningStore:
         self.s.require_feature(who, "learned_instructions")
         if not isinstance(on, bool):
             raise CloudError("invalid", "review_before_apply must be true or false")
+        self.memory.migrate_from_learning(who.company)
         with self.s._tx() as db:
-            db.execute(
-                "INSERT INTO learning_state(company_id, review_before_apply) VALUES (?,?)"
-                " ON CONFLICT(company_id) DO UPDATE SET"
-                " review_before_apply=excluded.review_before_apply",
-                (who.company, int(on)),
-            )
+            self.memory.set_company_review(db, who.company, on)
             self.s.audit(
                 db,
                 "learning.review_switch",
@@ -492,13 +403,11 @@ class LearningStore:
 
     def mark_seen(self, who: Principal) -> None:
         who.require("admin")
+        versions = self.memory.company_versions(who.company)
+        last = max((v["version"] for v in versions), default=0)
         with self.s._tx() as db:
-            last = db.execute(
-                "SELECT COALESCE(MAX(version), 0) AS v FROM learned_versions WHERE company_id=?",
-                (who.company,),
-            ).fetchone()["v"]
             db.execute(
                 "INSERT INTO learning_seen(company_id, user_id, version) VALUES (?,?,?)"
                 " ON CONFLICT(company_id, user_id) DO UPDATE SET version=excluded.version",
-                (who.company, who.user_id, int(last)),
+                (who.company, who.user_id, last),
             )
