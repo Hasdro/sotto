@@ -6,6 +6,17 @@ const DAY = 86400000;
 const id = new URLSearchParams(location.search).get("id");
 let c = null;
 
+// One plan list for this page, ordered by size (seats, then minutes). Same figures as PLANS in
+// cloud/store.py; tests/cloud/test_owner_company_page.py fails if the two drift apart.
+const COMPANY_PLANS = [
+  { id: "trial", seats: 3, minutes: 300 },
+  { id: "starter", seats: 3, minutes: 2000 },
+  { id: "growth", seats: 10, minutes: 5000 },
+  { id: "team", seats: 20, minutes: 10000 },
+  { id: "custom", seats: 50, minutes: 50000 },
+  { id: "scale", seats: 100, minutes: 20000 },
+];
+
 // Round 3 (D-092): tile state. Each integration/model status is "ok" | "warn" | "bad" | null
 // (null = not known yet). renderTiles() rebuilds the tile grid from c + tileState.
 const tileState = {
@@ -119,12 +130,13 @@ $("#sCopy").addEventListener("click", () =>
 // --- tiles (D-092): one tile per section; a tile opens its section in #tileDialog -------------
 // The section node is moved into the dialog while open and moved back on close, so every
 // existing renderer keeps working on the same node wherever it sits.
+const ENGINE_TITLE = "Live AI & Engine (company overrides)";
 const SECTIONS = {
   plan: { title: "Plan", sec: "sec-plan" },
   users: { title: "Users", sec: "sec-users" },
   integrations: { title: "Integrations", sec: "sec-integrations" },
   models: { title: "Models", sec: "sec-models" },
-  engine: { title: "Live AI & Engine", sec: "sec-engine" },
+  engine: { title: ENGINE_TITLE, sec: "sec-engine" },
   devices: { title: "Devices", sec: "sec-devices" },
   calls: { title: "Recent calls", sec: "sec-calls" },
   audit: { title: "Audit", sec: "sec-audit" },
@@ -156,8 +168,14 @@ function tileSummary(key) {
       const known = parts.filter((s) => s !== null);
       const done = parts.filter((s) => s === "ok" || s === "warn").length;
       const bad = known.some((s) => s === "bad");
+      if (known.length < 5)
+        return {
+          dot: bad ? "bad" : "neutral",
+          head: "Checking…",
+          sub: `${known.length} of 5 checked so far`,
+        };
       return {
-        dot: bad ? "bad" : known.length < 5 ? "neutral" : done === 5 ? "ok" : "warn",
+        dot: bad ? "bad" : done === 5 ? "ok" : "warn",
         head: `${done} of 5`,
         sub: "integrations set up",
       };
@@ -178,8 +196,8 @@ function tileSummary(key) {
       if (!eng) return { dot: "neutral", head: "—", sub: "engine settings" };
       return {
         dot: eng.customized ? "ok" : "neutral",
-        head: eng.customized ? `${eng.customized} customized` : "Inherited",
-        sub: `of ${eng.total} settings`,
+        head: eng.customized ? `${eng.customized} differ` : "Same as platform",
+        sub: eng.customized ? `from platform, of ${eng.total} settings` : `${eng.total} settings`,
       };
     }
     case "devices":
@@ -238,22 +256,76 @@ function renderRollup() {
   ];
   const known = parts.filter((s) => s !== null).length;
   if (!known) {
-    $("#intRollup").textContent = "Checking integrations…";
+    $("#intRollup").textContent =
+      "Checking integrations… the count updates as each check finishes.";
     return;
   }
   if (known < 5) {
-    $("#intRollup").textContent = `Checking integrations… (${known} of 5 checked)`;
+    $("#intRollup").textContent =
+      `Checking integrations… (${known} of 5 checked so far; the count updates as each check finishes)`;
     return;
   }
   const done = parts.filter((s) => s === "ok" || s === "warn").length;
   $("#intRollup").textContent = `Integrations: ${done} of 5 set up.`;
 }
 function openTile(key) {
-  const sec = document.getElementById(SECTIONS[key].sec);
-  if (!sec) return;
+  if (!document.getElementById(SECTIONS[key].sec)) return;
   currentTile = key;
-  sec.scrollIntoView({ behavior: "smooth", block: "start" });
+  goToSection(SECTIONS[key].sec);
 }
+
+// --- one navigation system (SS-308) --------------------------------------------------------
+// Section links and summary cards both go through goToSection(): it writes the #sec-* hash and
+// marks the matching link active. Scrolling moves the active link; a click holds it until the
+// smooth scroll has settled so the page-bottom rule cannot override the target.
+const NAV = $("#companySubnav");
+const NAV_LINKS = [...NAV.querySelectorAll("a")];
+const NAV_IDS = NAV_LINKS.map((a) => a.getAttribute("href").slice(1));
+let navHold = 0;
+function setActive(sec) {
+  for (const a of NAV_LINKS) {
+    if (a.getAttribute("href") === `#${sec}`) a.setAttribute("aria-current", "location");
+    else a.removeAttribute("aria-current");
+  }
+}
+function goToSection(sec) {
+  const el = document.getElementById(sec);
+  if (!el) return;
+  if (location.hash !== `#${sec}`) history.pushState(null, "", `#${sec}`);
+  setActive(sec);
+  navHold = Date.now() + 200;
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function spyScroll() {
+  if (Date.now() < navHold) {
+    navHold = Date.now() + 200;
+    return;
+  }
+  const line = NAV.getBoundingClientRect().bottom + 24;
+  let cur = NAV_IDS[0];
+  for (const sec of NAV_IDS) {
+    const el = document.getElementById(sec);
+    if (el && el.getBoundingClientRect().top <= line) cur = sec;
+  }
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2)
+    cur = NAV_IDS[NAV_IDS.length - 1];
+  setActive(cur);
+}
+for (const a of NAV_LINKS) {
+  a.addEventListener("click", (e) => {
+    e.preventDefault();
+    goToSection(a.getAttribute("href").slice(1));
+  });
+}
+window.addEventListener("scroll", spyScroll, { passive: true });
+window.addEventListener("hashchange", () => {
+  const sec = location.hash.slice(1);
+  if (NAV_IDS.includes(sec)) {
+    setActive(sec);
+    navHold = Date.now() + 200;
+    document.getElementById(sec)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+});
 $("#tileClose").addEventListener("click", () => $("#tileDialog").close());
 $("#tileDialog").addEventListener("close", () => {
   const sec = currentTile ? document.getElementById(SECTIONS[currentTile].sec) : null;
@@ -298,6 +370,9 @@ async function load() {
   loadEngineConfig();
   loadSender();
   renderTiles();
+  const start = location.hash.slice(1);
+  if (NAV_IDS.includes(start)) goToSection(start);
+  else spyScroll();
 }
 load().catch((err) => {
   if (err.message !== "signed out") toast(err.message);
@@ -368,8 +443,12 @@ function renderPlan() {
   const plan = h(
     "select",
     { id: "fPlan" },
-    ["trial", "starter", "growth", "team", "custom", "scale"].map((p) =>
-      h("option", { value: p, selected: p === c.plan }, p),
+    COMPANY_PLANS.map((p) =>
+      h(
+        "option",
+        { value: p.id, selected: p.id === c.plan },
+        `${p.id} · ${fmtNum(p.seats)} seats · ${fmtNum(p.minutes)} min`,
+      ),
     ),
   );
   const seats = h("input", { id: "fSeats", type: "number", min: 1, value: c.seats });
@@ -570,25 +649,81 @@ function renderCalls() {
   );
 }
 
-function renderAudit() {
-  $("#auditTitle").textContent = `Audit (${c.audit.length})`;
-  $("#audit").replaceChildren(
-    table(
-      ["When", "Who", "Action", "Detail"],
-      c.audit.map((a) => [
-        fmtWhen(a.at),
-        a.actor || "—",
-        a.action,
-        a.setting_key
-          ? `${a.setting_key}: ${a.previous_value ?? "unset"} → ${a.new_value ?? "reset"}`
-          : a.detail,
-      ]),
-    ),
-  );
+// Company Audit: the platform log's filters (audit-view.js) on /api/owner/audit, scoped to this company.
+const AUDIT_LIMIT = 50;
+let auditOffset = 0;
+function renderAudit(resetOffset = false) {
+  if (resetOffset) auditOffset = 0;
+  const params = window.AuditView.auditParams({
+    companyId: id,
+    q: $("#auditSearch").value,
+    action: $("#auditAction").value,
+    hideNoise: $("#auditHideNoise").checked,
+    limit: AUDIT_LIMIT,
+    offset: auditOffset,
+  });
+  api(`/api/owner/audit?${params.toString()}`)
+    .then((data) => {
+      const items = data.items || [];
+      const sel = $("#auditAction");
+      const keep = sel.value;
+      const actions = data.actions || [];
+      sel.replaceChildren(
+        h("option", { value: "" }, "All actions"),
+        ...actions.map((name) => h("option", { value: name }, name)),
+      );
+      sel.value = actions.includes(keep) ? keep : "";
+      $("#auditHideLabel").textContent = window.AuditView.hideLabel(data.hidden_actions);
+      const total = data.total ?? items.length;
+      $("#auditTitle").textContent = `Audit (${total})`;
+      $("#audit tbody").replaceChildren(
+        ...(items.length
+          ? items.map((a) =>
+              h(
+                "tr",
+                {},
+                h("td", {}, fmtWhen(a.at)),
+                h("td", {}, a.actor || "—"),
+                h("td", {}, a.action),
+                window.AuditView.detailCell(h, a.detail, fmtDate),
+                window.AuditView.ipCell(h, a.ip),
+              ),
+            )
+          : [h("tr", {}, h("td", { colspan: 5, class: "empty" }, "Nothing logged yet."))]),
+      );
+      $("#auditPage").textContent = window.AuditView.pageSummary({
+        offset: auditOffset,
+        shown: items.length,
+        total,
+        hidden: data.hidden ?? 0,
+        hideNoise: $("#auditHideNoise").checked,
+      });
+      $("#auditPrev").disabled = auditOffset === 0;
+      $("#auditNext").disabled = !data.has_more;
+    })
+    .catch((err) => {
+      if (err.message !== "signed out") toast(err.message);
+    });
 }
+$("#auditSearch").addEventListener("input", () => renderAudit(true));
+$("#auditAction").addEventListener("change", () => renderAudit(true));
+$("#auditHideNoise").addEventListener("change", () => renderAudit(true));
+$("#auditPrev").addEventListener("click", () => {
+  auditOffset = Math.max(0, auditOffset - AUDIT_LIMIT);
+  renderAudit();
+});
+$("#auditNext").addEventListener("click", () => {
+  auditOffset += AUDIT_LIMIT;
+  renderAudit();
+});
 
 function renderDanger() {
   $("#danger").replaceChildren(
+    h(
+      "p",
+      {},
+      `Deleting ${c.name} permanently removes its ${c.users.length} user(s), ${c.devices.length} device(s), calls and settings. There is no undo.`,
+    ),
     h(
       "button",
       {
@@ -612,7 +747,7 @@ function renderDanger() {
           toast("Company deleted");
         },
       },
-      "Delete company and all its data",
+      `Delete ${c.name} and all its data — this cannot be undone`,
     ),
   );
 }
@@ -876,6 +1011,17 @@ async function renderAgn() {
     ),
     missing.length
       ? h(
+          "p",
+          { id: "agnExplain", class: "note" },
+          `Creating adds ${missing.length} custom ${missing.length === 1 ? "field" : "fields"} to the Deals module in this company's own Zoho CRM, through ${data.connected_as}'s connection: ${missing
+            .map((f) => f.label)
+            .join(
+              ", ",
+            )}. Nothing else is changed, and Deal stage and amount are never written. To undo it, delete those fields in Zoho CRM › Setup › Modules and Fields › Deals.`,
+        )
+      : null,
+    missing.length
+      ? h(
           "button",
           {
             type: "button",
@@ -1015,6 +1161,25 @@ async function renderGallabox() {
             "Not connected. Save the keys, then pick a number and the templates.",
           ),
     ),
+    h(
+      "ol",
+      { id: "gbSetup", class: "setup-steps" },
+      h("li", {}, status.configured ? "Done: keys saved" : "Save the API keys"),
+      h(
+        "li",
+        {},
+        status.channel.set
+          ? `Done: WhatsApp number picked${status.channel.label ? ` (${status.channel.label})` : ""}`
+          : "Pick the WhatsApp number",
+      ),
+      h(
+        "li",
+        { id: "gbSetupTemplates" },
+        status.configured
+          ? `Choose the templates agents may send — ${status.templates.length} allowed so far`
+          : "Choose the templates agents may send",
+      ),
+    ),
     keysWrap,
     msg,
     pickers,
@@ -1126,6 +1291,9 @@ async function loadDiscover(pickers, status) {
   const updateSummary = () => {
     const n = items.filter((i) => i.cb.checked).length;
     summary.textContent = `${n} of ${items.length} templates selected`;
+    $("#gbSetupTemplates")?.replaceChildren(
+      `Choose the templates agents may send — ${n} of ${items.length} templates selected`,
+    );
   };
   for (const i of items) i.cb.addEventListener("change", updateSummary);
   updateSummary();
@@ -1194,14 +1362,21 @@ async function loadDiscover(pickers, status) {
   );
   tplWrap.replaceChildren(
     h("h3", {}, "Templates"),
+    h(
+      "p",
+      { class: "note" },
+      "Step 3 of 3: tick only the templates agents may send. Unticked templates are never sent, so lab and test templates can stay off.",
+    ),
     found.unmapped && Object.keys(found.unmapped).length
       ? h(
-          "p",
-          { class: "note" },
-          "These still need a source: " +
-            Object.entries(found.unmapped)
-              .map(([t, ps]) => `${t} (${ps.join(", ")})`)
-              .join("; "),
+          "div",
+          { id: "tplUnmapped", class: "note" },
+          h("p", {}, "These still need a source (agents type them until one is set):"),
+          h(
+            "ul",
+            { class: "tpl-unmapped" },
+            Object.entries(found.unmapped).map(([t, ps]) => h("li", {}, `${t} (${ps.join(", ")})`)),
+          ),
         )
       : null,
     summary,
@@ -1690,12 +1865,13 @@ async function renderModels() {
       },
     };
     stageLabels[stage.id] = stage.label;
-    const reset = h(
+    const hasOwnRoute = stage.source === "company";
+    const resetBtn = h(
       "button",
       {
         type: "button",
         class: "ghost",
-        disabled: stage.source !== "company",
+        disabled: !hasOwnRoute,
         onclick: async () => {
           try {
             await api(`/api/owner/companies/${id}/routes/${stage.id}`, { method: "DELETE" });
@@ -1706,6 +1882,17 @@ async function renderModels() {
         },
       },
       "Back to platform",
+    );
+    // A disabled button gets no hover or focus, so the reason sits on a wrapper.
+    const reset = h(
+      "span",
+      {
+        class: "reset-wrap",
+        title: hasOwnRoute
+          ? "Use the platform's setting for this stage"
+          : "No custom stage — nothing to revert",
+      },
+      resetBtn,
     );
     // The server's model_available flag is the authority (D-081): the seed list is only
     // suggestions, so a model merely absent from it is not "unavailable".
@@ -1891,10 +2078,14 @@ async function loadEngineConfig() {
 function renderEngineConfig(data) {
   const box = $("#engineConfig");
   const settings = data.settings || [];
-  const customCount = settings.filter((s) => s.source === "company").length;
+  // "Differs" compares the company's value with the platform's, not just where it is stored.
+  const differs = (s) =>
+    s.source === "company" && String(s.effective_value) !== String(s.platform_value);
+  const customCount = settings.filter(differs).length;
   tileState.engine = { total: settings.length, customized: customCount };
-  $("#engineTitle").textContent =
-    `Live AI & Engine (${customCount} customized · ${settings.length} total)`;
+  $("#engineTitle").textContent = ENGINE_TITLE;
+  $("#engineDiff").textContent =
+    `${customCount} of ${settings.length} settings differ from platform. Each one is marked "Differs from platform"; the rest follow the platform.`;
 
   const byCat = new Map();
   for (const s of settings) {
@@ -1912,7 +2103,11 @@ function renderEngineConfig(data) {
       const pill = h(
         "span",
         { class: isCustom ? "status ok engine-pill" : "status engine-pill" },
-        isCustom ? "Customized" : "Inherited (Platform)",
+        differs(s)
+          ? "Differs from platform"
+          : isCustom
+            ? "Customized (same as platform)"
+            : "Inherited (Platform)",
       );
       engineFields[s.key] = { read: ctrl.read, write: ctrl.write };
       const resetBtn = h(

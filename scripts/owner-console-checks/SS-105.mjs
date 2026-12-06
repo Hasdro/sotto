@@ -101,7 +101,7 @@ export async function run({ ctx, page, assert }) {
 
   // --- Delete company: requireText still enforced --------------------------------------
   await page.goto(`${ctx.baseUrl}/owner/company.html?id=${encodeURIComponent(cid)}`);
-  const del = page.getByRole("button", { name: /^Delete company/ });
+  const del = page.getByRole("button", { name: /^Delete .* and all its data/ });
   await del.first().waitFor({ state: "attached", timeout: 10_000 });
   await del.first().click({ force: true });
   await open();
