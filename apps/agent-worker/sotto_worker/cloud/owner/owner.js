@@ -856,19 +856,24 @@ let featuresData = null;
 async function loadFeatures() {
   renderFeatures(await api("/api/owner/features"));
 }
+// SS-305: one feature order and grouping for the kill switches and the entitlements.
+const FEATURE_GROUPS = [
+  "Live call",
+  "After-call & Coaching",
+  "CRM & Messaging",
+  "Admin & Platform",
+  "Other",
+];
+function groupedFeatures(features) {
+  return FEATURE_GROUPS.map((group) => ({
+    group,
+    items: features.filter((f) => featureMeta(f.id).group === group),
+  })).filter((g) => g.items.length);
+}
 function renderFeatures(data) {
   featuresData = data;
-  const groups = [
-    "Live call",
-    "After-call & Coaching",
-    "CRM & Messaging",
-    "Admin & Platform",
-    "Other",
-  ];
   const killRows = [];
-  for (const grp of groups) {
-    const items = data.features.filter((f) => featureMeta(f.id).group === grp);
-    if (!items.length) continue;
+  for (const { group: grp, items } of groupedFeatures(data.features)) {
     killRows.push(h("tr", { class: "group-row" }, h("th", { colspan: 3, scope: "colgroup" }, grp)));
     for (const f of items) {
       const meta = featureMeta(f.id);
@@ -928,17 +933,16 @@ function renderMatrixForCompany() {
       "tr",
       {},
       h("th", { scope: "col" }, "Feature"),
-      h("th", { scope: "col" }, "Group"),
       h("th", { scope: "col", class: "center" }, "Entitled"),
     ),
   );
   if (!company) {
     $("#matrix tbody").replaceChildren(
-      h("tr", {}, h("td", { colspan: 3, class: "empty" }, "No companies yet.")),
+      h("tr", {}, h("td", { colspan: 2, class: "empty" }, "No companies yet.")),
     );
     return;
   }
-  const filtered = data.features.filter((f) => {
+  const matches = (f) => {
     if (!q) return true;
     const m = featureMeta(f.id);
     return (
@@ -946,29 +950,37 @@ function renderMatrixForCompany() {
       m.group.toLowerCase().includes(q) ||
       f.id.toLowerCase().includes(q)
     );
-  });
+  };
+  const rows = [];
+  for (const { group, items } of groupedFeatures(data.features)) {
+    const shown = items.filter(matches);
+    if (!shown.length) continue;
+    rows.push(h("tr", { class: "group-row" }, h("th", { colspan: 2, scope: "colgroup" }, group)));
+    for (const f of shown) {
+      const m = featureMeta(f.id);
+      rows.push(
+        h(
+          "tr",
+          {},
+          h("th", { scope: "row" }, m.name, m.desc ? h("span", { class: "meta" }, m.desc) : null),
+          h(
+            "td",
+            { class: "center" },
+            h("input", {
+              type: "checkbox",
+              checked: company.entitled[f.id],
+              "aria-label": `${m.name} for ${company.name}`,
+              onchange: (e) => setEntitled(company, f.id, e.target),
+            }),
+          ),
+        ),
+      );
+    }
+  }
   $("#matrix tbody").replaceChildren(
-    ...(filtered.length
-      ? filtered.map((f) => {
-          const m = featureMeta(f.id);
-          return h(
-            "tr",
-            {},
-            h("th", { scope: "row" }, m.name, m.desc ? h("span", { class: "meta" }, m.desc) : null),
-            h("td", {}, m.group),
-            h(
-              "td",
-              { class: "center" },
-              h("input", {
-                type: "checkbox",
-                checked: company.entitled[f.id],
-                "aria-label": `${m.name} for ${company.name}`,
-                onchange: (e) => setEntitled(company, f.id, e.target),
-              }),
-            ),
-          );
-        })
-      : [h("tr", {}, h("td", { colspan: 3, class: "empty" }, "No matching features."))]),
+    ...(rows.length
+      ? rows
+      : [h("tr", {}, h("td", { colspan: 2, class: "empty" }, "No matching features."))]),
   );
 }
 $("#matrixCompany")?.addEventListener("change", renderMatrixForCompany);
@@ -982,8 +994,16 @@ function confirmKill(f) {
     requireText: f.id,
   });
 }
+function confirmRestore(f) {
+  return confirmAction({
+    title: `Turn ${featureName(f.id)} back on for everyone?`,
+    body: `${featureName(f.id)} starts working again for every company that is entitled to it.`,
+    blast: "Affects: every company · apps follow within 10 minutes.",
+    confirmLabel: "Turn back on",
+  });
+}
 async function setKill(f, killed) {
-  if (killed && !(await confirmKill(f))) return;
+  if (!(await (killed ? confirmKill(f) : confirmRestore(f)))) return;
   try {
     renderFeatures(
       await api(`/api/owner/features/${f.id}/kill`, { method: "PUT", body: { killed } }),
