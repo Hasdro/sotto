@@ -1244,6 +1244,22 @@ ul.plain li label {
 .company-subnav a:hover {
   background: var(--ss-bubble);
 }
+.company-subnav a[aria-current] {
+  background: var(--ss-primary);
+  color: var(--ss-on-primary);
+}
+.company-sections > section {
+  scroll-margin-block-start: 7rem;
+}
+.setup-steps {
+  margin-block: var(--ss-space-sm);
+  padding-inline-start: var(--ss-space-lg);
+}
+.tpl-unmapped {
+  margin: 0;
+  padding-inline-start: var(--ss-space-lg);
+  overflow-wrap: anywhere;
+}
 .company-sections {
   display: grid;
   gap: var(--ss-space-lg);

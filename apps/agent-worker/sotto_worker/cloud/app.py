@@ -2776,6 +2776,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if name not in {
             "index.html",
             "company.html",
+            "audit-view.js",
             "company.js",
             "confirm.js",
             "datacentres.js",
