@@ -62,16 +62,22 @@
           },
           "Test it",
         );
-        const fixLink = s.ok
-          ? null
-          : h("a", { class: "button primary", href: safeHref(s.fix_href) }, "Fix it");
+        const fixLink =
+          s.ok || !s.fix_href
+            ? null
+            : h("a", { class: "button primary", href: safeHref(s.fix_href) }, "Fix it");
         return h(
           "section",
           { class: "panel" },
-          h("div", { class: "row" }, h("strong", {}, s.title), h("span", {}, statusText)),
+          h(
+            "div",
+            { class: "setup-head" },
+            h("strong", {}, s.title),
+            h("span", { class: "setup-status" }, statusText),
+          ),
           h("p", {}, s.what_it_does),
           h("p", { class: "note" }, `Recommended default: ${s.recommended_default}`),
-          h("div", { class: "row" }, testBtn, fixLink),
+          h("div", { class: "row setup-actions" }, testBtn, fixLink),
         );
       });
       root.replaceChildren(...cards);
