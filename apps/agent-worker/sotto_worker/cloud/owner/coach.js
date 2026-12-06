@@ -2,6 +2,16 @@
   const statusEl = document.getElementById("coach-status");
   const rowsEl = document.getElementById("coach-rows");
 
+  const STATUS_TEXT = {
+    ok: "ok — within cap",
+    not_configured: "not configured — coach stages not ready",
+    off_by_platform: "off — coach not enabled for this company",
+    no_cap: "no cap — set a monthly cap",
+    cap_reached: "cap reached — coach paused until next month",
+  };
+  const statusText = (reason) => STATUS_TEXT[reason] || String(reason || "");
+  const plural = (n, one, many) => (n === 1 ? one : many);
+
   async function api(path, opts = {}) {
     const res = await fetch(path, {
       credentials: "same-origin",
@@ -60,47 +70,20 @@
         `$${Number(c.spend_usd || 0).toFixed(2)} (${Number(c.used_minutes || 0).toFixed(1)} min)`,
       ),
     );
-    tr.appendChild(tdText(c.reason || ""));
-
-    const btnTd = document.createElement("td");
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "btn js-save";
-    saveBtn.textContent = "Save";
-    btnTd.appendChild(saveBtn);
-    tr.appendChild(btnTd);
+    tr.appendChild(tdText(statusText(c.reason)));
 
     const cpm = Number(c.cost_per_min_usd || 0.04);
     capInput.addEventListener("input", () => {
       const v = Number(capInput.value);
       minCell.textContent = v > 0 && cpm > 0 ? `${(v / cpm).toFixed(1)} min` : "—";
     });
-    saveBtn.addEventListener("click", async () => {
-      const rawCap = capInput.value.trim();
-      const payload = {
-        stages_configured: stages.input.checked,
-        enabled: enabled.input.checked,
-        cap_usd: rawCap === "" ? null : Number(rawCap),
-      };
-      statusEl.textContent = `Saving ${c.name}…`;
-      try {
-        await api(`/api/owner/coach/companies/${encodeURIComponent(c.id)}`, {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        });
-        statusEl.textContent = `Saved ${c.name}.`;
-        await load();
-      } catch (err) {
-        statusEl.textContent = `Save failed: ${err.message}`;
-      }
-    });
-    return tr;
+    return { tr, c, stages: stages.input, enabled: enabled.input, capInput };
   }
 
   function skeletonRow() {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 8;
+    td.colSpan = 7;
     const skel = document.createElement("div");
     skel.className = "skel";
     skel.setAttribute("role", "status");
@@ -121,7 +104,7 @@
   function errorRow(message) {
     const tr = document.createElement("tr");
     const td = document.createElement("td");
-    td.colSpan = 8;
+    td.colSpan = 7;
     const wrap = document.createElement("div");
     wrap.className = "skel-error";
     wrap.setAttribute("role", "alert");
@@ -142,17 +125,82 @@
     return tr;
   }
 
+  function mountBar(items) {
+    const byId = new Map(items.map((it) => [String(it.c.id), it]));
+    const fields = {};
+    for (const it of items) {
+      const id = String(it.c.id);
+      fields[`${id}:stages`] = {
+        read: () => it.stages.checked,
+        write: (v) => {
+          it.stages.checked = v === "true" || v === true;
+        },
+      };
+      fields[`${id}:enabled`] = {
+        read: () => it.enabled.checked,
+        write: (v) => {
+          it.enabled.checked = v === "true" || v === true;
+        },
+      };
+      fields[`${id}:cap`] = {
+        read: () => it.capInput.value.trim(),
+        write: (v) => {
+          it.capInput.value = v === null || v === undefined ? "" : String(v);
+          it.capInput.dispatchEvent(new Event("input", { bubbles: true }));
+        },
+      };
+    }
+    const host = document.getElementById("coach-table");
+    const bar = window.SaveBar.create({
+      fields,
+      host,
+      onSave: async (keys) => {
+        const ids = [...new Set(keys.map((k) => k.slice(0, k.lastIndexOf(":"))))];
+        statusEl.textContent = `Saving ${ids.length} ${plural(ids.length, "company", "companies")}…`;
+        try {
+          for (const id of ids) {
+            const it = byId.get(id);
+            const rawCap = it.capInput.value.trim();
+            await api(`/api/owner/coach/companies/${encodeURIComponent(id)}`, {
+              method: "PUT",
+              body: JSON.stringify({
+                stages_configured: it.stages.checked,
+                enabled: it.enabled.checked,
+                cap_usd: rawCap === "" ? null : Number(rawCap),
+              }),
+            });
+          }
+        } catch (err) {
+          statusEl.textContent = `Save failed: ${err.message}`;
+          return false;
+        }
+        await load();
+        statusEl.textContent = `Saved ${ids.length} ${plural(ids.length, "company", "companies")}.`;
+        return true;
+      },
+    });
+    document.getElementById("coach-bar").replaceChildren(bar.el);
+  }
+
+  function renderLegend() {
+    const legend = document.getElementById("coach-legend");
+    legend.textContent = `Status: ${Object.values(STATUS_TEXT).join("; ")}.`;
+  }
+
   async function load() {
     try {
       const data = await api("/api/owner/coach/companies");
+      const companies = data.companies || [];
       rowsEl.replaceChildren();
-      for (const c of data.companies || []) {
-        rowsEl.appendChild(renderRow(c));
-      }
-      statusEl.textContent = `${(data.companies || []).length} companies loaded.`;
+      const items = companies.map(renderRow);
+      for (const it of items) rowsEl.appendChild(it.tr);
+      mountBar(items);
+      renderLegend();
+      statusEl.textContent = `${companies.length} ${plural(companies.length, "company", "companies")} loaded.`;
     } catch (err) {
       statusEl.textContent = `Could not load voice coach settings: ${err.message}`;
       rowsEl.replaceChildren(errorRow("Could not load voice coach settings."));
+      document.getElementById("coach-bar").replaceChildren();
     }
   }
 

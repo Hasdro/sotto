@@ -11,12 +11,13 @@
   <link rel="stylesheet" href="/owner/components.css">
   <link rel="stylesheet" href="/owner/owner.css">
   <script src="/owner/shell.js" defer></script>
+  <script src="/owner/savebar.js" defer></script>
   <script src="/owner/coach.js" defer></script>
 </head>
 <body>
 <div class="shell ss-shell">
   <main class="ss-main"><div class="ss-page ss-page--wide">
-    <div id="owner-shell" data-title="Voice Coach" data-lead="Configure coach models (coach_stt, coach_llm, coach_tts), enable per company, and set monthly USD caps (estimated at $0.04/min across STT, LLM, and TTS). Companies without a cap do not see the voice coach."></div>
+    <div id="owner-shell" data-title="Voice Coach" data-lead="Choose which companies get the voice coach and set each monthly USD cap (estimated at $0.04/min across speech-to-text, language model and text-to-speech). Companies without a cap do not see the voice coach."></div>
     <section class="panel" aria-labelledby="coach-heading">
       <h2 id="coach-heading">Company caps &amp; enablement</h2>
       <div id="coach-status" class="ss-muted" role="status">Loading…</div>
@@ -29,14 +30,15 @@
               <th scope="col">Enabled</th>
               <th scope="col">Monthly cap (USD)</th>
               <th scope="col">Est. minutes</th>
-              <th scope="col">Month spend</th>
+              <th scope="col">Voice coach spend this month</th>
               <th scope="col">Status</th>
-              <th scope="col"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
-          <tbody id="coach-rows"><tr><td colspan="8" data-shell-skel></td></tr></tbody>
+          <tbody id="coach-rows"><tr><td colspan="7" data-shell-skel></td></tr></tbody>
         </table>
       </section>
+      <div id="coach-bar"></div>
+      <p id="coach-legend" class="ss-muted"></p>
     </section>
   </div></main>
 </div>
