@@ -22,6 +22,11 @@
         <input id="memorySearch" type="search" placeholder="Filter by company or agent" aria-label="Filter companies or agents">
       </label>
     </div>
+    <p id="memoryCount" class="ss-muted" aria-live="polite"></p>
+    <div id="memoryHelp" class="ss-muted">
+      <p>Rules are created from rated cards: agents rate suggestion cards, and each call's ratings become proposed rules under Learned instructions in the app. There is no owner page for it, and this page cannot add or edit rules.</p>
+      <p><strong>Auto-apply</strong>: new rules take effect on the next call. <strong>Review before apply</strong>: new rules wait as pending until the company approves them. <strong>Pending</strong> is the number of proposed rules not yet approved.</p>
+    </div>
     <p id="memoryStatus" class="ss-muted" aria-live="polite">Loading style memory…</p>
     <div id="memoryList" data-shell-skel></div>
   </div></main>
