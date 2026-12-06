@@ -1187,7 +1187,18 @@ $("#pwForm").addEventListener("submit", async (e) => {
 });
 
 // --- Zoho platform client (D-031): write-only; the server never sends the ID or secret back ---
+// SS-307: a write-only field never shows its value; a chip says it is saved and when. Dates
+// keep the account page's existing format until SS-402 unifies them.
+const savedOn = (t) => new Date(t).toLocaleString();
+function setSavedChips(c, ids) {
+  for (const id of ids) {
+    const chip = $(`#${id}`);
+    chip.textContent = c.configured ? `Saved · ${savedOn(c.updated_at)}` : "";
+    chip.hidden = !c.configured;
+  }
+}
 function zohoState(c) {
+  setSavedChips(c, ["zohoIdChip", "zohoSecretChip"]);
   $("#zohoState").textContent = c.configured
     ? `Saved (${c.dc}) on ${new Date(c.updated_at).toLocaleString()}. Paste new values to replace it.`
     : "No platform client yet.";
@@ -1229,10 +1240,10 @@ $("#zohoForm").addEventListener("submit", async (e) => {
 $("#zohoRemove").addEventListener("click", async () => {
   if (
     !(await confirmAction({
-      title: "Remove platform Zoho client?",
+      title: "Remove Zoho client?",
       body: "Companies using the platform Zoho client will need to reconnect once a new client is saved.",
       blast: "Affects: every company without its own Zoho override.",
-      confirmLabel: "Remove client",
+      confirmLabel: "Remove Zoho client",
     }))
   )
     return;
@@ -1246,6 +1257,7 @@ $("#zohoRemove").addEventListener("click", async () => {
 
 // --- platform SMTP (D-039): write-only; the server never sends the username or password back --
 function smtpState(c) {
+  setSavedChips(c, ["smtpUserChip", "smtpPassChip"]);
   $("#smtpState").textContent = c.configured
     ? `Saved: ${c.host}:${c.port}, from ${c.from_name} <${c.from_address}>, on ${new Date(c.updated_at).toLocaleString()}.`
     : "No platform mailbox yet.";
@@ -1317,10 +1329,10 @@ $("#smtpTest").addEventListener("click", async () => {
 $("#smtpRemove").addEventListener("click", async () => {
   if (
     !(await confirmAction({
-      title: "Remove platform mailbox?",
+      title: "Remove SMTP mailbox?",
       body: "Organisations without their own SMTP mailbox will not be able to send email, and welcome/OTP emails will stop.",
       blast: "Affects: platform invites, OTPs, and companies without their own mailbox.",
-      confirmLabel: "Remove mailbox",
+      confirmLabel: "Remove SMTP mailbox",
     }))
   )
     return;
@@ -1334,6 +1346,7 @@ $("#smtpRemove").addEventListener("click", async () => {
 
 // --- GitHub issues (D-085): write-only token; the server never sends it back ----------------
 function githubState(c) {
+  setSavedChips(c, ["githubTokenChip"]);
   window.ReportIssue.setReady(c);
   $("#githubState").textContent = c.configured
     ? `Saved · repo ${c.repo} · on ${new Date(c.updated_at).toLocaleString()}. Paste a new token to replace it.`
@@ -1380,10 +1393,10 @@ $("#githubTest").addEventListener("click", async () => {
 $("#githubRemove").addEventListener("click", async () => {
   if (
     !(await confirmAction({
-      title: "Remove GitHub repo and token?",
+      title: "Remove GitHub connection?",
       body: "Issue reporting from the console and bug-report submission to GitHub will stop working.",
       blast: "Affects: owner console issue reporting and bug-report triage.",
-      confirmLabel: "Remove GitHub config",
+      confirmLabel: "Remove GitHub connection",
     }))
   )
     return;

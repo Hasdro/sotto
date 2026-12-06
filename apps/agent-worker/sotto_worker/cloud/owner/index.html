@@ -331,9 +331,10 @@
     </section>
 
     <section id="v-account" class="view" hidden>
-      <header class="page-head"><h1 class="ss-page-title">Account</h1><p class="ss-lead ss-muted">Your password and the platform defaults for Zoho and email.</p></header>
+      <header class="page-head"><h1 class="ss-page-title">Account</h1><p class="ss-lead ss-muted">Four separate vaults: your password, the platform Zoho client, the platform email (SMTP) mailbox and the GitHub issues connection.</p></header>
       <form id="pwForm" class="panel narrow">
         <h2>Change your password</h2>
+        <p class="note vault-info">Saves: a new password for your owner sign-in. Other devices stay signed in until you sign out.</p>
         <label for="pwCur">Current password</label><input id="pwCur" type="password" autocomplete="current-password" required>
         <label for="pwNew">New password (10+ characters)</label><input id="pwNew" type="password" autocomplete="new-password" minlength="10" required>
         <button type="submit" class="primary">Change password</button>
@@ -341,38 +342,41 @@
       </form>
       <form id="zohoForm" class="panel narrow">
         <h2>Zoho OAuth client <small>the platform default; an organisation may add its own</small></h2>
+        <p class="note vault-info">Saves: the client ID, client secret and data centre (write-only). Removing it: companies without their own Zoho client must reconnect once a new one is saved.</p>
         <p id="zohoState" class="note">Loading…</p>
-        <label for="zohoId">Client ID</label><input id="zohoId" autocomplete="off" spellcheck="false" required>
-        <label for="zohoSecret">Client secret</label><input id="zohoSecret" type="password" autocomplete="off" required>
+        <label for="zohoId">Client ID <span id="zohoIdChip" class="saved-chip" hidden></span></label><input id="zohoId" autocomplete="off" spellcheck="false" required>
+        <label for="zohoSecret">Client secret <span id="zohoSecretChip" class="saved-chip" hidden></span></label><input id="zohoSecret" type="password" autocomplete="off" required>
         <label for="zohoDc">Data centre</label>
         <select id="zohoDc" data-dc-picker></select>
         <button type="submit" class="primary">Save client</button>
-        <button type="button" id="zohoRemove" class="ghost">Remove</button>
+        <button type="button" id="zohoRemove" class="ghost">Remove Zoho client</button>
         <p id="zohoMsg" class="note" role="status"></p>
       </form>
       <form id="smtpForm" class="panel narrow">
         <h2>Email (SMTP) <small>the platform fallback; an organisation's own mailbox wins</small></h2>
+        <p class="note vault-info">Saves: the SMTP server, port, username, password (write-only) and sender. Removing it: platform invites and one-time codes stop, and so does email for companies without their own mailbox.</p>
         <p id="smtpState" class="note">Loading…</p>
         <label for="smtpHost">SMTP server</label><input id="smtpHost" autocomplete="off" spellcheck="false" placeholder="smtp.hostinger.com" required>
         <label for="smtpPort">Port</label>
         <select id="smtpPort"><option value="465" selected>465 · SSL</option><option value="587">587 · STARTTLS</option></select>
-        <label for="smtpUser">Username</label><input id="smtpUser" autocomplete="off" spellcheck="false" required>
-        <label for="smtpPass">Password <small>empty keeps the saved one</small></label><input id="smtpPass" type="password" autocomplete="new-password">
+        <label for="smtpUser">Username <span id="smtpUserChip" class="saved-chip" hidden></span></label><input id="smtpUser" autocomplete="off" spellcheck="false" required>
+        <label for="smtpPass">Password <small>empty keeps the saved one</small> <span id="smtpPassChip" class="saved-chip" hidden></span></label><input id="smtpPass" type="password" autocomplete="new-password">
         <label for="smtpFromName">From name</label><input id="smtpFromName" autocomplete="off" required>
         <label for="smtpFrom">From address</label><input id="smtpFrom" type="email" autocomplete="off" required>
         <button type="submit" class="primary">Save mailbox</button>
         <button type="button" id="smtpTest" class="ghost">Send test email</button>
-        <button type="button" id="smtpRemove" class="ghost">Remove</button>
+        <button type="button" id="smtpRemove" class="ghost">Remove SMTP mailbox</button>
         <p id="smtpMsg" class="note" role="status"></p>
       </form>
       <form id="githubForm" class="panel narrow">
         <h2>GitHub issues <small>one repo for issue reports from this console and the apps</small></h2>
+        <p class="note vault-info">Saves: the issues repository and its token (write-only). Removing it: issue reporting and bug-report submission to GitHub stop. Call logs go to a different repository, set on the Call logs page.</p>
         <p id="githubState" class="note">Loading…</p>
-        <label for="githubRepo">Repository</label><input id="githubRepo" autocomplete="off" spellcheck="false" placeholder="owner/repo" required>
-        <label for="githubToken">Token <small>empty keeps the saved one</small></label><input id="githubToken" type="password" autocomplete="new-password">
+        <label for="githubRepo">Issues repository <small>for issue reports</small></label><input id="githubRepo" autocomplete="off" spellcheck="false" placeholder="owner/repo" required>
+        <label for="githubToken">Token <small>empty keeps the saved one</small> <span id="githubTokenChip" class="saved-chip" hidden></span></label><input id="githubToken" type="password" autocomplete="new-password">
         <button type="submit" class="primary">Save</button>
         <button type="button" id="githubTest" class="ghost">Test</button>
-        <button type="button" id="githubRemove" class="ghost">Remove</button>
+        <button type="button" id="githubRemove" class="ghost">Remove GitHub connection</button>
         <p id="githubMsg" class="note" role="status"></p>
       </form>
     </section>
