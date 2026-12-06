@@ -659,7 +659,6 @@ class CloudStore:
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
-        self.last_escalation_new = False  # set by add_escalation: was the question new?
         self._db.executescript(SCHEMA)
         self._add_missing_columns()
         self._platform_schema()
@@ -1685,9 +1684,10 @@ class CloudStore:
     # --- escalations (R2 inbox) ------------------------------------------------------------------
     def add_escalation(
         self, who: Principal, question: str, excerpt: str = "", call_id: str = ""
-    ) -> str:
-        """The asking agent is the signed-in user; the excerpt keeps its last 2000 characters
-        (the lines nearest the question)."""
+    ) -> tuple[str, bool]:
+        """Returns (id, created). The asking agent is the signed-in user; the excerpt keeps its
+        last 2000 characters (the lines nearest the question). An open duplicate is not created
+        again: (existing id, False)."""
         q = _clean(question, "question", 500)
         context = str(excerpt or "").strip()[-EXCERPT_MAX_CHARS:] or None
         call = str(call_id or "").strip()[:64] or None
@@ -1698,9 +1698,7 @@ class CloudStore:
                 (who.company, q),
             ).fetchone()
             if dup:
-                self.last_escalation_new = False
-                return str(dup["id"])
-            self.last_escalation_new = True
+                return str(dup["id"]), False
             item_id = str(uuid.uuid4())
             t = now_ms()
             db.execute(
@@ -1708,7 +1706,7 @@ class CloudStore:
                 " transcript_excerpt, call_id) VALUES (?,?,?,?,?,?,?,?)",
                 (item_id, who.company, who.user_id, q, t, t, context, call),
             )
-        return item_id
+        return item_id, True
 
     def escalation_recipients(self, company_id: str) -> list[str]:
         """Who gets the manager email (R2 step 4): the company's manager address if an admin set
@@ -1953,7 +1951,10 @@ class CloudStore:
                 clean[k] = val
         return clean or None
 
-    def report_usage(self, who: Principal, data: dict[str, Any], platform: str) -> str:
+    def report_usage(self, who: Principal, data: dict[str, Any], platform: str) -> tuple[str, bool]:
+        """Returns (call_id, duplicate): duplicate is True when this call's usage row already
+        existed, so a retried report must not repeat its follow-up work."""
+
         def num(key: str, hi: int, *, optional: bool = False) -> int | None:
             v = data.get(key)
             if v is None and optional:
@@ -2010,7 +2011,7 @@ class CloudStore:
             call_title,
         )
         with self._tx() as db:
-            db.execute(
+            cur = db.execute(
                 "INSERT OR IGNORE INTO usage(id, company_id, user_id, device_id, started_at,"
                 " duration_s, cards, playbook_cards, ai_cards, holding_lines, escalations, p50_ms,"
                 " p95_ms, stt_vendor, llm_vendor, platform, reported_at, source, exclude_p95_alarm,"
@@ -2018,7 +2019,8 @@ class CloudStore:
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 row,
             )
-        return call_id
+            duplicate = cur.rowcount == 0
+        return call_id, duplicate
 
     def call_contact(self, who: Principal, call_id: str) -> dict[str, str] | None:
         """PROD-004 / SAFE-001: per-call Zoho contact; strictly company-scoped."""

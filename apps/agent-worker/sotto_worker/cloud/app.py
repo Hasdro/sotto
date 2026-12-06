@@ -552,7 +552,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         try:
             res = await zoho_exposed["zoho_call"](target, _go)
             return list(res) if isinstance(res, list) else []
-        except Exception:
+        except Exception as err:
+            config.log(f"coach calendar fetch failed: {type(err).__name__}")
             return []
 
     async def _coach_send_email(to_addr: str, subject: str, body_text: str) -> None:
@@ -1731,7 +1732,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     @app_route
     async def usage(request: Request, who: Principal) -> Response:
         data = await body(request)
-        call_id = store.report_usage(who, data, platform_of(request))
+        call_id, duplicate = store.report_usage(who, data, platform_of(request))
+        if duplicate:
+            return JSONResponse({"ok": True, "id": call_id})
         dur = data.get("duration_s")
         if isinstance(dur, int) and not isinstance(dur, bool) and dur >= 30:
             try:
@@ -2016,10 +2019,10 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many questions sent")
         data = await body(request)
         excerpt = str(data.get("transcript_excerpt", ""))
-        item = store.add_escalation(
+        item, is_new = store.add_escalation(
             who, str(data.get("question", "")), excerpt, str(data.get("call_id", ""))
         )
-        if config.mailer is not None and store.last_escalation_new:
+        if config.mailer is not None and is_new:
             email_managers(who, item, str(data.get("question", ""))[:500], excerpt[-2000:])
         return JSONResponse({"id": item}, status_code=HTTPStatus.CREATED)
 
