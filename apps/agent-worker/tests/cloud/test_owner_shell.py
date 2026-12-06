@@ -46,7 +46,7 @@ def test_page_answers_with_owner_csp_and_loads_the_shared_shell(
 def test_page_api_needs_the_owner_cookie(owner: TestClient, path: str) -> None:
     _script, api = PAGES[path]
     assert owner.get(api).status_code == 200
-    anon = TestClient(owner.app, base_url=owner.base_url)
+    anon = TestClient(owner.app, base_url=str(owner.base_url))
     assert anon.get(api).status_code in (401, 403)
 
 
