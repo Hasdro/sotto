@@ -23,7 +23,7 @@ Mac, `int/adm` `9253788` → `4305999`, 6 Dec 2026. Round 1 failed on one item, 
 |---|---|
 | `pnpm typecheck` (TS + mypy strict) | ok (round 1: one mypy error in `test_owner_shell.py`, `base_url` type → `4305999`) |
 | `pnpm lint` (biome + ruff + check-boundaries) | ok |
-| worker pytest + coverage | passed, 91% (floors ok) |
+| worker pytest + coverage | 1285 passed, 91% (floors ok) |
 | app jest | 860 passed |
 | ui / engine / shared / supabase fn | 130 + 195 / 214 / 36 / 12 passed |
 | desktop `npm test` | ok |
