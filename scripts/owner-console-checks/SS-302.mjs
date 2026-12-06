@@ -11,15 +11,29 @@ export async function run({ ctx, page, assert }) {
   const row = page.locator("#companies tbody tr", { hasText: "Test — do not use" });
   await row.first().waitFor({ state: "visible", timeout: 10_000 });
 
-  // Counts on every filter option (the test company is the one trial).
+  // Counts on every filter option match the data (other checks may have added companies).
+  const list = await (await page.request.get(`${ctx.baseUrl}/api/owner/companies`)).json();
+  const n = (st) => list.companies.filter((c) => !st || c.status === st).length;
   const opts = await page.$$eval("#statusFilter option", (os) =>
     os.map((o) => ({ value: o.value, text: o.textContent.trim() })),
   );
-  const text = (v) => opts.find((o) => o.value === v)?.text ?? "";
-  assert(/^All statuses \(\d+\)$/.test(text("")), `all-statuses count: ${text("")}`);
-  assert(/^Trial \(1\)$/.test(text("trial")), `trial count: ${text("trial")}`);
-  assert(/^Expired \(0\)$/.test(text("expired")), `expired count: ${text("expired")}`);
-  assert(/^Suspended \(0\)$/.test(text("suspended")), `suspended count: ${text("suspended")}`);
+  const labels = {
+    "": "All statuses",
+    trial: "Trial",
+    active: "Active",
+    expired: "Expired",
+    suspended: "Suspended",
+  };
+  for (const [v, label] of Object.entries(labels)) {
+    const got = opts.find((o) => o.value === v)?.text;
+    assert(
+      got === `${label} (${n(v)})`,
+      `option ${v}: expected "${label} (${n(v)})", got "${got}"`,
+    );
+  }
+  const emptyStatus = ["expired", "suspended", "active"].find((v) => n(v) === 0);
+  assert(emptyStatus, "some status has no companies on the scratch database");
+  const emptyLabel = labels[emptyStatus];
 
   // Empty state 1: a search that matches nothing names the query and offers Clear search.
   await page.locator("#search").fill("zzz-nothing");
@@ -34,10 +48,10 @@ export async function run({ ctx, page, assert }) {
   await row.first().waitFor({ state: "visible", timeout: 5_000 });
 
   // Empty state 2: a status with no companies names the status and offers Clear filter.
-  await page.locator("#statusFilter").selectOption("expired");
+  await page.locator("#statusFilter").selectOption(emptyStatus);
   await empty.waitFor({ timeout: 5_000 });
   const msg = (await empty.textContent()) ?? "";
-  assert(/No companies with status Expired/.test(msg), `status empty state: ${msg}`);
+  assert(msg.includes(`No companies with status ${emptyLabel}`), `status empty state: ${msg}`);
   assert(!msg.includes("No company matches"), "the two empty states differ");
   await empty.getByRole("button", { name: "Clear filter" }).click();
   assert((await page.locator("#statusFilter").inputValue()) === "", "Clear filter resets status");
