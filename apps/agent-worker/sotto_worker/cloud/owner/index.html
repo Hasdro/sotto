@@ -14,6 +14,7 @@
 <script src="/owner/selector.js" defer></script>
 <script src="/owner/savebar.js" defer></script>
 <script src="/owner/validate.js" defer></script>
+<script src="/owner/datacentres.js" defer></script>
 <script src="/owner/owner.js" defer></script>
 <script src="/owner/platform.js" defer></script>
 </head>
@@ -249,7 +250,7 @@
       <form id="dcForm" class="panel narrow">
         <h2>Data-centre secret</h2>
         <label for="dcDc">Data centre</label>
-        <select id="dcDc"><option value="eu">zoho.eu</option><option value="in">zoho.in</option><option value="au">zoho.com.au</option><option value="jp">zoho.jp</option><option value="ca">zohocloud.ca</option><option value="cn">zoho.com.cn</option><option value="sa">zoho.sa</option><option value="uk">zoho.uk</option><option value="us">zoho.com (US)</option></select>
+        <select id="dcDc" data-dc-picker></select>
         <label for="dcId">Client ID</label><input id="dcId" autocomplete="off" spellcheck="false" required>
         <label for="dcSecret">Client secret</label><input id="dcSecret" type="password" autocomplete="off" required>
         <button type="submit" class="primary">Save</button>
@@ -260,7 +261,7 @@
         <h2>Company override <small>only for a company that must use its own Zoho app</small></h2>
         <label for="ovrCompany">Company</label><select id="ovrCompany"></select>
         <label for="ovrDc">Data centre</label>
-        <select id="ovrDc"><option value="us">zoho.com (US)</option><option value="eu">zoho.eu</option><option value="in">zoho.in</option><option value="au">zoho.com.au</option><option value="jp">zoho.jp</option><option value="ca">zohocloud.ca</option><option value="cn">zoho.com.cn</option><option value="sa">zoho.sa</option><option value="uk">zoho.uk</option></select>
+        <select id="ovrDc" data-dc-picker></select>
         <label for="ovrId">Client ID</label><input id="ovrId" autocomplete="off" spellcheck="false" required>
         <label for="ovrSecret">Client secret</label><input id="ovrSecret" type="password" autocomplete="off" required>
         <button type="submit" class="primary">Save override</button>
@@ -340,13 +341,7 @@
         <label for="zohoId">Client ID</label><input id="zohoId" autocomplete="off" spellcheck="false" required>
         <label for="zohoSecret">Client secret</label><input id="zohoSecret" type="password" autocomplete="off" required>
         <label for="zohoDc">Data centre</label>
-        <select id="zohoDc">
-          <option value="us" selected>zoho.com (US)</option><option value="eu">zoho.eu</option>
-          <option value="in">zoho.in</option><option value="au">zoho.com.au</option>
-          <option value="jp">zoho.jp</option><option value="ca">zohocloud.ca</option>
-          <option value="cn">zoho.com.cn</option><option value="sa">zoho.sa</option>
-          <option value="uk">zoho.uk</option>
-        </select>
+        <select id="zohoDc" data-dc-picker></select>
         <button type="submit" class="primary">Save client</button>
         <button type="button" id="zohoRemove" class="ghost">Remove</button>
         <p id="zohoMsg" class="note" role="status"></p>
