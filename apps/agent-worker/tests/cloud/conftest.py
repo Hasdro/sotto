@@ -111,3 +111,14 @@ def owner(client: TestClient, store: CloudStore) -> TestClient:
     )
     assert r.status_code == 200, r.text
     return client
+
+
+@pytest.fixture(autouse=True)
+def _no_vendor_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Saving a provider key tests it (SS-207); tests that do not inject a tester must never
+    reach a real vendor."""
+
+    async def offline(_provider: str, _url: str, _key: str) -> list[str]:
+        return ["m1"]
+
+    monkeypatch.setattr("sotto_worker.cloud.app.list_models", offline)

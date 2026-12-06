@@ -27,6 +27,29 @@ async function loadProviders() {
   renderProviders(await api("/api/owner/providers"));
   renderByo((await api("/api/owner/byo")).companies);
 }
+function testCell(t) {
+  const when = fmtWhen(t.at);
+  if (!t.ok)
+    return h(
+      "span",
+      {},
+      status(false, `Failed · ${t.detail}`),
+      h("small", { class: "kill-note" }, h("br"), `Tested ${when}`),
+    );
+  if (!t.verified)
+    return h(
+      "span",
+      {},
+      h("span", { class: "status" }, "Not verified"),
+      h("small", { class: "kill-note" }, h("br"), `${t.method} · ${when}`),
+    );
+  return h(
+    "span",
+    {},
+    status(true, "Works"),
+    h("small", { class: "kill-note" }, h("br"), `${t.method || t.detail} · ${when}`),
+  );
+}
 function renderProviders(data) {
   $("#providers tbody").replaceChildren(
     ...data.providers.map((p) => {
@@ -40,13 +63,17 @@ function renderProviders(data) {
       const save = async () => {
         if (!input.value.trim()) return toast("Paste the key first");
         await run(async () => {
-          renderProviders(
-            await api(`/api/owner/keys/${p.key_env}`, {
-              method: "PUT",
-              body: { value: input.value.trim() },
-            }),
+          const r = await api(`/api/owner/keys/${p.key_env}`, {
+            method: "PUT",
+            body: { value: input.value.trim() },
+          });
+          renderProviders(r);
+          toast(
+            r.result?.ok
+              ? `${p.name} key saved and tested`
+              : `${p.name} key saved; test failed: ${r.result?.detail || "no result"}`,
           );
-        }, `${p.name} key saved`);
+        });
       };
       const row = h(
         "tr",
@@ -72,11 +99,7 @@ function renderProviders(data) {
               )
             : null,
         ),
-        h(
-          "td",
-          {},
-          p.test ? status(p.test.ok, `${p.test.ok ? "Works" : "Failed"} · ${p.test.detail}`) : "—",
-        ),
+        h("td", {}, p.test ? testCell(p.test) : "Not tested yet"),
         h("td", {}, input),
         h(
           "td",
@@ -85,8 +108,17 @@ function renderProviders(data) {
           p.key_set
             ? btn(
                 "Rotate",
-                () => {
+                async () => {
                   if (!input.value.trim()) return toast("Paste the next key first");
+                  if (
+                    !(await confirmAction({
+                      title: `Rotate ${p.name} key?`,
+                      body: `The old key stops working in ${data.rotate_window_min} minutes. Apps switch to the next key on their next config refresh.`,
+                      blast: "Affects: every non-BYO company using this provider.",
+                      confirmLabel: "Rotate key",
+                    }))
+                  )
+                    return;
                   return run(async () => {
                     renderProviders(
                       await api(`/api/owner/keys/${p.key_env}/rotate`, {
