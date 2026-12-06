@@ -379,6 +379,32 @@ function renderRouting(data) {
 // --- prompt studio -------------------------------------------------------------------------
 let promptData = null;
 let previewTimer = null;
+// The company picker is the shared searchable selector (SS-203, D5); getValue() is the id.
+const promptCompanySel = window.SearchSelect.create({
+  id: "promptCompany",
+  label: "Company",
+  placeholder: "Search companies…",
+});
+$("#promptCompanyHost").append(promptCompanySel.el);
+// What the editor currently shows, and the text it loaded: switching away from edited text asks
+// first (SS-304, reusing the SS-106 dirty tracker).
+const promptShown = { key: "", scope: "platform", company: "" };
+const promptTracker = window.SaveBar.createTracker({
+  body: () => $("#promptBody").value,
+  addendum: () => $("#promptAddendum").value,
+});
+const promptDirty = () =>
+  promptTracker
+    .changed()
+    .some((k) => !$(k === "body" ? "#promptBodyWrap" : "#promptAddendumWrap").hidden);
+async function confirmDiscardDraft() {
+  if (!promptDirty()) return true;
+  return confirmAction({
+    title: "Discard your unsaved draft?",
+    body: "The text you edited is not saved as a draft yet. Switching now loses it.",
+    confirmLabel: "Discard draft",
+  });
+}
 
 function activePromptSource(promptItem, scope, companyId, companyMode = "inherit") {
   const publishedCompany =
@@ -412,7 +438,7 @@ function activePromptSource(promptItem, scope, companyId, companyMode = "inherit
 }
 
 async function loadPrompts() {
-  const companyId = $("#promptScope").value === "company" ? $("#promptCompany").value : "";
+  const companyId = $("#promptScope").value === "company" ? promptCompanySel.getValue() : "";
   const url = companyId
     ? `/api/owner/prompts?company_id=${encodeURIComponent(companyId)}`
     : "/api/owner/prompts";
@@ -421,8 +447,9 @@ async function loadPrompts() {
   const keep = sel.value;
   sel.replaceChildren(...promptData.prompts.map((p) => h("option", { value: p.key }, p.key)));
   if (keep) sel.value = keep;
-  await companyOptions($("#promptCompany"), true);
-  if (companyId) $("#promptCompany").value = companyId;
+  ownerCompanies = (await api("/api/owner/companies")).companies;
+  promptCompanySel.setOptions(ownerCompanies.map((c) => ({ value: c.id, label: c.name })));
+  window.Validate.refreshAll();
   renderPrompt(true);
 }
 
@@ -430,7 +457,7 @@ async function refreshPromptPreview() {
   const key = $("#promptKey").value;
   if (!key) return;
   const scope = $("#promptScope").value;
-  const companyId = scope === "company" ? $("#promptCompany").value || null : null;
+  const companyId = scope === "company" ? promptCompanySel.getValue() || null : null;
   const mode = scope === "company" ? $("#promptCompanyMode").value : "inherit";
   const bodyPayload = {
     key,
@@ -464,14 +491,27 @@ function schedulePreviewRefresh() {
   }, 220);
 }
 
-$("#promptKey").addEventListener("change", () => renderPrompt(true));
-$("#promptScope").addEventListener("change", () => {
+$("#promptKey").addEventListener("change", async () => {
+  if (!(await confirmDiscardDraft())) {
+    $("#promptKey").value = promptShown.key;
+    return;
+  }
+  renderPrompt(true);
+});
+$("#promptScope").addEventListener("change", async () => {
+  if (!(await confirmDiscardDraft())) {
+    $("#promptScope").value = promptShown.scope;
+    return;
+  }
   loadPrompts().catch((err) => toast(err.message));
 });
-$("#promptCompany").addEventListener("change", () => {
-  if ($("#promptScope").value === "company") {
-    loadPrompts().catch((err) => toast(err.message));
+$("#promptCompany").addEventListener("change", async () => {
+  if ($("#promptScope").value !== "company") return;
+  if (!(await confirmDiscardDraft())) {
+    promptCompanySel.setValue(promptShown.company);
+    return;
   }
+  loadPrompts().catch((err) => toast(err.message));
 });
 $("#promptCompanyMode").addEventListener("change", () => {
   renderPrompt(true, true);
@@ -484,10 +524,10 @@ $("#promptPreviewBtn").addEventListener("click", () => {
 window.Validate.bind({
   buttons: $("#saveAddendumBtn"),
   after: $("#resetAddendumBtn"),
-  rules: [{ el: $("#promptCompany"), label: "Company" }],
+  rules: [{ value: () => promptCompanySel.getValue(), label: "Company" }],
 });
 $("#saveAddendumBtn").addEventListener("click", () => {
-  const companyId = $("#promptCompany").value;
+  const companyId = promptCompanySel.getValue();
   if (!companyId) return toast("Select a company first");
   run(async () => {
     await api(`/api/owner/companies/${encodeURIComponent(companyId)}/prompts/addendum`, {
@@ -502,7 +542,7 @@ $("#saveAddendumBtn").addEventListener("click", () => {
   }, "Company addendum saved");
 });
 function revertCompanyPromptToInherit() {
-  const companyId = $("#promptCompany").value;
+  const companyId = promptCompanySel.getValue();
   if (!companyId) return toast("Select a company first");
   const key = $("#promptKey").value;
   run(async () => {
@@ -524,8 +564,36 @@ $("#revertInheritBtn").addEventListener("click", revertCompanyPromptToInherit);
 
 function testText(t) {
   if (!t) return "Not tested";
-  if (t.p95_ms === undefined) return `${t.passed ? "Pass" : "Fail"} · ${t.detail}`;
+  if (t.p95_ms === undefined) {
+    const q = typeof t.quality === "number" ? ` · quality ${Math.round(t.quality * 100)}%` : "";
+    return `${t.passed ? "Pass" : "Fail"}${q} · ${t.detail}`;
+  }
   return `${t.passed ? "Pass" : "Fail"} · quality ${Math.round(t.quality * 100)}% (seed ${Math.round((t.baseline_quality ?? 0) * 100)}%) · p50 ${t.p50_ms} · p95 ${t.p95_ms} ms · synthetic`;
+}
+// Publish is always offered for a version that is not live. The server requires a passing test
+// before a first publish; until there is one the button is off and the reason sits beside it.
+function publishControls(v) {
+  if (v.status === "published") return [];
+  const publish = (label) =>
+    btn(
+      label,
+      () =>
+        run(async () => {
+          await api(`/api/owner/prompts/${v.id}/publish`, { method: "POST", body: {} });
+          await loadPrompts();
+        }, `v${v.version} is live`),
+      "primary",
+    );
+  if (v.published_at || v.test?.passed)
+    return [publish(v.published_at ? "Roll back to this" : "Publish")];
+  const reason = v.test
+    ? "Test failed — fix the prompt, then test again"
+    : "Test this version first";
+  const hint = h("span", { class: "field-hint", id: `pub-hint-${v.id}` }, reason);
+  const button = publish("Publish");
+  button.disabled = true;
+  button.setAttribute("aria-describedby", hint.id);
+  return [button, hint];
 }
 function renderPrompt(resetBody, preserveMode = false) {
   const p =
@@ -533,8 +601,8 @@ function renderPrompt(resetBody, preserveMode = false) {
   if (!p) return;
   const scope = $("#promptScope").value;
   const isCompany = scope === "company";
-  const companyId = isCompany ? $("#promptCompany").value : "";
-  $("#promptCompany").disabled = !isCompany;
+  const companyId = isCompany ? promptCompanySel.getValue() : "";
+  promptCompanySel.setDisabled(!isCompany);
   $("#promptCompanyModeWrap").hidden = !isCompany;
 
   const hasPublishedOverride =
@@ -563,6 +631,10 @@ function renderPrompt(resetBody, preserveMode = false) {
     ? `Allowlisted platform variables: ${promptData.platform_variables.join(", ")}`
     : "";
   if (resetBody) $("#promptBody").value = active.body;
+  promptShown.key = p.key;
+  promptShown.scope = scope;
+  promptShown.company = companyId;
+  if (resetBody) promptTracker.baseline();
   window.Validate.refreshAll();
   const name = (id) => ownerCompanies.find((c) => c.id === id)?.name || "a company";
   const rows = [
@@ -593,17 +665,7 @@ function renderPrompt(resetBody, preserveMode = false) {
               await loadPrompts();
             }, `v${v.version} tested`),
           ),
-          v.status !== "published" && (v.test?.passed || v.published_at)
-            ? btn(
-                v.published_at ? "Roll back to this" : "Publish",
-                () =>
-                  run(async () => {
-                    await api(`/api/owner/prompts/${v.id}/publish`, { method: "POST", body: {} });
-                    await loadPrompts();
-                  }, `v${v.version} is live`),
-                "primary",
-              )
-            : null,
+          ...publishControls(v),
           v.status === "published"
             ? btn("Back to default", () =>
                 run(async () => {
@@ -627,8 +689,8 @@ function renderPrompt(resetBody, preserveMode = false) {
           ? "Earlier"
           : status(true, "Live"),
       ),
-      h("td", {}, "—"),
-      h("td", {}, ""),
+      h("td", {}, "Baseline a test must match"),
+      h("td", {}, h("span", { class: "note" }, "Built in — nothing to publish here")),
     ),
   ];
   $("#promptVersions tbody").replaceChildren(...rows);
@@ -639,7 +701,7 @@ window.Validate.bind({
   rules: [
     { el: $("#promptBody"), label: "Prompt text" },
     {
-      el: $("#promptCompany"),
+      value: () => promptCompanySel.getValue(),
       label: "Company",
       applies: () => $("#promptScope").value === "company",
     },
@@ -648,7 +710,7 @@ window.Validate.bind({
 $("#promptForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const scope = $("#promptScope").value;
-  const companyId = scope === "company" ? $("#promptCompany").value : undefined;
+  const companyId = scope === "company" ? promptCompanySel.getValue() : undefined;
   if (scope === "company") {
     if (!companyId) return toast("Select a company first");
     if ($("#promptCompanyMode").value !== "replace") {
