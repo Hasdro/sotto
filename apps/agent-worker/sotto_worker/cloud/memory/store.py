@@ -3,7 +3,9 @@
 Every table carries `company_id` and every query filters by `company_id`, ensuring strict
 multi-tenant isolation (company A can never read, insert, update, or delete company B rows).
 Builds on `cloud/learning/`: migrates existing learned instructions into company-wide style
-memory rules on first read so nothing is lost.
+memory rules on first read so nothing is lost. Since D-145 (ARCH-03) the company scope is the
+org's one list of instructions: cloud/learning reads and writes it through the company-scope
+entry point below, so both APIs share one version history.
 """
 
 from __future__ import annotations
@@ -452,6 +454,94 @@ class MemoryStore:
             (company_id, scope, user_id, version - KEPT_VERSIONS, company_id, scope, user_id),
         )
         return version
+
+    # --- company scope entry point for cloud/learning (ARCH-03, D-145) --------------------------
+    # The org's instructions have one store and one history: this company scope. cloud/learning
+    # keeps its own routes, limits and audit names and reaches the list only through these
+    # methods. Reads run the first-read migration; writes use the caller's transaction, so the
+    # caller's audit row commits with them.
+    def company_active(self, company_id: str) -> tuple[int, list[dict[str, Any]]]:
+        """The active company version (0: none yet) and its items, switched-off ones included."""
+        self.migrate_from_learning(company_id)
+        version = self._active_version(company_id, "company", "")
+        row = self._version_row(company_id, "company", "", version) if version > 0 else None
+        return version, (list(json.loads(row["items"])) if row else [])
+
+    def company_versions(self, company_id: str) -> list[dict[str, Any]]:
+        """Every kept company version, newest first."""
+        self.migrate_from_learning(company_id)
+        return self._versions_out(company_id, "company", "")
+
+    def company_review(self, company_id: str) -> bool | None:
+        """The stored review-before-apply switch; None while nobody has set it."""
+        self.migrate_from_learning(company_id)
+        rows = self.s._q(
+            "SELECT review_before_apply FROM memory_settings WHERE company_id=?",
+            (company_id,),
+        )
+        return bool(rows[0]["review_before_apply"]) if rows else None
+
+    def company_version_from_call(
+        self, db: sqlite3.Connection, company_id: str, source_call: str
+    ) -> sqlite3.Row | None:
+        """The learning-run version already made from this call, if any (a retried upload)."""
+        row: sqlite3.Row | None = db.execute(
+            "SELECT version, status FROM memory_versions WHERE company_id=? AND scope='company'"
+            " AND user_id='' AND origin='learning' AND source_call=?",
+            (company_id, source_call),
+        ).fetchone()
+        return row
+
+    def write_company_version(
+        self,
+        db: sqlite3.Connection,
+        company_id: str,
+        items: list[dict[str, Any]],
+        *,
+        origin: str,
+        status: str,
+        actor_id: str,
+        source_call: str | None = None,
+    ) -> int:
+        """A new company version; an applied one becomes the active list."""
+        return self._write_version(
+            db,
+            company_id,
+            "company",
+            "",
+            items,
+            origin=origin,
+            status=status,
+            actor_id=actor_id,
+            source_call=source_call,
+        )
+
+    def decide_company_version(
+        self, db: sqlite3.Connection, company_id: str, version: int, approve: bool
+    ) -> None:
+        """Applies (and activates) or rejects a pending company version."""
+        db.execute(
+            "UPDATE memory_versions SET status=?"
+            " WHERE company_id=? AND scope='company' AND user_id='' AND version=?",
+            ("applied" if approve else "rejected", company_id, version),
+        )
+        if approve:
+            db.execute(
+                "INSERT INTO memory_state(company_id, scope, user_id, active_version)"
+                " VALUES (?, 'company', '', ?)"
+                " ON CONFLICT(company_id, scope, user_id)"
+                " DO UPDATE SET active_version=excluded.active_version",
+                (company_id, version),
+            )
+
+    def set_company_review(self, db: sqlite3.Connection, company_id: str, on: bool) -> None:
+        """Sets the one review-before-apply switch of the company."""
+        db.execute(
+            "INSERT INTO memory_settings(company_id, review_before_apply) VALUES (?,?)"
+            " ON CONFLICT(company_id)"
+            " DO UPDATE SET review_before_apply=excluded.review_before_apply",
+            (company_id, int(on)),
+        )
 
     # --- contract section 3.4 read --------------------------------------------------------------
     def get_style_memory(self, company_id: str, user_id: str) -> list[str]:
