@@ -1003,7 +1003,8 @@ function confirmRestore(f) {
   });
 }
 async function setKill(f, killed) {
-  if (!(await (killed ? confirmKill(f) : confirmRestore(f)))) return;
+  const ok = killed ? await confirmKill(f) : await confirmRestore(f);
+  if (!ok) return;
   try {
     renderFeatures(
       await api(`/api/owner/features/${f.id}/kill`, { method: "PUT", body: { killed } }),
