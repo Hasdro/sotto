@@ -10,6 +10,7 @@ import { type CallBundle, type PrimaryFailure, setFailureReporter } from "@sotto
 import { AppState, Platform } from "react-native";
 import type { FeatureMap } from "../features/flags/catalog";
 import { clearDeviceCalls, setDeviceOwner } from "./deviceHistory";
+import { HttpNetworkError, httpFetch, readJson } from "./http";
 import { clearSafetyLog, logEvent } from "./obs";
 import { clearOutbox, flushOutbox, setOutboxOwner } from "./outbox";
 import { clearRecordings } from "./recordings";
@@ -54,10 +55,8 @@ const DEVICE_KEY = "sotto.device";
 const RENEW_EARLY_MS = 60_000;
 /** The feature map is re-read this often and when the app comes to the front (D-036). */
 export const FEATURES_EVERY_MS = 10 * 60_000;
-export const DEFAULT_TIMEOUT_MS = 15_000;
-export const RETRY_DELAYS_MS: readonly number[] = [300, 900];
-const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "PUT", "DELETE", "OPTIONS"]);
-const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
+export { DEFAULT_TIMEOUT_MS, RETRY_DELAYS_MS } from "./http";
+
 let offlineFlag = false;
 const offlineListeners = new Set<() => void>();
 export function isOffline(): boolean {
@@ -72,9 +71,6 @@ export function setOffline(next: boolean): void {
   offlineFlag = next;
   for (const l of offlineListeners) l();
   if (!next) void flushOutbox();
-}
-function sleepMs(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 const FOCUS_MIN_GAP_MS = 60_000;
 
@@ -378,21 +374,18 @@ export async function cloudBlob(path: string, fetcher: typeof fetch = fetch): Pr
   const origin = cloudOrigin();
   const cookie = isWebCookieSession();
   if (!origin) return null;
-  const controller = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS) : null;
   try {
     await renewIfDue(fetcher);
     if (!cookie && !tokens) return null;
-    const r = await fetcher(`${origin}${path}`, {
+    const r = await httpFetch(`${origin}${path}`, {
       credentials: cookie ? "include" : "omit",
       headers: transportHeaders(true),
-      signal: controller?.signal,
+      idempotent: false,
+      fetcher,
     });
     return r.ok ? await r.blob() : null;
   } catch {
     return null;
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
 
@@ -433,76 +426,37 @@ export async function request<T>(
   const headers = transportHeaders(!AUTH_PATHS.has(path));
   if (init.body !== undefined) headers["content-type"] = "application/json";
   if (init.raw) headers["content-type"] = init.raw.type || "application/octet-stream";
-  const method = (init.method ?? "GET").toUpperCase();
-  const canRetry = init.idempotent ?? IDEMPOTENT_METHODS.has(method);
-  const delays = canRetry ? (init.retryDelaysMs ?? RETRY_DELAYS_MS).slice(0, 2) : [];
-  const timeoutMs = init.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-
-  let response: Response | null = null;
-  let lastTimedOut = false;
-  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
-    const controller = typeof AbortController === "function" ? new AbortController() : null;
-    lastTimedOut = false;
-    const timer =
-      controller && timeoutMs > 0
-        ? setTimeout(() => {
-            lastTimedOut = true;
-            controller.abort();
-          }, timeoutMs)
-        : null;
-    try {
-      response = await fetcher(`${origin}${path}`, {
-        method,
-        credentials: cookie ? "include" : "omit",
-        headers,
-        body: init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
-        signal: controller?.signal,
-      });
-      if (timer) clearTimeout(timer);
-      if (!response.ok && attempt < delays.length && RETRYABLE_STATUS.has(response.status)) {
-        logEvent("net.cloud", "retry", {
+  let response: Response;
+  try {
+    response = await httpFetch(`${origin}${path}`, {
+      method: init.method,
+      credentials: cookie ? "include" : "omit",
+      headers,
+      body: init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
+      timeoutMs: init.timeoutMs,
+      idempotent: init.idempotent,
+      retryDelaysMs: init.retryDelaysMs,
+      fetcher,
+      onRetry: (info) =>
+        logEvent("net.cloud", info.reason === "status" ? "retry" : "retry_network", {
           level: "warn",
-          status: response.status,
-          attempt: attempt + 1,
-        });
-        await sleepMs(delays[attempt] ?? 0);
-        continue;
-      }
-      break;
-    } catch {
-      if (timer) clearTimeout(timer);
-      if (attempt < delays.length) {
-        logEvent("net.cloud", "retry_network", {
-          level: "warn",
-          timed_out: lastTimedOut,
-          attempt: attempt + 1,
-        });
-        await sleepMs(delays[attempt] ?? 0);
-        continue;
-      }
-      setOffline(true);
-      throw new CloudError(
-        0,
-        lastTimedOut ? "timeout" : "offline",
-        lastTimedOut
-          ? "The request took too long. Check your connection and try again."
-          : "Cannot reach the Sales Shield server. Check your connection.",
-      );
-    }
-  }
-  if (!response) {
+          ...(info.reason === "status" ? { status: info.status } : { timed_out: info.timedOut }),
+          attempt: info.attempt,
+        }),
+    });
+  } catch (err) {
+    const timedOut = err instanceof HttpNetworkError && err.timedOut;
     setOffline(true);
     throw new CloudError(
       0,
-      "offline",
-      "Cannot reach the Sales Shield server. Check your connection.",
+      timedOut ? "timeout" : "offline",
+      timedOut
+        ? "The request took too long. Check your connection and try again."
+        : "Cannot reach the Sales Shield server. Check your connection.",
     );
   }
   setOffline(false);
-  const data = (await response.json().catch(() => ({}))) as {
-    error?: string;
-    code?: string;
-  };
+  const data = await readJson<{ error?: string; code?: string }>(response);
   if (!response.ok) {
     // D-029: only the server saying "this session is over" signs out; a network error or a
     // 5xx never does. An expired access token is renewed once and the request repeated.
@@ -566,25 +520,22 @@ async function renewNow(fetcher: typeof fetch): Promise<Renewal> {
       return "ok";
     }
   }
-  const controller = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
   let response: Response;
   try {
     const headers: Record<string, string> = {
       "content-type": "application/json",
       ...transportHeaders(false),
     };
-    response = await fetcher(`${origin}/api/v1/auth/refresh`, {
+    response = await httpFetch(`${origin}/api/v1/auth/refresh`, {
       method: "POST",
       credentials: cookie ? "include" : "omit",
       headers,
       body: JSON.stringify(cookie ? {} : { refresh_token: held?.refresh }),
-      signal: controller?.signal,
+      timeoutMs: 5000,
+      fetcher,
     });
   } catch {
     return "offline";
-  } finally {
-    if (timer) clearTimeout(timer);
   }
   if (response.status === 401) {
     const body = (await response.json().catch(() => ({}))) as { code?: string };
