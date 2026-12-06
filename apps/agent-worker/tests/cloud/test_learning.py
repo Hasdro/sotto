@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any
 
@@ -12,6 +13,7 @@ from sotto_worker.cloud.store import CloudStore
 from tests.cloud.conftest import PASSWORD, SignUp
 
 CALL = "11111111-1111-4111-8111-111111111111"
+CALL2 = "55555555-5555-4555-8555-555555555555"
 
 
 def _agent(
@@ -546,3 +548,229 @@ def test_agent_proposal_stays_pending_when_review_off_and_existing_rows_preserve
         "version": 2,
         "instructions": ["Keep answers concise."],
     }
+
+
+# --- ARCH-03 (D-145): one history for the org's instructions -----------------------------------
+def _company(client: TestClient, admin: dict[str, str]) -> dict[str, Any]:
+    """The company scope as the style memory API shows it."""
+    r = client.get("/api/v1/memory/admin", headers=admin)
+    assert r.status_code == 200, r.text
+    company: dict[str, Any] = r.json()["company"]
+    return company
+
+
+def _bundle(client: TestClient, h: dict[str, str]) -> dict[str, Any]:
+    r = client.get("/api/v1/bundle", headers=h)
+    assert r.status_code == 200, r.text
+    out: dict[str, Any] = r.json()
+    return out
+
+
+def _learned_version(client: TestClient, h: dict[str, str]) -> Any:
+    return client.get("/api/v1/features", headers=h).json()["learned_version"]
+
+
+def test_learning_changes_are_versions_of_the_memory_company_scope(
+    client: TestClient, store: CloudStore, sign_up: SignUp
+) -> None:
+    """A learning run, approve, edit, revert and reject through /api/v1/learning/* each make or
+    decide one version of style memory's company scope; /api/v1/memory/* and the bundle read the
+    same history. The old learning tables get no rows."""
+    body = sign_up()
+    admin, cid = body["auth"], body["company"]["id"]
+    agent = _agent(client, admin)
+    _rate(client, agent, 3)
+    r = client.post(
+        "/api/v1/learning/proposals",
+        json={"call_id": CALL, "instructions": ["First rule.", "Second rule."]},
+        headers=agent,
+    )
+    assert r.json() == {"version": 1, "status": "pending"}
+    c = _company(client, admin)
+    assert (c["active_version"], c["pending"], c["items"]) == (0, [1], [])
+    assert [(v["version"], v["origin"], v["status"]) for v in c["versions"]] == [
+        (1, "learning", "pending")
+    ]
+    assert c["versions"][0]["source_call"] == CALL
+    assert _bundle(client, agent)["style_memory"] == []
+
+    client.post("/api/v1/learning/versions/1/approve", json={}, headers=admin)
+    c = _company(client, admin)
+    assert (c["active_version"], c["pending"]) == (1, [])
+    assert [i["text"] for i in c["items"]] == ["First rule.", "Second rule."]
+    b = _bundle(client, agent)
+    assert b["learned"] == {"version": 1, "instructions": ["First rule.", "Second rule."]}
+    assert b["style_memory"] == ["First rule.", "Second rule."]
+
+    first, second = client.get("/api/v1/learning", headers=admin).json()["items"]
+    client.put(
+        "/api/v1/learning/instructions",
+        json={"items": [{**second, "enabled": False}, first]},
+        headers=admin,
+    )
+    c = _company(client, admin)
+    assert c["active_version"] == 2
+    assert [(i["id"], i["enabled"]) for i in c["items"]] == [
+        (second["id"], False),
+        (first["id"], True),
+    ]
+    b = _bundle(client, agent)
+    assert b["learned"] == {"version": 2, "instructions": ["First rule."]}
+    assert b["style_memory"] == ["First rule."]
+
+    client.post("/api/v1/learning/versions/1/revert", json={}, headers=admin)
+    c = _company(client, admin)
+    assert c["active_version"] == 3
+    assert [i["text"] for i in c["items"]] == ["First rule.", "Second rule."]
+
+    _rate(client, agent, 3, call=CALL2)
+    r = client.post(
+        "/api/v1/learning/proposals",
+        json={"call_id": CALL2, "instructions": ["Third rule."]},
+        headers=agent,
+    )
+    assert r.json() == {"version": 4, "status": "pending"}
+    client.post("/api/v1/learning/versions/4/reject", json={}, headers=admin)
+    c = _company(client, admin)
+    assert c["active_version"] == 3
+    assert [(v["version"], v["origin"], v["status"]) for v in c["versions"]] == [
+        (4, "learning", "rejected"),
+        (3, "revert", "applied"),
+        (2, "edit", "applied"),
+        (1, "learning", "applied"),
+    ]
+    assert _learned_version(client, agent) == 3
+    assert _bundle(client, agent)["learned"]["version"] == 3
+    # The audit keeps the learning action names; nothing is logged as a memory action.
+    audit = {a["action"] for a in client.get("/api/v1/audit", headers=admin).json()["items"]}
+    assert {
+        "learning.proposed",
+        "learning.approved",
+        "learning.edited",
+        "learning.reverted",
+        "learning.rejected",
+    } <= audit
+    assert not [a for a in audit if a.startswith("memory.")]
+    n = "SELECT COUNT(*) AS n FROM learned_versions WHERE company_id=?"
+    assert store._q(n, (cid,))[0]["n"] == 0
+    assert store._q("SELECT * FROM learning_state WHERE company_id=?", (cid,)) == []
+
+
+def test_memory_company_changes_are_what_the_learning_api_and_bundle_show(
+    client: TestClient, sign_up: SignUp
+) -> None:
+    """The reverse: company-scope edits, a revert and an approval through /api/v1/memory/* are
+    what /api/v1/learning, the bundle's `learned` and `learned_version` show; the review switch
+    is one setting for both APIs."""
+    admin = sign_up()["auth"]
+    agent = _agent(client, admin)
+    r = client.put(
+        "/api/v1/memory/rules",
+        json={
+            "scope": "company",
+            "items": [{"text": "Mem rule A."}, {"text": "Mem rule B.", "enabled": False}],
+        },
+        headers=admin,
+    )
+    assert r.status_code == 200, r.text
+    o = client.get("/api/v1/learning", headers=admin).json()
+    assert o["active_version"] == 1
+    assert [(i["text"], i["enabled"]) for i in o["items"]] == [
+        ("Mem rule A.", True),
+        ("Mem rule B.", False),
+    ]
+    assert [(v["version"], v["origin"], v["active"]) for v in o["versions"]] == [(1, "edit", True)]
+    b = _bundle(client, agent)
+    assert b["learned"] == {"version": 1, "instructions": ["Mem rule A."]}
+    assert b["style_memory"] == ["Mem rule A."]
+    assert _learned_version(client, agent) == 1
+
+    client.put(
+        "/api/v1/memory/rules",
+        json={"scope": "company", "items": [{"text": "Mem rule C."}]},
+        headers=admin,
+    )
+    assert _learned_version(client, agent) == 2
+    r = client.post("/api/v1/memory/versions/1/revert", json={"scope": "company"}, headers=admin)
+    assert r.status_code == 200, r.text
+    o = client.get("/api/v1/learning", headers=admin).json()
+    assert o["active_version"] == 3
+    assert [v["origin"] for v in o["versions"]] == ["revert", "edit", "edit"]
+    assert _bundle(client, agent)["learned"] == {"version": 3, "instructions": ["Mem rule A."]}
+
+    # A learning run waits for review and is approved through the memory API.
+    _rate(client, agent, 3)
+    r = client.post(
+        "/api/v1/learning/proposals",
+        json={"call_id": CALL, "instructions": ["Learned rule."]},
+        headers=agent,
+    )
+    assert r.json() == {"version": 4, "status": "pending"}
+    assert client.get("/api/v1/learning", headers=admin).json()["pending"] == [4]
+    r = client.post("/api/v1/memory/versions/4/approve", json={"scope": "company"}, headers=admin)
+    assert r.status_code == 200, r.text
+    o = client.get("/api/v1/learning", headers=admin).json()
+    assert (o["active_version"], o["pending"]) == (4, [])
+    assert [(i["text"], i["enabled"]) for i in o["items"]] == [
+        ("Learned rule.", True),
+        ("Mem rule B.", False),
+    ]
+    b = _bundle(client, agent)
+    assert b["learned"] == {"version": 4, "instructions": ["Learned rule."]}
+    assert b["style_memory"] == ["Learned rule."]
+    assert _learned_version(client, agent) == 4
+
+    # One review switch: set through either API, read by both.
+    r = client.put("/api/v1/memory/settings", json={"review_before_apply": False}, headers=admin)
+    assert r.status_code == 200, r.text
+    assert client.get("/api/v1/learning", headers=admin).json()["review_before_apply"] is False
+    client.put("/api/v1/learning/settings", json={"review_before_apply": True}, headers=admin)
+    assert client.get("/api/v1/memory/admin", headers=admin).json()["review_before_apply"] is True
+
+
+def test_a_list_only_in_the_old_learning_tables_is_kept(
+    client: TestClient, store: CloudStore, sign_up: SignUp
+) -> None:
+    """Memory's first-read migration runs before the first learning write or read: an org whose
+    list exists only in learned_versions keeps it (ids, order, switched-off items, review
+    switch), later changes build on it and the old rows stay untouched."""
+    body = sign_up()
+    admin, cid = body["auth"], body["company"]["id"]
+    agent = _agent(client, admin)
+    legacy = [
+        {"id": "aaa111", "text": "Name the next step.", "enabled": True, "source_call": CALL},
+        {"id": "bbb222", "text": "Skip the small talk.", "enabled": False, "source_call": CALL},
+    ]
+    with store._tx() as db:
+        db.execute(
+            "INSERT INTO learned_versions(company_id, version, items, status, origin,"
+            " source_call, actor_id, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (cid, 3, json.dumps(legacy), "applied", "edit", None, None, 1),
+        )
+        db.execute(
+            "INSERT INTO learning_state(company_id, active_version, review_before_apply)"
+            " VALUES (?,?,?)",
+            (cid, 3, 0),
+        )
+    # The first touch is a write that keeps the switched-off item and turns it back on.
+    o = client.put(
+        "/api/v1/learning/instructions",
+        json={"items": [{"id": "bbb222", "text": "Skip the small talk.", "enabled": True}]},
+        headers=admin,
+    ).json()
+    assert [(i["id"], i["source_call"], i["enabled"]) for i in o["items"]] == [
+        ("bbb222", CALL, True)
+    ]
+    assert [(v["version"], v["origin"]) for v in o["versions"]] == [(2, "edit"), (1, "migration")]
+    assert o["review_before_apply"] is False
+    client.post("/api/v1/learning/versions/1/revert", json={}, headers=admin)
+    o = client.get("/api/v1/learning", headers=admin).json()
+    assert [(i["id"], i["enabled"]) for i in o["items"]] == [("aaa111", True), ("bbb222", False)]
+    b = _bundle(client, agent)
+    assert b["learned"] == {"version": 3, "instructions": ["Name the next step."]}
+    assert b["style_memory"] == ["Name the next step."]
+    old = store._q("SELECT version, items FROM learned_versions WHERE company_id=?", (cid,))
+    assert [(r["version"], json.loads(r["items"])) for r in old] == [(3, legacy)]
+    assert [
+        tuple(r) for r in store._q("SELECT * FROM learning_state WHERE company_id=?", (cid,))
+    ] == [(cid, 3, 0)]
