@@ -7,6 +7,8 @@
 import { type ContextSource, type EngineConfig, isContextSourceEnabled } from "@sotto/engine";
 import { useSyncExternalStore } from "react";
 import { allDeviceCalls, type DeviceCall } from "../../lib/deviceHistory";
+import { logEvent } from "../../lib/obs";
+import { enqueue, registerOutboxSender } from "../../lib/outbox";
 import { type Brief, saveCallBrief } from "./api";
 
 export type Attached = { kind: "none" } | { kind: "skipped" } | { kind: "attached"; brief: Brief };
@@ -286,6 +288,11 @@ export function attachedContact(): CallContact | null {
   return Object.keys(out).length ? out : null;
 }
 
+registerOutboxSender("call_brief", async (payload) => {
+  const { callId, brief } = payload as { callId: string; brief: Record<string, unknown> };
+  await saveCallBrief(callId, brief);
+});
+
 /** Saves the brief with the call (server, company-scoped). Nothing to save: nothing sent. */
 export function saveBriefFor(callId: string): Promise<void> {
   const crm = state.crm.kind === "attached" ? state.crm.brief : null;
@@ -293,7 +300,7 @@ export function saveBriefFor(callId: string): Promise<void> {
     PREP_FIELDS.filter((f) => state.prep[f].trim()).map((f) => [f, state.prep[f].trim()]),
   );
   if (!crm && Object.keys(prep).length === 0) return Promise.resolve();
-  return saveCallBrief(callId, {
+  const brief = {
     ...prep,
     ...(crm
       ? {
@@ -306,10 +313,13 @@ export function saveBriefFor(callId: string): Promise<void> {
           },
         }
       : {}),
-  }).then(
-    () => {},
-    () => {},
-  );
+  };
+  return saveCallBrief(callId, brief)
+    .then(() => {})
+    .catch(() => {
+      logEvent("crm.brief", "save_failed", { level: "warn", callId });
+      enqueue("call_brief", { callId, brief }, { dedupeKey: `brief:${callId}` });
+    });
 }
 
 export function useAttachedState(): State {
