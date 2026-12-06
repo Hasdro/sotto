@@ -19,6 +19,7 @@ PAGES = {
     "local-models.html": ["local-models.js"],
     "coach.html": ["coach.js"],
     "setup.html": ["setup.js"],
+    "memory.html": ["memory.js"],
 }
 PAGE_SCRIPTS = sorted({s for scripts in PAGES.values() for s in scripts})
 

@@ -36,7 +36,10 @@ async function api(path, { method = "GET", body } = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && api.onUnauthorized?.(path) === true) throw new Error("signed out");
-  if (!res.ok) throw new Error(data.error || `request failed (${res.status})`);
+  if (!res.ok)
+    throw Object.assign(new Error(data.error || `request failed (${res.status})`), {
+      status: res.status,
+    });
   return data;
 }
 
