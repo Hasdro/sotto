@@ -26,16 +26,10 @@ CREATE TABLE IF NOT EXISTS export_weeks (
 """
 
 
-def ensure_schema(store: CloudStore) -> None:
-    with store._tx() as db:
-        db.execute(SCHEMA)
-
-
 def weekly_export_job(store: CloudStore, *, now: datetime | None = None) -> int:
     """Scheduler hook (T-081): keeps last week's CSV for every company that had calls, so the
     admin download for that week is the same file every time. Safe to call more than once a
     week (one row per company and week). Returns how many files were written."""
-    ensure_schema(store)
     label, start, end = week_range(None, now)
     companies = store._q(
         "SELECT DISTINCT company_id FROM usage WHERE started_at >= ? AND started_at < ?",
@@ -63,8 +57,6 @@ def weekly_export_job(store: CloudStore, *, now: datetime | None = None) -> int:
 def make_routes(
     *, store: CloudStore, app_route: Callable[..., Any], ip_of: Callable[[Request], str]
 ) -> list[Route]:
-    ensure_schema(store)
-
     @app_route
     async def weekly_csv(r: Request, who: Principal) -> Response:
         who.require("admin")

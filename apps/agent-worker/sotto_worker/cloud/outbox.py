@@ -50,10 +50,6 @@ class CloudOutbox:
         self.handlers = handlers
         self.log = log
         self._lock = asyncio.Lock()
-        with store._tx() as db:
-            for statement in SCHEMA.split(";"):
-                if statement.strip():
-                    db.execute(statement)
 
     def enqueue(
         self,

@@ -57,14 +57,6 @@ CREATE TABLE IF NOT EXISTS local_model_user_endpoints (
 """
 
 
-def ensure_schema(store: CloudStore) -> None:
-    obs_store.ensure_schema(store)
-    with store._tx() as db:
-        for stmt in SCHEMA.split(";"):
-            if stmt.strip():
-                db.execute(stmt)
-
-
 def _require_owner(actor: Principal) -> None:
     if actor.role != "owner":
         raise CloudError("forbidden", "only the platform owner may change local-model policy")
@@ -184,7 +176,6 @@ def set_company_policy(
 ) -> dict[str, Any]:
     """Owner sets per-company local model switches and Allow cloud backup (default on)."""
     _require_owner(owner)
-    ensure_schema(store)
     store.company_row(company_id)
     cur = get_company_policy(store, company_id)
     next_text = cur["text_enabled"] if text_enabled is None else text_enabled
@@ -224,7 +215,6 @@ def get_company_policy(
 ) -> dict[str, Any]:
     if actor is not None:
         _require_tenant(actor, company_id)
-    ensure_schema(store)
     rows = store._q(
         "SELECT text_enabled, voice_enabled, allow_cloud_backup"
         " FROM local_model_company_policy WHERE company_id = ?",
@@ -248,7 +238,6 @@ def get_company_policy(
 
 def is_local_enabled(store: CloudStore, company_id: str, user_id: str, kind: EndpointKind) -> bool:
     """Effective L6 switch: user override (D-095) wins, else company policy (default off)."""
-    ensure_schema(store)
     feature_id = "local_models_text" if kind == "text" else "local_models_voice"
     overrides = obs_store.user_overrides_for(store, company_id, user_id)
     if feature_id in overrides:
@@ -382,7 +371,6 @@ def save_user_endpoint(
     _require_kind(kind)
     obs_store._require_tenant_user(actor, company_id, user_id)
     obs_store._assert_user_belongs_to_company(store, company_id, user_id)
-    ensure_schema(store)
     cleaned = validate_local_url(base_url)
     status = "connected" if bench.reachable else "unreachable"
     t = now_ms()
@@ -433,7 +421,6 @@ def get_user_endpoints(
     store: CloudStore, actor: Principal, company_id: str, user_id: str
 ) -> list[dict[str, Any]]:
     obs_store._require_tenant_user(actor, company_id, user_id)
-    ensure_schema(store)
     rows = store._q(
         "SELECT * FROM local_model_user_endpoints"
         " WHERE company_id = ? AND user_id = ? ORDER BY kind",
@@ -447,7 +434,6 @@ def delete_user_endpoint(
 ) -> bool:
     _require_kind(kind)
     obs_store._require_tenant_user(actor, company_id, user_id)
-    ensure_schema(store)
     with store._tx() as db:
         cur = db.execute(
             "DELETE FROM local_model_user_endpoints"
@@ -489,7 +475,6 @@ def decide_live_route(
         obs_store._require_tenant_user(actor, company_id, user_id)
     if not is_local_enabled(store, company_id, user_id, kind):
         return LocalRouteDecision("cloud", None, None, None, False, None)
-    ensure_schema(store)
     rows = store._q(
         "SELECT base_url, status, measured_ms, meets_r1, live_opt_in"
         " FROM local_model_user_endpoints WHERE company_id = ? AND user_id = ? AND kind = ?",

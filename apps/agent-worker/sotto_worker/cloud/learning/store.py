@@ -90,10 +90,6 @@ def _call_id(value: object) -> str:
 class LearningStore:
     def __init__(self, store: CloudStore) -> None:
         self.s = store
-        with store._tx() as db:
-            for stmt in SCHEMA.split(";"):
-                if stmt.strip():
-                    db.execute(stmt)
 
     # --- ratings -------------------------------------------------------------------------------
     def rate(self, who: Principal, data: dict[str, Any]) -> dict[str, Any]:

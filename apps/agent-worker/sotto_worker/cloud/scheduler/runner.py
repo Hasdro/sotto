@@ -55,8 +55,6 @@ class Scheduler:
         self.clock = clock
         self.log = log
         self.jobs: dict[str, Job] = {}
-        with store._lock:
-            store._db.executescript(SCHEMA)
 
     def register(self, name: str, every_ms: int, run: Callable[[int], Awaitable[Any]]) -> None:
         if name in self.jobs:
