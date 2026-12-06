@@ -2552,12 +2552,10 @@ class CloudStore:
             "   AND g.started_at >= ?) AS month_seconds,"
             " (SELECT COUNT(*) FROM usage g WHERE g.company_id = c.id AND g.started_at >= ?)"
             "   AS calls_30d,"
-            " (SELECT AVG(p95_ms) FROM usage g WHERE g.company_id = c.id AND g.started_at >= ?)"
-            "   AS p95_avg,"
             " (SELECT email FROM users u WHERE u.company_id = c.id AND u.role = 'admin'"
             "   ORDER BY created_at LIMIT 1) AS admin_email"
             " FROM companies c ORDER BY c.created_at DESC",
-            (month0, day0, day0),
+            (month0, day0),
         )
         out = []
         for r in rows:
@@ -2576,7 +2574,6 @@ class CloudStore:
                     "last_active": r["last_active"],
                     "calls_30d": r["calls_30d"],
                     "p95_ms_30d": p95_30d,
-                    "p95_avg_ms": round(r["p95_avg"]) if r["p95_avg"] is not None else None,
                     **plan_state(r, used, t),
                 }
             )

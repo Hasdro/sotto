@@ -9,6 +9,7 @@ from sotto_worker.cloud.store import now_ms
 from tests.cloud.conftest import ORIGIN, SignUp
 
 SAME = {"origin": ORIGIN}
+REMOVED_MEAN = "_".join(["p95", "avg", "ms"])  # field dropped in SS-201
 
 
 def test_owner_stats_companies_and_speed_endpoint_agree_on_p95(
@@ -50,6 +51,34 @@ def test_owner_stats_companies_and_speed_endpoint_agree_on_p95(
     # Overview, Companies, and /stats/speed all report the exact same 30-day p95 (excluding alarms).
     assert stats["p95_ms_30d"] == speed["p95_ms"] == companies[0]["p95_ms_30d"]
     assert stats["p95_ms_30d"] != 9999
+
+
+def test_owner_companies_drop_the_dead_p95_mean(
+    owner: TestClient, client: TestClient, sign_up: SignUp
+) -> None:
+    s = sign_up("Zylker", "admin@z.test")
+    r = client.post(
+        "/api/v1/usage",
+        json={
+            "call_id": "m1",
+            "started_at": now_ms() - 60_000,
+            "duration_s": 60,
+            "cards": 1,
+            "playbook_cards": 1,
+            "ai_cards": 0,
+            "holding_lines": 0,
+            "escalations": 0,
+            "p95_ms": 900,
+        },
+        headers=s["auth"],
+    )
+    assert r.status_code == 200
+    row = owner.get("/api/owner/companies").json()["companies"][0]
+    assert row["p95_ms_30d"] == 900
+    assert REMOVED_MEAN not in row
+    detail = owner.get(f"/api/owner/companies/{row['id']}").json()
+    assert REMOVED_MEAN not in detail
+    assert len(detail["calls"]) == 1
 
 
 def test_owner_attention_queue_surfaces_and_clears_guardrails(
