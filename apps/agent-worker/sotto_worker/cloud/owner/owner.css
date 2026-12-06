@@ -1452,3 +1452,14 @@ ul.plain li label {
   cursor: pointer;
   text-decoration: underline dotted;
 }
+
+/* SS-301: severity labels and one button style per severity. */
+.sev {
+  font-variant-numeric: tabular-nums;
+}
+button.sev-p1 {
+  border-color: var(--ss-notice-border);
+}
+button.sev-p2 {
+  border-style: dashed;
+}

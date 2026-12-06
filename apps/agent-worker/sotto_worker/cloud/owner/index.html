@@ -75,7 +75,9 @@
       <div class="kpis" id="kpis"></div>
       <p id="kpiStamp" class="note kpi-stamp"></p>
       <div class="grid2">
-        <div class="panel"><h2>Calls per day <small>last 30 days</small></h2><div id="chart" class="chart"></div></div>
+        <div class="panel"><h2>Calls per day <small>last 30 days</small></h2><div id="chart" class="chart"></div>
+          <button type="button" id="chartToggle" class="ghost" aria-expanded="false" aria-controls="chartTable">Show data table</button>
+          <div id="chartTable" class="table-wrap" hidden></div></div>
         <div class="panel"><h2>Companies by status</h2><div id="statusBars" class="bars"></div>
           <h2 class="mt">Devices by platform</h2><div id="platformBars" class="bars"></div></div>
       </div>

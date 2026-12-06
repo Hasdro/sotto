@@ -226,37 +226,62 @@ function speedTone(p95) {
   if (p95 <= 2500) return "warn";
   return "bad";
 }
+// SS-301: the queue is ordered by severity: P0 blocked revenue, P1 quality breach, P2 missing
+// guardrail. The server sends the items; the class of each id is decided here.
+const ATTENTION_SEVERITY = {
+  signup_webhook_missing: 0,
+  live_stage_no_key: 0,
+  speed_over_limit: 1,
+  bug_reports_new: 1,
+  unanswered_questions: 1,
+  spend_cap_alert: 1,
+  routing_job_off: 2,
+  spend_cap_missing: 2,
+};
+const SEVERITY_BUTTON = ["primary", "ghost sev-p1", "ghost sev-p2"];
 function renderAttention(data) {
   const el = $("#attention");
   if (!el) return;
-  const items = data?.items || [];
+  const items = (data?.items || [])
+    .map((item, i) => ({ item, i, sev: ATTENTION_SEVERITY[item.id] ?? 2 }))
+    .sort((a, b) => a.sev - b.sev || a.i - b.i);
   el.replaceChildren(
     items.length
       ? h(
-          "ul",
-          { class: "attention-list" },
-          items.map((item) =>
-            h(
-              "li",
-              { class: `attention-item ${item.severity === "red" ? "bad" : "warn"}` },
+          "div",
+          {},
+          h(
+            "p",
+            { id: "attentionOrder", class: "note" },
+            "Most urgent first: P0 blocked revenue, then P1 quality breach, then P2 missing guardrail.",
+          ),
+          h(
+            "ul",
+            { class: "attention-list" },
+            items.map(({ item, sev }) =>
               h(
-                "div",
-                { class: "attention-copy" },
+                "li",
+                { class: `attention-item ${item.severity === "red" ? "bad" : "warn"}` },
                 h(
-                  "span",
-                  { class: `status ${item.severity === "red" ? "bad" : "warn"}` },
-                  item.title,
+                  "div",
+                  { class: "attention-copy" },
+                  h(
+                    "span",
+                    { class: `status ${item.severity === "red" ? "bad" : "warn"}` },
+                    h("b", { class: `sev sev-p${sev}` }, `P${sev}`),
+                    ` ${item.title}`,
+                  ),
+                  h("span", { class: "meta" }, item.detail),
                 ),
-                h("span", { class: "meta" }, item.detail),
-              ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: item.severity === "red" ? "primary" : "ghost",
-                  onclick: () => item.view && show(item.view),
-                },
-                item.cta_label || "Open",
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: SEVERITY_BUTTON[sev],
+                    onclick: () => item.view && show(item.view),
+                  },
+                  item.cta_label || "Open",
+                ),
               ),
             ),
           ),
@@ -283,7 +308,6 @@ async function loadOverview() {
     s.p95_ms_30d === null ? "—" : `${fmtNum(s.p95_ms_30d)} ms`,
     `limit 1,500 ms${p95Calls}`,
     p95Tone,
-    () => show("routing"),
     "95th percentile of per-call p95 values, last 30 days",
   );
   k.replaceChildren(
@@ -301,18 +325,22 @@ async function loadOverview() {
     ),
     kpi(`Cards · ${monthLabel}`, s.month.cards, `${fmtNum(s.month.holding_lines)} holding lines`),
     speedTile,
-    kpi(`Unanswered questions · ${monthLabel}`, s.month.escalations, "calendar month, UTC"),
   );
   const stamp = $("#kpiStamp");
   if (stamp) {
     const at = s.computed_at || s.now;
     stamp.textContent = at
-      ? `Snapshot updated ${new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · 30-day chart total: ${fmtNum(s.calls_30d ?? 0)} calls`
+      ? `Snapshot updated ${new Date(at).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })} · 30-day chart total: ${fmtNum(s.calls_30d ?? 0)} calls`
       : "";
   }
   drawChart($("#chart"), s.daily, s.now);
   bars($("#statusBars"), s.by_status, { trial: "", active: "", expired: "warn", suspended: "bad" });
-  bars($("#platformBars"), s.platforms, {});
+  bars(
+    $("#platformBars"),
+    Object.fromEntries(Object.entries(s.platforms).map(([k, n]) => [platformName(k), n])),
+    {},
+  );
+  renderChartTable($("#chartTable"), s.daily, s.now);
   const tl = $("#trials");
   tl.replaceChildren(
     s.trials_ending.length
@@ -337,21 +365,14 @@ async function loadOverview() {
   );
 }
 let kpiHints = 0;
-function kpi(label, value, sub, tone = "", onclick = null, hint = "") {
+// SS-301: no card is clickable (only Companies has a list to drill into), so none looks it.
+function kpi(label, value, sub, tone = "", hint = "") {
   const hintId = hint ? `kpiHint${++kpiHints}` : "";
   return h(
     "div",
     {
-      class: `kpi${tone ? ` ${tone}` : ""}${onclick ? " clickable" : ""}`,
+      class: `kpi${tone ? ` ${tone}` : ""}`,
       ...(hint ? { title: hint, "aria-describedby": hintId } : {}),
-      ...(onclick
-        ? {
-            role: "button",
-            tabindex: 0,
-            onclick,
-            onkeydown: (e) => (e.key === "Enter" || e.key === " ") && onclick(),
-          }
-        : {}),
     },
     h("div", { class: "label" }, label),
     h("div", { class: "value" }, typeof value === "number" ? fmtNum(value) : value),
@@ -359,6 +380,55 @@ function kpi(label, value, sub, tone = "", onclick = null, hint = "") {
     hint ? h("span", { id: hintId, hidden: true }, hint) : null,
   );
 }
+const PLATFORM_NAMES = {
+  mac: "Mac",
+  windows: "Windows",
+  linux: "Linux",
+  web: "Web",
+  ios: "iPhone / iPad",
+  android: "Android",
+  extension: "Chrome extension",
+  unknown: "Unknown",
+};
+const platformName = (k) => PLATFORM_NAMES[k] || k;
+function renderChartTable(el, daily, now) {
+  const today = Math.floor(now / DAY);
+  const byDay = Object.fromEntries(daily.map((d) => [Math.floor(d.day / DAY), d]));
+  const rows = Array.from({ length: 30 }, (_, i) => today - 29 + i).map((d) =>
+    h(
+      "tr",
+      {},
+      h("th", { scope: "row" }, fmtDate(d * DAY)),
+      h("td", { class: "num" }, fmtNum(byDay[d]?.calls || 0)),
+      h("td", { class: "num" }, fmtNum(byDay[d]?.minutes || 0)),
+    ),
+  );
+  el.replaceChildren(
+    h(
+      "table",
+      {},
+      h("caption", { class: "sr-only" }, "Calls and minutes per day, last 30 days"),
+      h(
+        "thead",
+        {},
+        h(
+          "tr",
+          {},
+          h("th", { scope: "col" }, "Day"),
+          h("th", { scope: "col", class: "num" }, "Calls"),
+          h("th", { scope: "col", class: "num" }, "Minutes"),
+        ),
+      ),
+      h("tbody", {}, rows),
+    ),
+  );
+}
+$("#chartToggle")?.addEventListener("click", (e) => {
+  const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+  e.currentTarget.textContent = open ? "Hide data table" : "Show data table";
+  $("#chartTable").hidden = !open;
+});
 function bars(el, counts, tone) {
   const entries = Object.entries(counts);
   const max = Math.max(1, ...entries.map(([, n]) => n));

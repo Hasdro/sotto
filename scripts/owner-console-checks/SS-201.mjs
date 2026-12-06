@@ -101,10 +101,7 @@ export async function run({ ctx, page, assert }) {
   const labels = await page.$$eval("#kpis .kpi .label", (els) => els.map((e) => e.textContent));
   assert(labels.includes(`Calls · ${month}`), `Calls tile labelled with ${month}: ${labels}`);
   assert(labels.includes(`Cards · ${month}`), "Cards tile carries the month");
-  assert(
-    labels.some((l) => l.startsWith("Unanswered questions · ")),
-    "Unanswered tile carries the month",
-  );
+  // SS-301 removed the Unanswered questions card: no owner view lists those questions.
   assert(!labels.some((l) => /this month/i.test(l)), "no unlabeled 'this month' label");
   assert(labels.includes("Speed p95 · last 30 days"), "Speed tile carries its window");
 

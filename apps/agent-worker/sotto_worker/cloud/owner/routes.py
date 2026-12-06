@@ -973,7 +973,10 @@ def make_routes(
                 {
                     "id": "spend_cap_missing",
                     "severity": "amber",
-                    "title": f"{len(uncapped)} company(s) without a monthly spend cap",
+                    "title": (
+                        f"{len(uncapped)} {'company' if len(uncapped) == 1 else 'companies'}"
+                        " without a monthly spend cap"
+                    ),
                     "detail": f"No guardrail set for: {', '.join(uncapped[:4])}.",
                     "view": "spend",
                     "href": "#v-spend",
