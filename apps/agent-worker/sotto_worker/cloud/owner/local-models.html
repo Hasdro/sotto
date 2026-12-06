@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/owner/fonts.css">
   <link rel="stylesheet" href="/owner/components.css">
   <link rel="stylesheet" href="/owner/owner.css">
+  <script src="/owner/shell.js" defer></script>
   <script src="/owner/selector.js" defer></script>
   <script src="/owner/override.js" defer></script>
   <script src="/owner/local-models.js" defer></script>
@@ -17,16 +18,12 @@
 <body>
 <div class="shell ss-shell">
   <main class="ss-main"><div class="ss-page ss-page--wide">
-    <p><a href="/owner">← Owner console</a></p>
-    <header class="page-head">
-      <h1 class="ss-page-title">Local &amp; offline models</h1>
-      <p class="ss-lead ss-muted">Enable OpenAI-compatible text or local voice endpoints per company and per user (default off). Control mid-call cloud backup per company (default on).</p>
-    </header>
+    <div id="owner-shell" data-title="Local &amp; offline models" data-lead="Enable OpenAI-compatible text or local voice endpoints per company and per user (default off). Control mid-call cloud backup per company (default on)."></div>
     <section class="panel" aria-labelledby="lm-heading">
       <h2 id="lm-heading">Company policies</h2>
       <p class="note">What this does: allows companies or specific users to connect localhost or company-network models. Recommended default: off until tested; Allow cloud backup on.</p>
       <p id="local-models-status" class="note" role="status"></p>
-      <div id="local-models-list"><div class="skel" role="status" aria-busy="true"><span class="skel-text">Loading…</span><span class="skel-line"></span><span class="skel-line skel-line--short"></span></div></div>
+      <div id="local-models-list" data-shell-skel></div>
     </section>
     <section class="panel narrow" aria-labelledby="lm-user-heading">
       <h2 id="lm-user-heading">Per-user override (D-095)</h2>

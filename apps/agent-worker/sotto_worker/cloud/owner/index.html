@@ -14,6 +14,7 @@
 <script src="/owner/selector.js" defer></script>
 <script src="/owner/savebar.js" defer></script>
 <script src="/owner/validate.js" defer></script>
+<script src="/owner/report-issue.js" defer></script>
 <script src="/owner/datacentres.js" defer></script>
 <script src="/owner/owner.js" defer></script>
 <script src="/owner/platform.js" defer></script>
@@ -401,22 +402,6 @@
     </div>
     <div class="row"><button type="button" id="confirmCancel" class="ghost">Cancel</button><button type="button" id="confirmOk" class="danger">Confirm</button></div>
   </form>
-</dialog>
-
-<dialog id="issueDialog" class="ss-sheet ss-glass" aria-labelledby="issueTitle">
-  <h2 id="issueTitle">Report an issue</h2>
-  <p class="note">The report lands as an issue in the GitHub repo set in Account › GitHub issues.</p>
-  <label for="issueAddr">Page</label>
-  <input id="issueAddr" readonly spellcheck="false">
-  <label for="issueTitleInput">Summary</label>
-  <input id="issueTitleInput" maxlength="140" placeholder="One line: what is wrong">
-  <label for="issueDesc">What happened</label>
-  <textarea id="issueDesc" rows="4" placeholder="What you saw, and what you expected"></textarea>
-  <label for="issueShot">Screenshot (optional)</label>
-  <input id="issueShot" type="file" accept="image/*">
-  <p id="issueShotState" class="note" role="status"></p>
-  <div class="row"><button type="button" id="issueCancel" class="ghost">Cancel</button><button type="button" id="issueSubmit" class="primary">Send to GitHub</button></div>
-  <p id="issueMsg" class="note" role="status"></p>
 </dialog>
 
 <dialog id="tourDialog" class="ss-sheet ss-glass" aria-labelledby="tourTitle">

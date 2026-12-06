@@ -129,6 +129,7 @@ OWNER_CSP = (
     "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
     "frame-ancestors 'none'; form-action 'self'"
 )
+OWNER_PAGE_ALIASES = {"memory": "memory.html"}
 COMMON_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -2683,6 +2684,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if not owner_host_ok(request):
             return PlainTextResponse("not found\n", status_code=404)
         name = request.path_params.get("file") or "index.html"
+        name = OWNER_PAGE_ALIASES.get(name, name)  # /owner/memory keeps its extensionless URL
         if name not in {
             "index.html",
             "company.html",
@@ -2699,8 +2701,12 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             "local-models.js",
             "coach.html",
             "coach.js",
+            "memory.html",
+            "memory.js",
             "setup.html",
             "setup.js",
+            "shell.js",
+            "report-issue.js",
             "owner.js",
             "platform.js",
             "owner.css",
@@ -2952,12 +2958,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             body=body,
             ip_of=ip_of,
         ),
-        *owner_memory.make_routes(
-            memory=memory,
-            owner_route=owner_route,
-            owner_host_ok=owner_host_ok,
-            csp=OWNER_CSP,
-        ),
+        *owner_memory.make_routes(memory=memory, owner_route=owner_route),
         *coach_routes.make_routes(
             coach=coach,
             app_route=app_route,
@@ -2976,8 +2977,6 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             owner_route=owner_route,
             body=body,
             ip_of=ip_of,
-            owner_host_ok=owner_host_ok,
-            csp=OWNER_CSP,
         ),
         *zoho_routes.make_routes(
             store=store,
