@@ -529,8 +529,8 @@ export class DemoModel implements LLMAdapter {
     const isArabic = /\b(?:Target language:\s*Arabic|in Arabic)\b/i.test(prompt);
     const text = isObjection
       ? isArabic
-        ? "ANSWER: أفهمك تماماً. ما الذي يجعل هذا القرار مريحاً لك؟"
-        : "ANSWER: I hear you. What would make this feel like the right decision for you?"
+        ? "SAY: أفهمك تماماً. ما الذي يجعل هذا القرار مريحاً لك؟"
+        : "SAY: I hear you. What would make this feel like the right decision for you?"
       : "NO_SAFE_ANSWER";
     const words = text.split(" ");
     for (let i = 0; i < words.length; i++) {

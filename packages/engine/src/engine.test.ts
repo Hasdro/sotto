@@ -296,6 +296,73 @@ describe("a card for every customer sentence (owner, 21 Oct)", () => {
   });
 });
 
+describe("cross-engine parity with the Python worker (RED-01)", () => {
+  const turnOf = (req: LLMRequest | undefined) => {
+    const text = req?.messages.map((m) => m.content).join("\n") ?? "";
+    return /<customer_turn>\n([\s\S]*?)\n<\/customer_turn>/.exec(text)?.[1]?.trim() ?? "";
+  };
+  for (const c of fixture.parity) {
+    it(c.name, async () => {
+      const seen: LLMRequest[] = [];
+      const model: LLMAdapter = {
+        provider: "fake",
+        model: "scripted",
+        warm: async () => {},
+        async *stream(req) {
+          seen.push(req);
+          yield c.reply;
+        },
+      };
+      const prompt = bundle.prompts.suggest;
+      if (!prompt) throw new Error("fixture has the suggest prompt");
+      const order: string[] = [];
+      const meta = new Map<string, { type: string; source: string; text: string }>();
+      const session = new CallSession({
+        callId: "c",
+        company: { ...bundle.company, ai_answers_allowed: true, agent_context: true },
+        router: new ModelRouter(
+          { suggest: { provider: "fake", model: "scripted" } },
+          () => model,
+          realClock,
+        ),
+        prompt,
+        playbook: new PlaybookIndex([]),
+        clock: realClock,
+        onCard: (card) => {
+          const k = card as unknown as {
+            card_id: string;
+            type: string;
+            source: string;
+            delta: string;
+          };
+          const cur = meta.get(k.card_id);
+          if (cur) cur.text += k.delta;
+          else {
+            order.push(k.card_id);
+            meta.set(k.card_id, { type: k.type, source: k.source, text: k.delta });
+          }
+        },
+        onEscalation: () => {},
+        onTiming: () => {},
+      });
+      for (const [speaker, text, start_ms, end_ms] of c.events as [
+        "customer" | "agent",
+        string,
+        number,
+        number,
+      ][]) {
+        session.onTranscript({ speaker, text, final: true, start_ms, end_ms }, end_ms);
+        await session.drain();
+      }
+      expect(seen.map(turnOf)).toEqual(c.turns);
+      expect(seen.map(turnOf)).toEqual(c.expect_turns);
+      expect(
+        order.map((id) => [meta.get(id)?.type, meta.get(id)?.source, meta.get(id)?.text]),
+      ).toEqual(c.cards);
+    });
+  }
+});
+
 describe("router (R2 backup race)", () => {
   const stages = {
     suggest: { provider: "p", model: "m", first_token_ms: 60 },
@@ -446,7 +513,7 @@ describe("model adapters", () => {
       new AbortController().signal,
     ))
       out += t;
-    expect(out.startsWith("ANSWER:")).toBe(true);
+    expect(out.startsWith("SAY:")).toBe(true);
   });
 });
 

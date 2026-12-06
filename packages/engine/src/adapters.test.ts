@@ -544,7 +544,7 @@ describe("demo model", () => {
       ...REQ,
       messages: [{ role: "user" as const, content: "Kind of turn: objection in Arabic" }],
     };
-    expect(await collect(m.stream(ar, new AbortController().signal))).toMatch(/^ANSWER: أفهمك/);
+    expect(await collect(m.stream(ar, new AbortController().signal))).toMatch(/^SAY: أفهمك/);
     const v6 = {
       ...REQ,
       messages: [
@@ -554,7 +554,7 @@ describe("demo model", () => {
         },
       ],
     };
-    expect(await collect(m.stream(v6, new AbortController().signal))).toMatch(/^ANSWER: أفهمك/);
+    expect(await collect(m.stream(v6, new AbortController().signal))).toMatch(/^SAY: أفهمك/);
     const ctrl = new AbortController();
     ctrl.abort();
     expect(await collect(m.stream(REQ, ctrl.signal))).toBe("");
