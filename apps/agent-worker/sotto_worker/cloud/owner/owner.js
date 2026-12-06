@@ -1327,6 +1327,19 @@ addIssueButtons();
 
 // --- bug reports (D-086): review queue -------------------------------------------------------
 let bugReports = [];
+// The one status list: value = the server's slug (store.BUG_STATUSES, checked by pytest),
+// label = Title Case. The filter and the edit form are both built from it.
+const BUG_STATUS_OPTIONS = [
+  ["new", "New"],
+  ["reviewed", "Reviewed"],
+  ["submitted", "Submitted"],
+  ["closed", "Closed"],
+];
+const bugStatusLabel = (s) => (BUG_STATUS_OPTIONS.find(([v]) => v === s) || [s, s])[1];
+$("#bugFilter").replaceChildren(
+  h("option", { value: "" }, "All statuses"),
+  ...BUG_STATUS_OPTIONS.map(([value, label]) => h("option", { value }, label)),
+);
 async function loadBugReports() {
   const q = $("#bugFilter").value;
   const data = await api(`/api/owner/bug-reports${q ? `?status=${encodeURIComponent(q)}` : ""}`);
@@ -1340,7 +1353,7 @@ function bugStatusPill(s) {
     {
       class: `pill ${s === "submitted" ? "active" : s === "closed" ? "expired" : s === "reviewed" ? "trial" : ""}`,
     },
-    s,
+    bugStatusLabel(s),
   );
 }
 function renderBugs() {
@@ -1360,12 +1373,9 @@ function readablePageLabel(url) {
     return String(url || "page");
   }
 }
-function bugRow(r) {
-  const titleCell = h(
-    "td",
-    {},
-    h("b", {}, r.title),
-    r.description ? h("span", { class: "meta" }, r.description) : null,
+// The location and screenshot links; shown in both the read view and the edit form.
+function bugContextLinks(r) {
+  return [
     r.page_url
       ? h(
           "span",
@@ -1388,6 +1398,23 @@ function bugRow(r) {
           ),
         )
       : null,
+  ];
+}
+function bugGithubLink(r) {
+  if (!(r.status === "submitted" && r.github_issue_url)) return null;
+  return h(
+    "a",
+    { href: r.github_issue_url, target: "_blank", rel: "noopener noreferrer", class: "ghost" },
+    `View on GitHub #${r.github_issue_url.split("/").pop()}`,
+  );
+}
+function bugRow(r) {
+  const titleCell = h(
+    "td",
+    {},
+    h("b", {}, r.title),
+    r.description ? h("span", { class: "meta" }, r.description) : null,
+    ...bugContextLinks(r),
   );
   const statusCell = h("td", {}, bugStatusPill(r.status));
   const issueNum = r.github_issue_url ? r.github_issue_url.split("/").pop() : null;
@@ -1406,38 +1433,28 @@ function bugRow(r) {
   const editBtn = h("button", { type: "button", class: "ghost" }, "Edit");
   editBtn.onclick = () => editBugRow(r, titleCell, statusCell, actions);
   const submitAction =
-    r.status === "submitted" && r.github_issue_url
-      ? h(
-          "a",
-          {
-            href: r.github_issue_url,
-            target: "_blank",
-            rel: "noopener noreferrer",
-            class: "ghost",
-          },
-          `View on GitHub #${issueNum}`,
-        )
-      : h(
-          "button",
-          {
-            type: "button",
-            class: "primary",
-            disabled: r.status === "submitted",
-            onclick: async () => {
-              try {
-                const out = await api(`/api/owner/bug-reports/${r.id}/submit`, {
-                  method: "POST",
-                  body: {},
-                });
-                toast(`Issue created: ${out.issue_url}`);
-                loadBugReports();
-              } catch (err) {
-                toast(err.message);
-              }
-            },
-          },
-          "Submit to GitHub",
-        );
+    bugGithubLink(r) ||
+    h(
+      "button",
+      {
+        type: "button",
+        class: "primary",
+        disabled: r.status === "submitted",
+        onclick: async () => {
+          try {
+            const out = await api(`/api/owner/bug-reports/${r.id}/submit`, {
+              method: "POST",
+              body: {},
+            });
+            toast(`Issue created: ${out.issue_url}`);
+            loadBugReports();
+          } catch (err) {
+            toast(err.message);
+          }
+        },
+      },
+      "Submit to GitHub",
+    );
   actions.append(editBtn, " ", submitAction);
   return h(
     "tr",
@@ -1460,13 +1477,14 @@ function editBugRow(r, titleCell, statusCell, actions) {
   const statusSel = h(
     "select",
     { "aria-label": "Report status" },
-    ["new", "reviewed", "submitted", "closed"].map((s) =>
-      h("option", { value: s, selected: s === r.status }, s),
+    BUG_STATUS_OPTIONS.map(([value, label]) =>
+      h("option", { value, selected: value === r.status }, label),
     ),
   );
-  titleCell.replaceChildren(titleInput, descInput);
+  titleCell.replaceChildren(titleInput, descInput, ...bugContextLinks(r));
   statusCell.replaceChildren(statusSel);
   actions.replaceChildren();
+  const ghLink = bugGithubLink(r);
   const saveBtn = h("button", { type: "button", class: "primary" }, "Save");
   saveBtn.onclick = async () => {
     try {
@@ -1487,6 +1505,7 @@ function editBugRow(r, titleCell, statusCell, actions) {
   const cancelBtn = h("button", { type: "button", class: "ghost" }, "Cancel");
   cancelBtn.onclick = () => renderBugs();
   actions.append(saveBtn, " ", cancelBtn);
+  if (ghLink) actions.append(" ", ghLink);
   window.Validate.bind({
     buttons: saveBtn,
     after: cancelBtn,
