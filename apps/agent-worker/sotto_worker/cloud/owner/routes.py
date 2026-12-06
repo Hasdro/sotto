@@ -5,6 +5,7 @@ failure report (ZC-06) and the company prompt routes (BYO only)."""
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -66,6 +67,22 @@ def make_routes(
     vendor_ids = tuple(p.id for p in catalog.providers.values() if p.kind == "llm")
 
     # --- providers and keys ----------------------------------------------------------------------
+    def key_test_view(provider: Any, test: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The stored test plus what it verified, in plain words (SS-207). No stored data is
+        added: the method comes from the vendor kind and the stored detail."""
+        if test is None:
+            return None
+        has_test = provider.kind != "stt" or provider.id in STT_TOKEN_VENDORS
+        method: str | None = None
+        if not has_test:
+            method = "This vendor has no test \u2014 key saved, not verified"
+        elif test["ok"] and provider.kind == "stt":
+            method = "Vendor issued a streaming token"
+        elif test["ok"]:
+            n = re.match(r"(\d+) models", test["detail"])
+            method = f"Listed {n.group(1)} models" if n else None
+        return {**test, "method": method, "verified": has_test and test["ok"]}
+
     def providers_out(company_id: str | None = None) -> dict[str, Any]:
         """Built-ins from the seed catalogue (with the owner's per-model overrides
         applied), plus one company's custom providers when the company is named
@@ -91,7 +108,7 @@ def make_routes(
                 "client": p.client,
                 "key_set": p.key_env in keys,
                 "updated_at": keys.get(p.key_env, {}).get("updated_at"),
-                "test": keys.get(p.key_env, {}).get("test"),
+                "test": key_test_view(p, keys.get(p.key_env, {}).get("test")),
                 "retiring": keys.get(p.key_env, {}).get("retiring"),
                 "custom": False,
             }
@@ -125,7 +142,11 @@ def make_routes(
                     "history": platform.route_history(store, slot.id, limit=5),
                 }
             )
-        return {"providers": providers, "stages": stages}
+        return {
+            "providers": providers,
+            "stages": stages,
+            "rotate_window_min": platform.ROTATE_WINDOW_MS // 60_000,
+        }
 
     def provider_by_env(env: str) -> Any:
         found = next((p for p in catalog.providers.values() if p.key_env == env), None)
@@ -141,7 +162,11 @@ def make_routes(
         env = r.path_params["env"]
         provider_by_env(env)
         platform.set_key(store, who, env, str((await body(r)).get("value", "")), ip=ip_of(r))
-        return JSONResponse(providers_out(), headers=NO_STORE)
+        try:  # save and test are separate: the key stays saved whatever the test says
+            result = await run_key_test(env)
+        except CloudError as e:
+            result = {"ok": False, "detail": str(e)}
+        return JSONResponse({**providers_out(), "result": result}, headers=NO_STORE)
 
     async def o_key_rotate(r: Request, who: Principal) -> Response:
         """ZC-12: the next key; apps switch on their next config refresh. Status only back."""
@@ -183,8 +208,8 @@ def make_routes(
         platform.delete_key(store, who, r.path_params["env"], ip=ip_of(r))
         return JSONResponse(providers_out(), headers=NO_STORE)
 
-    async def o_key_test(r: Request, _who: Principal) -> Response:
-        env = r.path_params["env"]
+    async def run_key_test(env: str) -> dict[str, Any]:
+        """The vendor test behind both "Test" and the test after a save; stores the result."""
         provider = provider_by_env(env)
         key = platform.platform_key(store, env)
         if not key:
@@ -207,9 +232,11 @@ def make_routes(
         except httpx.HTTPError as e:
             ok, detail = False, f"{provider.name} unreachable ({type(e).__name__})"
         platform.record_key_test(store, env, ok, detail)
-        return JSONResponse(
-            {**providers_out(), "result": {"ok": ok, "detail": detail}}, headers=NO_STORE
-        )
+        return {"ok": ok, "detail": detail}
+
+    async def o_key_test(r: Request, _who: Principal) -> Response:
+        result = await run_key_test(r.path_params["env"])
+        return JSONResponse({**providers_out(), "result": result}, headers=NO_STORE)
 
     # --- model routing ---------------------------------------------------------------------------
     async def o_route_put(r: Request, who: Principal) -> Response:

@@ -82,7 +82,7 @@ def test_platform_key_add_test_replace_remove_and_never_returned(
     assert r.json()["result"] == {"ok": True, "detail": "3 models available"}
     assert _provider(r.json(), "groq")["test"]["ok"] is True
     r = o.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ + "bad"}, headers=H)
-    assert _provider(r.json(), "groq")["test"] is None  # a replaced key needs a new test
+    assert _provider(r.json(), "groq")["test"]["ok"] is False  # saving re-tests the new key
     r = o.post("/api/owner/keys/GROQ_API_KEY/test", json={}, headers=H)
     assert r.json()["result"]["ok"] is False
     everything = r.text + o.get("/api/owner/providers").text + o.get("/api/owner/audit").text
@@ -631,3 +631,46 @@ def test_seed_model_toggle_disables_it_everywhere(
         ).status_code
         == 404
     )
+
+
+def test_saving_a_key_tests_it_and_a_failed_test_keeps_the_key(
+    tested: TestClient, store: CloudStore
+) -> None:
+    o = _owner(tested, store)
+    r = o.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ}, headers=H)
+    assert r.json()["result"] == {"ok": True, "detail": "3 models available"}
+    groq = _provider(r.json(), "groq")
+    assert groq["test"]["ok"] is True
+    assert groq["test"]["method"] == "Listed 3 models"
+    assert groq["test"]["verified"] is True
+    assert groq["test"]["at"] > 0
+    r = o.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ + "bad"}, headers=H)
+    assert r.json()["result"]["ok"] is False
+    groq = _provider(r.json(), "groq")
+    assert groq["key_set"] is True  # save and test are separate: a failed test never un-saves
+    assert groq["test"]["ok"] is False
+    assert groq["test"]["method"] is None
+    assert GROQ not in r.text
+
+
+def test_token_vendor_reports_its_method_and_deepgram_is_not_verified(
+    tested: TestClient, store: CloudStore
+) -> None:
+    o = _owner(tested, store)
+    r = o.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": "a" * 32}, headers=H)
+    aai = _provider(r.json(), "assemblyai")
+    assert aai["test"]["method"] == "Vendor issued a streaming token"
+    assert aai["test"]["verified"] is True
+    r = o.put("/api/owner/keys/DEEPGRAM_API_KEY", json={"value": "d" * 32}, headers=H)
+    dg = _provider(r.json(), "deepgram")
+    assert dg["key_set"] is True
+    assert dg["test"]["verified"] is False
+    assert dg["test"]["method"] == "This vendor has no test \u2014 key saved, not verified"
+
+
+def test_providers_state_the_rotate_retirement_window(
+    tested: TestClient, store: CloudStore
+) -> None:
+    o = _owner(tested, store)
+    body = o.get("/api/owner/providers").json()
+    assert body["rotate_window_min"] == platform.ROTATE_WINDOW_MS // 60_000
