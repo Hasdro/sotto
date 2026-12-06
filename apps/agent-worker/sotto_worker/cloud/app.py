@@ -2364,6 +2364,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         q = qp.get("q") or ""
         action = qp.get("action") or ""
         hide_noise = qp.get("hide_noise") == "1"
+        exact = qp.get("exact") == "1"
         try:
             limit = max(1, min(int(qp.get("limit", "50")), 200))
             offset = max(0, int(qp.get("offset", "0")))
@@ -2375,18 +2376,27 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             offset=offset,
             q=q,
             action=action,
+            exact=exact,
             hide_noise=hide_noise,
         )
         total = store.owner_audit_count(
             company_id=company_id,
             q=q,
             action=action,
+            exact=exact,
             hide_noise=hide_noise,
+        )
+        hidden = store.owner_audit_hidden_count(
+            company_id=company_id, q=q, action=action, exact=exact
         )
         return JSONResponse(
             {
                 "items": items,
                 "total": total,
+                "hidden": hidden,
+                "total_all": total if not hide_noise else total + hidden,
+                "actions": store.owner_audit_actions(),
+                "hidden_actions": list(store.AUDIT_NOISE_ACTIONS),
                 "limit": limit,
                 "offset": offset,
                 "has_more": offset + len(items) < total,

@@ -317,8 +317,8 @@
       <div class="toolbar">
         <label class="ss-search search-pill"><input id="auditSearch" type="search" placeholder="Search actor, action, detail" aria-label="Search audit log"></label>
         <select id="auditCompany" aria-label="Filter by company"><option value="">All companies</option></select>
-        <input id="auditAction" type="text" placeholder="Action prefix (e.g. owner.)" aria-label="Filter by action">
-        <label><input id="auditHideNoise" type="checkbox" checked> Hide key delivery &amp; Zoho reads</label>
+        <select id="auditAction" aria-label="Filter by action"><option value="">All actions</option></select>
+        <label><input id="auditHideNoise" type="checkbox" checked> <span id="auditHideLabel">Hide key deliveries &amp; Zoho reads (keys.delivered, zoho.read, zoho.read.*)</span></label>
       </div>
       <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Audit log table"><table id="audit">

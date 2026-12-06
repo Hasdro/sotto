@@ -2871,6 +2871,39 @@ class CloudStore:
         rows = self._q(sql, (who.company, limit))
         return [dict(r) for r in rows]
 
+    # The one list the "hide noise" filter, its toggle label and the tests share. Keep it in step
+    # with the SQL in owner_audit / owner_audit_count / owner_audit_hidden_count.
+    AUDIT_NOISE_ACTIONS = ("keys.delivered", "zoho.read", "zoho.read.*")
+
+    def owner_audit_actions(self) -> list[str]:
+        rows = self._q("SELECT DISTINCT action FROM audit ORDER BY action")
+        return [str(r["action"]) for r in rows]
+
+    def owner_audit_hidden_count(
+        self,
+        *,
+        company_id: str | None = None,
+        q: str = "",
+        action: str = "",
+        exact: bool = False,
+    ) -> int:
+        """Rows the noise filter hides, given the other filters."""
+        act_pat = (action.strip() + ("" if exact else "%")) if action.strip() else None
+        q_pat = f"%{q.strip()}%" if q.strip() else None
+        rows = self._q(
+            "SELECT COUNT(*) AS n FROM audit a"
+            " LEFT JOIN users u ON u.id = a.actor_id"
+            " LEFT JOIN companies c ON c.id = a.company_id"
+            " WHERE (? IS NULL OR a.company_id = ?)"
+            " AND (? IS NULL OR a.action LIKE ?)"
+            " AND (a.action IN ('keys.delivered', 'zoho.read')"
+            "   OR a.action LIKE 'zoho.read.%')"
+            " AND (? IS NULL OR a.action LIKE ? OR a.detail LIKE ?"
+            "   OR COALESCE(u.email, '') LIKE ? OR COALESCE(c.name, '') LIKE ?)",
+            (company_id, company_id, act_pat, act_pat, q_pat, q_pat, q_pat, q_pat, q_pat),
+        )
+        return int(rows[0]["n"])
+
     def owner_audit(
         self,
         company_id: str | None = None,
@@ -2879,9 +2912,10 @@ class CloudStore:
         offset: int = 0,
         q: str = "",
         action: str = "",
+        exact: bool = False,
         hide_noise: bool = False,
     ) -> list[dict[str, Any]]:
-        act_pat = f"{action.strip()}%" if action.strip() else None
+        act_pat = (action.strip() + ("" if exact else "%")) if action.strip() else None
         q_pat = f"%{q.strip()}%" if q.strip() else None
         rows = self._q(
             "SELECT a.*, u.email AS actor, c.name AS company FROM audit a"
@@ -2917,9 +2951,10 @@ class CloudStore:
         company_id: str | None = None,
         q: str = "",
         action: str = "",
+        exact: bool = False,
         hide_noise: bool = False,
     ) -> int:
-        act_pat = f"{action.strip()}%" if action.strip() else None
+        act_pat = (action.strip() + ("" if exact else "%")) if action.strip() else None
         q_pat = f"%{q.strip()}%" if q.strip() else None
         rows = self._q(
             "SELECT COUNT(*) AS n FROM audit a"
