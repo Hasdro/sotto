@@ -1,4 +1,4 @@
-// Owner console UI controller for Call Logs to GitHub (L3, L4, D-095)
+// Owner console UI controller for Call Logs to GitHub (L3, L4)
 (() => {
   const statusEl = document.getElementById("logs-repo-status");
   const listEl = document.getElementById("logs-company-list");
@@ -101,8 +101,15 @@
         });
         return h("div", { class: "row" }, h("span", {}, c.name), h("label", {}, cb, " Enabled"));
       });
+      const head = h(
+        "div",
+        { role: "row", class: "note" },
+        ...["Company", "Enabled"].map((t) =>
+          h("strong", { role: "columnheader", class: "note" }, t, " "),
+        ),
+      );
       listEl.replaceChildren(
-        ...(rows.length ? rows : [h("p", { class: "note" }, "No companies yet.")]),
+        ...(rows.length ? [head, ...rows] : [h("p", { class: "note" }, "No companies yet.")]),
       );
 
       if (override)
