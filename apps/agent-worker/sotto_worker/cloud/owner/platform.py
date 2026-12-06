@@ -29,6 +29,8 @@ from typing import TYPE_CHECKING, Any
 from sotto_worker.cloud import features
 from sotto_worker.cloud.bootstrap.store import SCHEMA as BOOTSTRAP_SCHEMA
 from sotto_worker.cloud.metering.store import SCHEMA as METERING_SCHEMA
+from sotto_worker.cloud.repositories.keys import BYO
+from sotto_worker.cloud.repositories.keys import key_vault as _key_vault
 from sotto_worker.cloud.routing.store import SCHEMA as ROUTING_SCHEMA
 from sotto_worker.cloud.store import (
     _INTELLIGENCE_DEFAULTS,
@@ -207,7 +209,6 @@ CREATE TABLE IF NOT EXISTS platform_settings (
 # (in place: CREATE TABLE IF NOT EXISTS keeps every existing row).
 SCHEMA = ";\n".join((SCHEMA, ROUTING_SCHEMA, METERING_SCHEMA, BOOTSTRAP_SCHEMA)) + ";\n"
 
-BYO = "byo_providers"  # the entitlement's id in 403 bodies and the feature map (not a catalog id)
 LIVE_STAGES = ("trigger", "suggest", "suggest_backup")
 R1_P95_MS = 1500
 # ZC-06 circuit: this many failures from at least two companies within the window demote the
@@ -233,13 +234,11 @@ def _owner(who: Principal) -> None:
 
 # --- BYO entitlement -----------------------------------------------------------------------------
 def byo_on(store: CloudStore, company_id: str) -> bool:
-    return bool(store._q("SELECT 1 FROM company_byo WHERE company_id = ?", (company_id,)))
+    return store.repos.keys.byo_on(company_id)
 
 
 def byo_state(store: CloudStore, company_id: str | None) -> features.Effective:
-    if company_id is not None and byo_on(store, company_id):
-        return features.Effective("available")
-    return features.Effective("off_by_platform")
+    return store.repos.keys.byo_state(company_id)
 
 
 def require_byo(store: CloudStore, who: Principal) -> None:
@@ -268,14 +267,8 @@ def set_byo(store: CloudStore, owner: Principal, company_id: str, on: object, *,
 
 
 def pending_signup(store: CloudStore, company_id: str) -> bool:
-    """A self-signup company the owner has not approved yet: it can sign in and look around,
-    but gets none of AGN's paid keys (security review H1: a throwaway sign-up must not be a way
-    to read AGN's vendor keys off a device). Per-tenant sub-keys replace this in ZC-12."""
-    return bool(
-        store._q(
-            "SELECT 1 FROM signups WHERE company_id = ? AND approved_at IS NULL", (company_id,)
-        )
-    )
+    """A self-signup company the owner has not approved yet (security review H1)."""
+    return store.repos.keys.pending_signup(company_id)
 
 
 def approve_signup(store: CloudStore, owner: Principal, signup_id: str, *, ip: str) -> None:
@@ -291,8 +284,6 @@ def approve_signup(store: CloudStore, owner: Principal, signup_id: str, *, ip: s
 
 
 # --- platform keys -------------------------------------------------------------------------------
-def _key_vault(key_env: str) -> str:
-    return f"platform-key:{key_env}"
 
 
 def set_key(store: CloudStore, owner: Principal, key_env: str, value: str, *, ip: str) -> None:
@@ -341,14 +332,7 @@ def rotate_key(
 
 def purge_retired(store: CloudStore, t: int | None = None) -> list[str]:
     """Deletes retiring keys past their window; the names, for the log."""
-    t = now_ms() if t is None else t
-    rows = store._q("SELECT key_env FROM platform_keys_retiring WHERE retire_at <= ?", (t,))
-    if rows:
-        with store._tx() as db:
-            db.execute("DELETE FROM platform_keys_retiring WHERE retire_at <= ?", (t,))
-            for r in rows:
-                store.audit(db, "owner.key.retired", str(r["key_env"]))
-    return [str(r["key_env"]) for r in rows]
+    return store.repos.keys.purge_retired(t)
 
 
 def retiring_key(store: CloudStore, key_env: str, t: int | None = None) -> str | None:
@@ -376,49 +360,16 @@ def delete_key(store: CloudStore, owner: Principal, key_env: str, *, ip: str) ->
 
 def platform_key(store: CloudStore, key_env: str) -> str | None:
     """One platform key, for server-side use (a test, a short-lived STT token) or a call bundle."""
-    rows = store._q("SELECT ciphertext FROM platform_keys WHERE key_env = ?", (key_env,))
-    if not rows:
-        return None
-    try:
-        return store._vault.decrypt(_key_vault(key_env), rows[0]["ciphertext"])
-    except VaultError:
-        return None
+    return store.repos.keys.platform_key(key_env)
 
 
 def platform_keys(store: CloudStore, names: Iterable[str] | None = None) -> dict[str, str]:
-    wanted = None if names is None else set(names)
-    out: dict[str, str] = {}
-    for r in store._q("SELECT key_env FROM platform_keys"):
-        env = str(r["key_env"])
-        if wanted is not None and env not in wanted:
-            continue
-        value = platform_key(store, env)
-        if value:
-            out[env] = value
-    return out
+    return store.repos.keys.platform_keys(names)
 
 
 def platform_key_status(store: CloudStore) -> dict[str, dict[str, Any]]:
     """Status only (set, when, last test, rotation window): never a key, not even a part."""
-    purge_retired(store)
-    retiring = {
-        str(r["key_env"]): {"rotated_at": int(r["rotated_at"]), "retire_at": int(r["retire_at"])}
-        for r in store._q("SELECT key_env, rotated_at, retire_at FROM platform_keys_retiring")
-    }
-    return {
-        str(r["key_env"]): {
-            "updated_at": int(r["updated_at"]),
-            "test": None
-            if r["tested_at"] is None
-            else {
-                "ok": bool(r["test_ok"]),
-                "at": int(r["tested_at"]),
-                "detail": str(r["test_detail"] or ""),
-            },
-            "retiring": retiring.get(str(r["key_env"])),
-        }
-        for r in store._q("SELECT * FROM platform_keys")
-    }
+    return store.repos.keys.platform_key_status()
 
 
 def record_key_test(store: CloudStore, key_env: str, ok: bool, detail: str) -> None:
@@ -1902,15 +1853,7 @@ def delete_dc_client(store: CloudStore, owner: Principal, dc: str, *, ip: str) -
 
 def dc_clients(store: CloudStore) -> dict[str, dict[str, str]]:
     """{dc: {client_id, client_secret}}: server-side only."""
-    out: dict[str, dict[str, str]] = {}
-    for r in store._q("SELECT dc, ciphertext FROM zoho_dc_clients"):
-        try:
-            out[str(r["dc"])] = json.loads(
-                store._vault.decrypt(f"zoho-dc-client:{r['dc']}", r["ciphertext"])
-            )
-        except VaultError:
-            continue
-    return out
+    return store.repos.zoho.dc_clients()
 
 
 def zoho_status(store: CloudStore) -> dict[str, Any]:

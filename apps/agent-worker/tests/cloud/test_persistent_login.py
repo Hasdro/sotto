@@ -11,7 +11,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sotto_worker.cloud import auth
-from sotto_worker.cloud import store as store_module
+from sotto_worker.cloud import db as store_module
 from sotto_worker.cloud.store import CloudStore
 from tests.cloud.conftest import ORIGIN, PASSWORD, SignUp
 

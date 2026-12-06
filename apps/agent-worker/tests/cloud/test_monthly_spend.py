@@ -186,18 +186,18 @@ def test_record_llm_usage_and_report_usage_update_spend_in_same_tx(
     who = _admin_principal(store, s)
     m = Metering(store, seed)
     t_now = _utc_ms(2026, 12, 10, 12, 0)
-    monkeypatch.setattr("sotto_worker.cloud.store.now_ms", lambda: t_now)
+    monkeypatch.setattr("sotto_worker.cloud.db.now_ms", lambda: t_now)
     monkeypatch.setattr(metering_store, "now_ms", lambda: t_now)
 
     tx_count = 0
-    orig_tx = store._tx
+    orig_tx = store.database._tx
 
     def counting_tx() -> Any:
         nonlocal tx_count
         tx_count += 1
         return orig_tx()
 
-    monkeypatch.setattr(store, "_tx", counting_tx)
+    monkeypatch.setattr(store.database, "_tx", counting_tx)
 
     llm_cost = m.record_llm_usage(
         cid,
@@ -321,7 +321,7 @@ def test_incremental_spend_matches_full_recompute_mixed_sequence_byo_and_month_b
     m2_start = _utc_ms(2026, 12, 1, 0, 0, 0)  # 2026-12
     m2_mid = _utc_ms(2026, 12, 5, 14, 30, 0)
     clock = m2_mid
-    monkeypatch.setattr("sotto_worker.cloud.store.now_ms", lambda: clock)
+    monkeypatch.setattr("sotto_worker.cloud.db.now_ms", lambda: clock)
     monkeypatch.setattr(metering_store, "now_ms", lambda: clock)
 
     m = Metering(store, seed)
@@ -511,7 +511,7 @@ def test_deleting_cache_row_and_recompute_month_restores_it(
     uid = str(s["user"]["id"])
     who = _admin_principal(store, s)
     ts = _utc_ms(2026, 12, 8, 9, 0)
-    monkeypatch.setattr("sotto_worker.cloud.store.now_ms", lambda: ts)
+    monkeypatch.setattr("sotto_worker.cloud.db.now_ms", lambda: ts)
     monkeypatch.setattr(metering_store, "now_ms", lambda: ts)
 
     m = Metering(store, seed)
