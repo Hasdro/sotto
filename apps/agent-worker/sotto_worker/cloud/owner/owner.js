@@ -1033,54 +1033,6 @@ async function setEntitled(c, feature, box) {
 // --- audit and account ---------------------------------------------------------------------
 let auditOffset = 0;
 const AUDIT_LIMIT = 50;
-const EPOCH_MS = /\b[1-4]\d{12}\b/g;
-function humaneEpochs(text) {
-  return text.replace(EPOCH_MS, (m) => fmtDateTime(Number(m)));
-}
-function maskIp(ip) {
-  if (!ip) return "";
-  if (ip.includes(":")) {
-    const groups = ip.split(":");
-    return groups.length > 4 ? `${groups.slice(0, 4).join(":")}:xxxx:xxxx:xxxx:xxxx` : ip;
-  }
-  const parts = ip.split(".");
-  return parts.length === 4 ? `${parts.slice(0, 3).join(".")}.xxx` : ip;
-}
-function auditIpCell(ip) {
-  if (!ip) return h("td", {}, "—");
-  const btn = h(
-    "button",
-    { type: "button", class: "ip-mask", title: "Click to reveal the full address" },
-    maskIp(ip),
-  );
-  let shown = false;
-  btn.addEventListener("click", () => {
-    shown = !shown;
-    btn.textContent = shown ? ip : maskIp(ip);
-    btn.title = shown ? "Click to mask the address" : "Click to reveal the full address";
-  });
-  return h("td", {}, btn);
-}
-function auditDetailCell(detail) {
-  const text = String(detail || "").trim();
-  if (!text) return h("td", {}, "—");
-  if (
-    (text.startsWith("{") && text.endsWith("}")) ||
-    (text.startsWith("[") && text.endsWith("]"))
-  ) {
-    try {
-      const pretty = humaneEpochs(JSON.stringify(JSON.parse(text), null, 2));
-      return h("td", {}, h("details", {}, h("summary", {}, "JSON details"), h("pre", {}, pretty)));
-    } catch {
-      /* fall through to plain text */
-    }
-  }
-  return h("td", {}, humaneEpochs(text));
-}
-function auditHideLabel(hiddenActions) {
-  const names = (hiddenActions || []).join(", ");
-  return names ? `Hide key deliveries & Zoho reads (${names})` : "Hide key deliveries & Zoho reads";
-}
 function fillAuditActions(actions) {
   const sel = $("#auditAction");
   if (!sel) return;
@@ -1121,7 +1073,7 @@ async function loadAudit(resetOffset = true) {
   const items = data.items || [];
   fillAuditActions(data.actions);
   const hideLabel = $("#auditHideLabel");
-  if (hideLabel) hideLabel.textContent = auditHideLabel(data.hidden_actions);
+  if (hideLabel) hideLabel.textContent = window.AuditView.hideLabel(data.hidden_actions);
   $("#audit tbody").replaceChildren(
     ...(items.length
       ? items.map((a) =>
@@ -1132,8 +1084,8 @@ async function loadAudit(resetOffset = true) {
             h("td", {}, a.company || "—"),
             h("td", {}, a.actor || "—"),
             h("td", {}, a.action),
-            auditDetailCell(a.detail),
-            auditIpCell(a.ip),
+            window.AuditView.detailCell(h, a.detail, fmtDateTime),
+            window.AuditView.ipCell(h, a.ip),
           ),
         )
       : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, "Nothing logged yet."))]),
@@ -1680,3 +1632,5 @@ $("#tourDialog").addEventListener("close", () => {
 });
 
 start();
+
+window.OwnerPlans.fillPlanSelect($("#nPlan"));

@@ -6,17 +6,6 @@ const DAY = 86400000;
 const id = new URLSearchParams(location.search).get("id");
 let c = null;
 
-// One plan list for this page, ordered by size (seats, then minutes). Same figures as PLANS in
-// cloud/store.py; tests/cloud/test_owner_company_page.py fails if the two drift apart.
-const COMPANY_PLANS = [
-  { id: "trial", seats: 3, minutes: 300 },
-  { id: "starter", seats: 3, minutes: 2000 },
-  { id: "growth", seats: 10, minutes: 5000 },
-  { id: "team", seats: 20, minutes: 10000 },
-  { id: "custom", seats: 50, minutes: 50000 },
-  { id: "scale", seats: 100, minutes: 20000 },
-];
-
 // Round 3 (D-092): tile state. Each integration/model status is "ok" | "warn" | "bad" | null
 // (null = not known yet). renderTiles() rebuilds the tile grid from c + tileState.
 const tileState = {
@@ -440,17 +429,8 @@ function renderStats() {
 }
 
 function renderPlan() {
-  const plan = h(
-    "select",
-    { id: "fPlan" },
-    COMPANY_PLANS.map((p) =>
-      h(
-        "option",
-        { value: p.id, selected: p.id === c.plan },
-        `${p.id} · ${fmtNum(p.seats)} seats · ${fmtNum(p.minutes)} min`,
-      ),
-    ),
-  );
+  const plan = h("select", { id: "fPlan" });
+  window.OwnerPlans.fillPlanSelect(plan, c.plan);
   const seats = h("input", { id: "fSeats", type: "number", min: 1, value: c.seats });
   const mins = h("input", { id: "fMins", type: "number", min: 1, value: c.minutes_month });
   const extend = h("input", { id: "fExtend", type: "number", min: 0, max: 366, value: 0 });
