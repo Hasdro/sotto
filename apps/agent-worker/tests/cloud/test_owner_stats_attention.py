@@ -125,6 +125,9 @@ def test_owner_attention_queue_surfaces_and_clears_guardrails(
     assert by_id["live_stage_no_key"]["severity"] == "red"
     assert by_id["routing_job_off"]["severity"] == "amber"
     assert by_id["spend_cap_missing"]["severity"] == "amber"
+    cap_title = by_id["spend_cap_missing"]["title"]
+    assert "company(s)" not in cap_title
+    assert cap_title.startswith("1 company without") or " companies without" in cap_title
     assert by_id["bug_reports_new"]["severity"] == "amber"
     assert by_id["unanswered_questions"]["severity"] == "amber"
 

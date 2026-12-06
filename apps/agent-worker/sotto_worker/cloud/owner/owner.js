@@ -226,37 +226,62 @@ function speedTone(p95) {
   if (p95 <= 2500) return "warn";
   return "bad";
 }
+// SS-301: the queue is ordered by severity: P0 blocked revenue, P1 quality breach, P2 missing
+// guardrail. The server sends the items; the class of each id is decided here.
+const ATTENTION_SEVERITY = {
+  signup_webhook_missing: 0,
+  live_stage_no_key: 0,
+  speed_over_limit: 1,
+  bug_reports_new: 1,
+  unanswered_questions: 1,
+  spend_cap_alert: 1,
+  routing_job_off: 2,
+  spend_cap_missing: 2,
+};
+const SEVERITY_BUTTON = ["primary", "ghost sev-p1", "ghost sev-p2"];
 function renderAttention(data) {
   const el = $("#attention");
   if (!el) return;
-  const items = data?.items || [];
+  const items = (data?.items || [])
+    .map((item, i) => ({ item, i, sev: ATTENTION_SEVERITY[item.id] ?? 2 }))
+    .sort((a, b) => a.sev - b.sev || a.i - b.i);
   el.replaceChildren(
     items.length
       ? h(
-          "ul",
-          { class: "attention-list" },
-          items.map((item) =>
-            h(
-              "li",
-              { class: `attention-item ${item.severity === "red" ? "bad" : "warn"}` },
+          "div",
+          {},
+          h(
+            "p",
+            { id: "attentionOrder", class: "note" },
+            "Most urgent first: P0 blocked revenue, then P1 quality breach, then P2 missing guardrail.",
+          ),
+          h(
+            "ul",
+            { class: "attention-list" },
+            items.map(({ item, sev }) =>
               h(
-                "div",
-                { class: "attention-copy" },
+                "li",
+                { class: `attention-item ${item.severity === "red" ? "bad" : "warn"}` },
                 h(
-                  "span",
-                  { class: `status ${item.severity === "red" ? "bad" : "warn"}` },
-                  item.title,
+                  "div",
+                  { class: "attention-copy" },
+                  h(
+                    "span",
+                    { class: `status ${item.severity === "red" ? "bad" : "warn"}` },
+                    h("b", { class: `sev sev-p${sev}` }, `P${sev}`),
+                    ` ${item.title}`,
+                  ),
+                  h("span", { class: "meta" }, item.detail),
                 ),
-                h("span", { class: "meta" }, item.detail),
-              ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: item.severity === "red" ? "primary" : "ghost",
-                  onclick: () => item.view && show(item.view),
-                },
-                item.cta_label || "Open",
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: SEVERITY_BUTTON[sev],
+                    onclick: () => item.view && show(item.view),
+                  },
+                  item.cta_label || "Open",
+                ),
               ),
             ),
           ),
@@ -283,7 +308,6 @@ async function loadOverview() {
     s.p95_ms_30d === null ? "—" : `${fmtNum(s.p95_ms_30d)} ms`,
     `limit 1,500 ms${p95Calls}`,
     p95Tone,
-    () => show("routing"),
     "95th percentile of per-call p95 values, last 30 days",
   );
   k.replaceChildren(
@@ -301,18 +325,22 @@ async function loadOverview() {
     ),
     kpi(`Cards · ${monthLabel}`, s.month.cards, `${fmtNum(s.month.holding_lines)} holding lines`),
     speedTile,
-    kpi(`Unanswered questions · ${monthLabel}`, s.month.escalations, "calendar month, UTC"),
   );
   const stamp = $("#kpiStamp");
   if (stamp) {
     const at = s.computed_at || s.now;
     stamp.textContent = at
-      ? `Snapshot updated ${new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · 30-day chart total: ${fmtNum(s.calls_30d ?? 0)} calls`
+      ? `Snapshot updated ${new Date(at).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })} · 30-day chart total: ${fmtNum(s.calls_30d ?? 0)} calls`
       : "";
   }
   drawChart($("#chart"), s.daily, s.now);
   bars($("#statusBars"), s.by_status, { trial: "", active: "", expired: "warn", suspended: "bad" });
-  bars($("#platformBars"), s.platforms, {});
+  bars(
+    $("#platformBars"),
+    Object.fromEntries(Object.entries(s.platforms).map(([k, n]) => [platformName(k), n])),
+    {},
+  );
+  renderChartTable($("#chartTable"), s.daily, s.now);
   const tl = $("#trials");
   tl.replaceChildren(
     s.trials_ending.length
@@ -337,21 +365,14 @@ async function loadOverview() {
   );
 }
 let kpiHints = 0;
-function kpi(label, value, sub, tone = "", onclick = null, hint = "") {
+// SS-301: no card is clickable (only Companies has a list to drill into), so none looks it.
+function kpi(label, value, sub, tone = "", hint = "") {
   const hintId = hint ? `kpiHint${++kpiHints}` : "";
   return h(
     "div",
     {
-      class: `kpi${tone ? ` ${tone}` : ""}${onclick ? " clickable" : ""}`,
+      class: `kpi${tone ? ` ${tone}` : ""}`,
       ...(hint ? { title: hint, "aria-describedby": hintId } : {}),
-      ...(onclick
-        ? {
-            role: "button",
-            tabindex: 0,
-            onclick,
-            onkeydown: (e) => (e.key === "Enter" || e.key === " ") && onclick(),
-          }
-        : {}),
     },
     h("div", { class: "label" }, label),
     h("div", { class: "value" }, typeof value === "number" ? fmtNum(value) : value),
@@ -359,6 +380,55 @@ function kpi(label, value, sub, tone = "", onclick = null, hint = "") {
     hint ? h("span", { id: hintId, hidden: true }, hint) : null,
   );
 }
+const PLATFORM_NAMES = {
+  mac: "Mac",
+  windows: "Windows",
+  linux: "Linux",
+  web: "Web",
+  ios: "iPhone / iPad",
+  android: "Android",
+  extension: "Chrome extension",
+  unknown: "Unknown",
+};
+const platformName = (k) => PLATFORM_NAMES[k] || k;
+function renderChartTable(el, daily, now) {
+  const today = Math.floor(now / DAY);
+  const byDay = Object.fromEntries(daily.map((d) => [Math.floor(d.day / DAY), d]));
+  const rows = Array.from({ length: 30 }, (_, i) => today - 29 + i).map((d) =>
+    h(
+      "tr",
+      {},
+      h("th", { scope: "row" }, fmtDate(d * DAY)),
+      h("td", { class: "num" }, fmtNum(byDay[d]?.calls || 0)),
+      h("td", { class: "num" }, fmtNum(byDay[d]?.minutes || 0)),
+    ),
+  );
+  el.replaceChildren(
+    h(
+      "table",
+      {},
+      h("caption", { class: "sr-only" }, "Calls and minutes per day, last 30 days"),
+      h(
+        "thead",
+        {},
+        h(
+          "tr",
+          {},
+          h("th", { scope: "col" }, "Day"),
+          h("th", { scope: "col", class: "num" }, "Calls"),
+          h("th", { scope: "col", class: "num" }, "Minutes"),
+        ),
+      ),
+      h("tbody", {}, rows),
+    ),
+  );
+}
+$("#chartToggle")?.addEventListener("click", (e) => {
+  const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+  e.currentTarget.textContent = open ? "Hide data table" : "Show data table";
+  $("#chartTable").hidden = !open;
+});
 function bars(el, counts, tone) {
   const entries = Object.entries(counts);
   const max = Math.max(1, ...entries.map(([, n]) => n));
@@ -454,14 +524,47 @@ async function loadCompanies() {
 }
 $("#search").addEventListener("input", renderCompanies);
 $("#statusFilter").addEventListener("change", renderCompanies);
+// SS-302: filter options carry counts (within the current search); two empty states.
+const STATUS_LABELS = {
+  "": "All statuses",
+  trial: "Trial",
+  active: "Active",
+  expired: "Expired",
+  suspended: "Suspended",
+};
 function renderCompanies() {
-  const q = $("#search").value.trim().toLowerCase();
+  const raw = $("#search").value.trim();
+  const q = raw.toLowerCase();
   const st = $("#statusFilter").value;
-  const rows = companies.filter(
-    (c) =>
-      (!st || c.status === st) &&
-      (!q || c.name.toLowerCase().includes(q) || (c.admin_email || "").includes(q)),
+  const matchesQuery = companies.filter(
+    (c) => !q || c.name.toLowerCase().includes(q) || (c.admin_email || "").includes(q),
   );
+  for (const o of $("#statusFilter").options) {
+    const n = matchesQuery.filter((c) => !o.value || c.status === o.value).length;
+    o.textContent = `${STATUS_LABELS[o.value] ?? o.value} (${n})`;
+  }
+  const rows = matchesQuery.filter((c) => !st || c.status === st);
+  const clearSearch = () => {
+    $("#search").value = "";
+    renderCompanies();
+  };
+  const clearFilter = () => {
+    $("#statusFilter").value = "";
+    renderCompanies();
+  };
+  const emptyCell = () => {
+    if (!companies.length)
+      return "No companies yet. Companies appear when someone signs up in the app, or press New company.";
+    if (raw && !matchesQuery.length)
+      return [
+        `No company matches '${raw}'. `,
+        h("button", { type: "button", class: "ghost", onclick: clearSearch }, "Clear search"),
+      ];
+    return [
+      `No companies with status ${STATUS_LABELS[st] ?? st}. `,
+      h("button", { type: "button", class: "ghost", onclick: clearFilter }, "Clear filter"),
+    ];
+  };
   $("#companies tbody").replaceChildren(
     ...(rows.length
       ? rows.map((c) => {
@@ -472,10 +575,15 @@ function renderCompanies() {
             "tr",
             {
               tabindex: 0,
-              onclick: () => openCompany(c.id),
+              onclick: (e) => !e.target.closest("a") && openCompany(c.id),
               onkeydown: (e) => e.key === "Enter" && openCompany(c.id),
             },
-            h("td", {}, h("b", {}, c.name), h("span", { class: "meta" }, c.admin_email || "")),
+            h(
+              "td",
+              {},
+              h("b", {}, h("a", { href: companyHref(c.id) }, c.name)),
+              h("span", { class: "meta" }, c.admin_email || ""),
+            ),
             h(
               "td",
               {},
@@ -512,26 +620,16 @@ function renderCompanies() {
             h("td", {}, fmtWhen(c.last_active)),
           );
         })
-      : [
-          h(
-            "tr",
-            {},
-            h(
-              "td",
-              { colspan: 7, class: "empty" },
-              companies.length
-                ? "No company matches."
-                : "No companies yet. Companies appear when someone signs up in the app, or press New company.",
-            ),
-          ),
-        ]),
+      : [h("tr", {}, h("td", { colspan: 7, class: "empty" }, emptyCell()))]),
   );
 }
 
-// Round 2 (D-078): a company opens as its own page, in a new tab, where the vendor does
-// Gallabox, email per user and the other per-company work. Same origin, same sign-in.
+// Round 2 (D-078): a company opens as its own page, where the vendor does Gallabox, email
+// per user and the other per-company work. Same origin, same sign-in. SS-302: same tab, so a
+// second click never piles up tabs; Back returns to the console view (#v-companies).
+const companyHref = (id) => `/owner/company.html?id=${encodeURIComponent(id)}`;
 function openCompany(id) {
-  window.open(`/owner/company.html?id=${encodeURIComponent(id)}`, "_blank", "noopener");
+  location.assign(companyHref(id));
 }
 
 function showSecret(title, value) {
@@ -758,19 +856,24 @@ let featuresData = null;
 async function loadFeatures() {
   renderFeatures(await api("/api/owner/features"));
 }
+// SS-305: one feature order and grouping for the kill switches and the entitlements.
+const FEATURE_GROUPS = [
+  "Live call",
+  "After-call & Coaching",
+  "CRM & Messaging",
+  "Admin & Platform",
+  "Other",
+];
+function groupedFeatures(features) {
+  return FEATURE_GROUPS.map((group) => ({
+    group,
+    items: features.filter((f) => featureMeta(f.id).group === group),
+  })).filter((g) => g.items.length);
+}
 function renderFeatures(data) {
   featuresData = data;
-  const groups = [
-    "Live call",
-    "After-call & Coaching",
-    "CRM & Messaging",
-    "Admin & Platform",
-    "Other",
-  ];
   const killRows = [];
-  for (const grp of groups) {
-    const items = data.features.filter((f) => featureMeta(f.id).group === grp);
-    if (!items.length) continue;
+  for (const { group: grp, items } of groupedFeatures(data.features)) {
     killRows.push(h("tr", { class: "group-row" }, h("th", { colspan: 3, scope: "colgroup" }, grp)));
     for (const f of items) {
       const meta = featureMeta(f.id);
@@ -830,17 +933,16 @@ function renderMatrixForCompany() {
       "tr",
       {},
       h("th", { scope: "col" }, "Feature"),
-      h("th", { scope: "col" }, "Group"),
       h("th", { scope: "col", class: "center" }, "Entitled"),
     ),
   );
   if (!company) {
     $("#matrix tbody").replaceChildren(
-      h("tr", {}, h("td", { colspan: 3, class: "empty" }, "No companies yet.")),
+      h("tr", {}, h("td", { colspan: 2, class: "empty" }, "No companies yet.")),
     );
     return;
   }
-  const filtered = data.features.filter((f) => {
+  const matches = (f) => {
     if (!q) return true;
     const m = featureMeta(f.id);
     return (
@@ -848,29 +950,37 @@ function renderMatrixForCompany() {
       m.group.toLowerCase().includes(q) ||
       f.id.toLowerCase().includes(q)
     );
-  });
+  };
+  const rows = [];
+  for (const { group, items } of groupedFeatures(data.features)) {
+    const shown = items.filter(matches);
+    if (!shown.length) continue;
+    rows.push(h("tr", { class: "group-row" }, h("th", { colspan: 2, scope: "colgroup" }, group)));
+    for (const f of shown) {
+      const m = featureMeta(f.id);
+      rows.push(
+        h(
+          "tr",
+          {},
+          h("th", { scope: "row" }, m.name, m.desc ? h("span", { class: "meta" }, m.desc) : null),
+          h(
+            "td",
+            { class: "center" },
+            h("input", {
+              type: "checkbox",
+              checked: company.entitled[f.id],
+              "aria-label": `${m.name} for ${company.name}`,
+              onchange: (e) => setEntitled(company, f.id, e.target),
+            }),
+          ),
+        ),
+      );
+    }
+  }
   $("#matrix tbody").replaceChildren(
-    ...(filtered.length
-      ? filtered.map((f) => {
-          const m = featureMeta(f.id);
-          return h(
-            "tr",
-            {},
-            h("th", { scope: "row" }, m.name, m.desc ? h("span", { class: "meta" }, m.desc) : null),
-            h("td", {}, m.group),
-            h(
-              "td",
-              { class: "center" },
-              h("input", {
-                type: "checkbox",
-                checked: company.entitled[f.id],
-                "aria-label": `${m.name} for ${company.name}`,
-                onchange: (e) => setEntitled(company, f.id, e.target),
-              }),
-            ),
-          );
-        })
-      : [h("tr", {}, h("td", { colspan: 3, class: "empty" }, "No matching features."))]),
+    ...(rows.length
+      ? rows
+      : [h("tr", {}, h("td", { colspan: 2, class: "empty" }, "No matching features."))]),
   );
 }
 $("#matrixCompany")?.addEventListener("change", renderMatrixForCompany);
@@ -884,8 +994,17 @@ function confirmKill(f) {
     requireText: f.id,
   });
 }
+function confirmRestore(f) {
+  return confirmAction({
+    title: `Turn ${featureName(f.id)} back on for everyone?`,
+    body: `${featureName(f.id)} starts working again for every company that is entitled to it.`,
+    blast: "Affects: every company · apps follow within 10 minutes.",
+    confirmLabel: "Turn back on",
+  });
+}
 async function setKill(f, killed) {
-  if (killed && !(await confirmKill(f))) return;
+  const ok = killed ? await confirmKill(f) : await confirmRestore(f);
+  if (!ok) return;
   try {
     renderFeatures(
       await api(`/api/owner/features/${f.id}/kill`, { method: "PUT", body: { killed } }),
@@ -1069,7 +1188,18 @@ $("#pwForm").addEventListener("submit", async (e) => {
 });
 
 // --- Zoho platform client (D-031): write-only; the server never sends the ID or secret back ---
+// SS-307: a write-only field never shows its value; a chip says it is saved and when. Dates
+// keep the account page's existing format until SS-402 unifies them.
+const savedOn = (t) => new Date(t).toLocaleString();
+function setSavedChips(c, ids) {
+  for (const id of ids) {
+    const chip = $(`#${id}`);
+    chip.textContent = c.configured ? `Saved · ${savedOn(c.updated_at)}` : "";
+    chip.hidden = !c.configured;
+  }
+}
 function zohoState(c) {
+  setSavedChips(c, ["zohoIdChip", "zohoSecretChip"]);
   $("#zohoState").textContent = c.configured
     ? `Saved (${c.dc}) on ${new Date(c.updated_at).toLocaleString()}. Paste new values to replace it.`
     : "No platform client yet.";
@@ -1111,10 +1241,10 @@ $("#zohoForm").addEventListener("submit", async (e) => {
 $("#zohoRemove").addEventListener("click", async () => {
   if (
     !(await confirmAction({
-      title: "Remove platform Zoho client?",
+      title: "Remove Zoho client?",
       body: "Companies using the platform Zoho client will need to reconnect once a new client is saved.",
       blast: "Affects: every company without its own Zoho override.",
-      confirmLabel: "Remove client",
+      confirmLabel: "Remove Zoho client",
     }))
   )
     return;
@@ -1128,6 +1258,7 @@ $("#zohoRemove").addEventListener("click", async () => {
 
 // --- platform SMTP (D-039): write-only; the server never sends the username or password back --
 function smtpState(c) {
+  setSavedChips(c, ["smtpUserChip", "smtpPassChip"]);
   $("#smtpState").textContent = c.configured
     ? `Saved: ${c.host}:${c.port}, from ${c.from_name} <${c.from_address}>, on ${new Date(c.updated_at).toLocaleString()}.`
     : "No platform mailbox yet.";
@@ -1199,10 +1330,10 @@ $("#smtpTest").addEventListener("click", async () => {
 $("#smtpRemove").addEventListener("click", async () => {
   if (
     !(await confirmAction({
-      title: "Remove platform mailbox?",
+      title: "Remove SMTP mailbox?",
       body: "Organisations without their own SMTP mailbox will not be able to send email, and welcome/OTP emails will stop.",
       blast: "Affects: platform invites, OTPs, and companies without their own mailbox.",
-      confirmLabel: "Remove mailbox",
+      confirmLabel: "Remove SMTP mailbox",
     }))
   )
     return;
@@ -1216,6 +1347,7 @@ $("#smtpRemove").addEventListener("click", async () => {
 
 // --- GitHub issues (D-085): write-only token; the server never sends it back ----------------
 function githubState(c) {
+  setSavedChips(c, ["githubTokenChip"]);
   window.ReportIssue.setReady(c);
   $("#githubState").textContent = c.configured
     ? `Saved · repo ${c.repo} · on ${new Date(c.updated_at).toLocaleString()}. Paste a new token to replace it.`
@@ -1262,10 +1394,10 @@ $("#githubTest").addEventListener("click", async () => {
 $("#githubRemove").addEventListener("click", async () => {
   if (
     !(await confirmAction({
-      title: "Remove GitHub repo and token?",
+      title: "Remove GitHub connection?",
       body: "Issue reporting from the console and bug-report submission to GitHub will stop working.",
       blast: "Affects: owner console issue reporting and bug-report triage.",
-      confirmLabel: "Remove GitHub config",
+      confirmLabel: "Remove GitHub connection",
     }))
   )
     return;

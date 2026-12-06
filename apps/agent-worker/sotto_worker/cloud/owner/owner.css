@@ -1452,3 +1452,28 @@ ul.plain li label {
   cursor: pointer;
   text-decoration: underline dotted;
 }
+
+/* SS-301: severity labels and one button style per severity. */
+.sev {
+  font-variant-numeric: tabular-nums;
+}
+button.sev-p1 {
+  border-color: var(--ss-notice-border);
+}
+button.sev-p2 {
+  border-style: dashed;
+}
+
+/* SS-307: "Saved" chips beside write-only fields; the vault description under each heading. */
+.saved-chip {
+  display: inline-block;
+  margin-inline-start: var(--ss-space-xs);
+  padding: 0 var(--ss-space-sm);
+  border-radius: var(--ss-radius-lg);
+  background: var(--ss-surface-sunken);
+  color: var(--ss-text-muted);
+  font-size: var(--ss-text-label);
+}
+.saved-chip[hidden] {
+  display: none;
+}
