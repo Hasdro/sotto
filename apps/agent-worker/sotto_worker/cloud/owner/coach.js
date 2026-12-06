@@ -12,7 +12,7 @@
   const statusText = (reason) => STATUS_TEXT[reason] || String(reason || "");
   const plural = (n, one, many) => (n === 1 ? one : many);
 
-  async function api(path, opts = {}) {
+  async function coachRequest(path, opts = {}) {
     const res = await fetch(path, {
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -161,7 +161,7 @@
           for (const id of ids) {
             const it = byId.get(id);
             const rawCap = it.capInput.value.trim();
-            await api(`/api/owner/coach/companies/${encodeURIComponent(id)}`, {
+            await coachRequest(`/api/owner/coach/companies/${encodeURIComponent(id)}`, {
               method: "PUT",
               body: JSON.stringify({
                 stages_configured: it.stages.checked,
@@ -189,7 +189,7 @@
 
   async function load() {
     try {
-      const data = await api("/api/owner/coach/companies");
+      const data = await coachRequest("/api/owner/coach/companies");
       const companies = data.companies || [];
       rowsEl.replaceChildren();
       const items = companies.map(renderRow);

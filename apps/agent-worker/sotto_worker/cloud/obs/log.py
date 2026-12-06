@@ -16,101 +16,43 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
 logger = logging.getLogger("sotto.obs")
 
 Level = Literal["info", "warn", "error"]
 MetaValue = str | int | bool
 
+SPEC_PATH = Path(__file__).resolve().parents[1] / "redaction.json"
+_SPEC: dict[str, Any] = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
+
 # Keys that must never be logged (transcripts, customer PII, credentials, raw model text).
-_BLOCKED_KEYS: frozenset[str] = frozenset(
-    {
-        "transcript",
-        "transcript_text",
-        "customer_text",
-        "agent_text",
-        "utterance",
-        "speech",
-        "prompt",
-        "prompt_text",
-        "response_text",
-        "completion",
-        "reply_text",
-        "card_text",
-        "body",
-        "content",
-        "message_text",
-        "name",
-        "customer_name",
-        "full_name",
-        "first_name",
-        "last_name",
-        "contact_name",
-        "phone",
-        "phone_number",
-        "mobile",
-        "tel",
-        "email",
-        "email_address",
-        "customer_email",
-        "api_key",
-        "apikey",
-        "key",
-        "secret",
-        "token",
-        "access_token",
-        "refresh_token",
-        "password",
-        "passwd",
-        "authorization",
-        "cookie",
-        "set_cookie",
-        "bearer",
-        "private_key",
-        "audio",
-        "pcm",
-    }
-)
+_BLOCKED_KEYS: frozenset[str] = frozenset(_SPEC["blocked_keys"])
+_BLOCKED_SUBSTRINGS: tuple[str, ...] = tuple(_SPEC["blocked_substrings"])
 
-_BLOCKED_SUBSTRINGS: tuple[str, ...] = (
-    "transcript",
-    "secret",
-    "access_token",
-    "refresh_token",
-    "auth_token",
-    "auth_header",
-    "set_cookie",
-    "password",
-    "api_key",
-    "apikey",
-    "private_key",
-    "prompt_text",
-    "reply_text",
-    "cookie",
-    "customer_name",
-    "phone",
-    "email",
-)
 
-# Value-level patterns redacted even when passed under an innocuous key.
-_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_PHONE_RE = re.compile(
-    r"(?<![\w-])(?!\d{4}-\d{2}-\d{2}\b)(?![0-9a-f]{8}-[0-9a-f]{4}-)"
-    r"(?:\+?\d[\d\s().-]{7,}\d)(?![\w-])",
-    re.IGNORECASE,
-)
-_KEY_RE = re.compile(
-    r"\b(?:sk-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{16,}|"
-    r"gho_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{20,}|"
-    r"xox[baprs]-[A-Za-z0-9-]{10,}|sa_[A-Za-z0-9_-]{12,}|sr_[A-Za-z0-9_-]{12,}|"
-    r"Bearer\s+[A-Za-z0-9._~+/=-]{12,}|Basic\s+[A-Za-z0-9+/=]{8,})\b",
-    re.IGNORECASE,
-)
-_URL_SECRET_RE = re.compile(
-    r"([?&#](?:token|access_token|refresh_token|api_key|apikey|key|secret|code)=)[^&\s#]+",
-    re.IGNORECASE,
-)
+def _compile(name: str) -> re.Pattern[str]:
+    pat = _SPEC["patterns"][name]
+    return re.compile(pat["source"], re.IGNORECASE if "i" in pat["flags"] else 0)
+
+
+def _template(replacement: str) -> str:
+    """Spec replacements use JS `$1`; Python needs `\\g<1>` (spec tokens contain no backslash)."""
+    return re.sub(r"\$(\d)", r"\\g<\1>", replacement)
+
+
+_PATTERNS: dict[str, re.Pattern[str]] = {name: _compile(name) for name in _SPEC["patterns"]}
+
+
+def apply_profile(value: str, profile: str) -> str:
+    """Run the canonical redaction patterns of one spec profile (`log` or `pii`) over `value`."""
+    prof = _SPEC["profiles"][profile]
+    for name in prof["order"]:
+        token = prof["replacements"].get(name, _SPEC["patterns"][name]["replacement"])
+        value = _PATTERNS[name].sub(_template(token), value)
+    return value
+
 
 _MAX_STRING_LEN = 256
 _MAX_BUFFER = 500
@@ -144,10 +86,7 @@ _is_blocked_key = is_blocked_key
 
 def redact_text(value: str) -> str:
     """Scrub emails, phone numbers, URL tokens, and API keys/tokens from a metadata string."""
-    cleaned = _KEY_RE.sub("[REDACTED_KEY]", value)
-    cleaned = _URL_SECRET_RE.sub(r"\1[REDACTED_KEY]", cleaned)
-    cleaned = _EMAIL_RE.sub("[REDACTED_EMAIL]", cleaned)
-    cleaned = _PHONE_RE.sub("[REDACTED_PHONE]", cleaned)
+    cleaned = apply_profile(value, "log")
     if len(cleaned) > _MAX_STRING_LEN:
         cleaned = cleaned[:_MAX_STRING_LEN] + "…"
     return cleaned

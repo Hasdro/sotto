@@ -1,39 +1,27 @@
 // Report an issue on GitHub (D-085): one dialog definition for the console and the company page.
 // Classic deferred script (the confirm.js pattern). Load it after validate.js and before the
-// page script, then call ReportIssue.init({ api, toast, pageAddress }) once.
+// page script, then call ReportIssue.init({ api, toast, pageAddress }) once. Uses $, h and
+// attachIssueShot from shared.js (RED-03), which every owner page loads first.
 // POST contract (do not change): /api/owner/github/issues {title, body, page_url, screenshot_url?};
-// the screenshot goes to /api/owner/issue-attachments first and only its url is sent.
+// the screenshot is uploaded first (attachIssueShot) and only its url is sent.
 (() => {
   let shotUrl = null;
   let ready = null; // {configured, repo} from GET /api/owner/github, or null while unknown
   let opts = null;
 
-  const $ = (s) => document.querySelector(s);
-
-  function el(tag, attrs = {}, ...kids) {
-    const node = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v === null || v === undefined || v === false) continue;
-      if (k === "class") node.className = v;
-      else node.setAttribute(k, v === true ? "" : String(v));
-    }
-    for (const kid of kids) if (kid !== null && kid !== undefined) node.append(kid);
-    return node;
-  }
-
   function field(id, label, control) {
-    return [el("label", { for: id }, label), control];
+    return [h("label", { for: id }, label), control];
   }
 
   function buildDialog() {
-    const dlg = el("dialog", {
+    const dlg = h("dialog", {
       id: "issueDialog",
       class: "ss-sheet ss-glass",
       "aria-labelledby": "issueTitle",
     });
     dlg.append(
-      el("h2", { id: "issueTitle" }, "Report an issue"),
-      el(
+      h("h2", { id: "issueTitle" }, "Report an issue"),
+      h(
         "p",
         { class: "note" },
         "The report lands as an issue in the GitHub repo set in Account › GitHub issues.",
@@ -41,12 +29,12 @@
       ...field(
         "issueAddr",
         "Page",
-        el("input", { id: "issueAddr", readonly: true, spellcheck: "false" }),
+        h("input", { id: "issueAddr", readonly: true, spellcheck: "false" }),
       ),
       ...field(
         "issueTitleInput",
         "Summary",
-        el("input", {
+        h("input", {
           id: "issueTitleInput",
           maxlength: "140",
           placeholder: "One line: what is wrong",
@@ -55,7 +43,7 @@
       ...field(
         "issueDesc",
         "What happened",
-        el("textarea", {
+        h("textarea", {
           id: "issueDesc",
           rows: "4",
           placeholder: "What you saw, and what you expected",
@@ -64,16 +52,16 @@
       ...field(
         "issueShot",
         "Screenshot (optional)",
-        el("input", { id: "issueShot", type: "file", accept: "image/*" }),
+        h("input", { id: "issueShot", type: "file", accept: "image/*" }),
       ),
-      el("p", { id: "issueShotState", class: "note", role: "status" }),
-      el(
+      h("p", { id: "issueShotState", class: "note", role: "status" }),
+      h(
         "div",
         { class: "row" },
-        el("button", { type: "button", id: "issueCancel", class: "ghost" }, "Cancel"),
-        el("button", { type: "button", id: "issueSubmit", class: "primary" }, "Send to GitHub"),
+        h("button", { type: "button", id: "issueCancel", class: "ghost" }, "Cancel"),
+        h("button", { type: "button", id: "issueSubmit", class: "primary" }, "Send to GitHub"),
       ),
-      el("p", { id: "issueMsg", class: "note", role: "status" }),
+      h("p", { id: "issueMsg", class: "note", role: "status" }),
     );
     document.body.append(dlg);
   }
@@ -94,9 +82,9 @@
   function addIssueButtons() {
     for (const head of document.querySelectorAll(".page-head")) {
       if (head.querySelector(".issue-btn")) continue;
-      const wrap = el("div", { class: "page-head-text" });
+      const wrap = h("div", { class: "page-head-text" });
       while (head.firstChild) wrap.append(head.firstChild);
-      const btn = el(
+      const btn = h(
         "button",
         {
           type: "button",
@@ -138,15 +126,7 @@
     if (!file) return;
     $("#issueShotState").textContent = "Uploading…";
     try {
-      const res = await fetch("/api/owner/issue-attachments", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": file.type },
-        body: file,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `upload failed (${res.status})`);
-      shotUrl = data.url;
+      shotUrl = await attachIssueShot(file);
       $("#issueShotState").textContent = "Screenshot attached.";
     } catch (err) {
       shotUrl = null;
@@ -200,6 +180,5 @@
     ready = state;
   }
 
-  const api = { init, setReady };
-  window.ReportIssue = api;
+  window.ReportIssue = { init, setReady };
 })();

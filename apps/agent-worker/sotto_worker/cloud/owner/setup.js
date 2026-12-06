@@ -2,20 +2,6 @@
 (() => {
   const root = document.getElementById("owner-setup-steps");
 
-  function h(tag, attrs = {}, ...kids) {
-    const el = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v === null || v === undefined || v === false) continue;
-      if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-      else if (k === "class") el.className = v;
-      else el.setAttribute(k, v === true ? "" : String(v));
-    }
-    for (const kid of kids.flat()) {
-      if (kid !== null && kid !== undefined) el.append(kid instanceof Node ? kid : String(kid));
-    }
-    return el;
-  }
-
   function skeleton(withText) {
     return h(
       "div",

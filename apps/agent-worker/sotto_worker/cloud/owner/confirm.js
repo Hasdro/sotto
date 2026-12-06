@@ -1,7 +1,7 @@
 // Shared destructive-confirmation dialog (SS-105, D4). Loaded by index.html and company.html
-// before their page scripts; both pages carry the same #confirmDialog markup.
+// before their page scripts; both pages carry the same #confirmDialog markup. Uses $ from
+// shared.js (RED-03), which both pages load first.
 function confirmAction({ title, body, blast, confirmLabel = "Confirm", requireText = null }) {
-  const $ = (sel) => document.querySelector(sel);
   return new Promise((resolve) => {
     const dlg = $("#confirmDialog");
     $("#confirmTitle").textContent = title;

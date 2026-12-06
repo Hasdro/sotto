@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "blocked_keys": [
+    "transcript",
+    "transcript_text",
+    "customer_text",
+    "agent_text",
+    "utterance",
+    "speech",
+    "prompt",
+    "prompt_text",
+    "response_text",
+    "completion",
+    "reply_text",
+    "card_text",
+    "body",
+    "content",
+    "message_text",
+    "name",
+    "customer_name",
+    "full_name",
+    "first_name",
+    "last_name",
+    "contact_name",
+    "phone",
+    "phone_number",
+    "mobile",
+    "tel",
+    "email",
+    "email_address",
+    "customer_email",
+    "api_key",
+    "apikey",
+    "key",
+    "secret",
+    "token",
+    "access_token",
+    "refresh_token",
+    "password",
+    "passwd",
+    "authorization",
+    "cookie",
+    "set_cookie",
+    "bearer",
+    "private_key",
+    "audio",
+    "pcm"
+  ],
+  "blocked_substrings": [
+    "transcript",
+    "secret",
+    "access_token",
+    "refresh_token",
+    "auth_token",
+    "auth_header",
+    "set_cookie",
+    "password",
+    "api_key",
+    "apikey",
+    "private_key",
+    "prompt_text",
+    "reply_text",
+    "cookie",
+    "customer_name",
+    "phone",
+    "email"
+  ],
+  "patterns": {
+    "email": {
+      "source": "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b",
+      "flags": "",
+      "replacement": "[redacted-email]"
+    },
+    "phone": {
+      "source": "(?<![\\w-])(?!\\d{4}-\\d{2}-\\d{2}\\b)(?![0-9a-f]{8}-[0-9a-f]{4}-)(?:\\+?\\d[\\d\\s().-]{7,}\\d|(?:\\+?\\d{1,3}[\\s.-]?)?(?:\\(\\d{2,4}\\)[\\s.-]?|\\d{2,4}[\\s.-])\\d{3,4}[\\s.-]?\\d{3,4}|\\+?\\d{7,15})(?![\\w-])",
+      "flags": "i",
+      "replacement": "[redacted-phone]"
+    },
+    "key": {
+      "source": "\\b(?:sk-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sa_[A-Za-z0-9_-]{12,}|sr_[A-Za-z0-9_-]{12,}|(?:Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]{8,})\\b",
+      "flags": "i",
+      "replacement": "[redacted-key]"
+    },
+    "url_secret": {
+      "source": "([?&#](?:token|access_token|refresh_token|api_key|apikey|key|secret|code)=)[^&\\s#]+",
+      "flags": "i",
+      "replacement": "$1[redacted-key]"
+    },
+    "url": {
+      "source": "\\bhttps?://\\S+|\\bwww\\.\\S+",
+      "flags": "i",
+      "replacement": "[redacted-url]"
+    },
+    "price": {
+      "source": "(?:[$€£¥₹]|(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR)(?![A-Za-z_])|درهم|دراهم|ريال|ريالات|دولار|دولارات|دينار|دنانير|د\\.إ|ر\\.س)\\s*\\d[\\d,]*(?:\\.\\d+)?[kKmM]?|\\b\\d[\\d,]*(?:\\.\\d+)?[kKmM]?\\s*(?:(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR|dollars?|dirhams?|euros?|pounds?)(?![A-Za-z0-9_])|درهم|دراهم|ريال|ريالات|دولار|دولارات|دينار|دنانير|د\\.إ|ر\\.س)",
+      "flags": "i",
+      "replacement": "[redacted-price]"
+    },
+    "card": {
+      "source": "(?<!\\d)(?:\\d{4}[\\s-]?\\d{4}[\\s-]?\\d{4}[\\s-]?\\d{1,7}|\\d{4}[\\s-]?\\d{6}[\\s-]?\\d{4,5})(?!\\d)",
+      "flags": "",
+      "replacement": "[redacted-card]"
+    },
+    "emirates_id": {
+      "source": "\\b784[-\\s]?\\d{4}[-\\s]?\\d{7}[-\\s]?\\d\\b",
+      "flags": "",
+      "replacement": "[redacted-id]"
+    },
+    "ssn": {
+      "source": "\\b\\d{3}[-\\s]\\d{2}[-\\s]\\d{4}\\b",
+      "flags": "",
+      "replacement": "[redacted-ssn]"
+    },
+    "account_id": {
+      "source": "\\b(?:[A-Z]{2}\\d{2}[A-Z0-9]{10,28}|(?:acct|cust|acc|user)_[A-Za-z0-9]{4,}|(?:account|acct|id)\\s*(?:(?:#|:|no\\.)\\s*[A-Za-z0-9-]{4,}|(?:number|no)?\\s+(?=[A-Za-z0-9-]*\\d)[A-Za-z0-9-]{4,}))\\b",
+      "flags": "i",
+      "replacement": "[redacted-id]"
+    },
+    "street_address": {
+      "source": "\\b\\d{1,5}[A-Za-z]?\\s+(?:[A-Z][a-zA-Z0-9.'-]+\\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Way|Parkway|Pkwy|Terrace|Square|Sq)\\b\\.?",
+      "flags": "",
+      "replacement": "[redacted-address]"
+    },
+    "honorific_name": {
+      "source": "\\b(?:Mr|Mrs|Ms|Miss|Dr|Eng|Sheikh)\\.?\\s+[A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?\\b",
+      "flags": "",
+      "replacement": "[redacted-name]"
+    },
+    "labeled_name": {
+      "source": "\\b([Cc][Uu][Ss][Tt][Oo][Mm][Ee][Rr]|[Cc][Ll][Ii][Ee][Nn][Tt]|[Pp][Rr][Oo][Ss][Pp][Ee][Cc][Tt]|[Ll][Ee][Aa][Dd]|[Cc][Oo][Nn][Tt][Aa][Cc][Tt])\\s+([A-Z][a-z]{1,20}(?:\\s+[A-Z][a-z]{1,20})?)\\b",
+      "flags": "",
+      "replacement": "$1 [redacted-name]"
+    },
+    "ar_honorific": {
+      "source": "(?:السيد[ةه]?|الأستاذ[ةه]?|الاستاذ[ةه]?|المهندس[ةه]?|الدكتور[ةه]?|الشيخ|العميل[ةه]?|الزبون[ةه]?)\\s+[ء-ي]+(?:\\s+[ء-ي]+)?",
+      "flags": "",
+      "replacement": "[redacted-name]"
+    }
+  },
+  "profiles": {
+    "log": {
+      "order": ["key", "url_secret", "email", "phone"],
+      "replacements": {
+        "key": "[REDACTED_KEY]",
+        "url_secret": "$1[REDACTED_KEY]",
+        "email": "[REDACTED_EMAIL]",
+        "phone": "[REDACTED_PHONE]"
+      }
+    },
+    "pii": {
+      "order": [
+        "key",
+        "url_secret",
+        "email",
+        "url",
+        "emirates_id",
+        "ssn",
+        "card",
+        "account_id",
+        "street_address",
+        "price",
+        "phone",
+        "honorific_name",
+        "labeled_name",
+        "ar_honorific"
+      ],
+      "replacements": {}
+    }
+  }
+}

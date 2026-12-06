@@ -8,79 +8,18 @@ const path = require("node:path");
 const MAX_LOG_BYTES = 5 * 1024 * 1024; // 5 MB (L5)
 const MAX_LOG_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (L5)
 
-const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const PHONE_RE =
-  /(?<![\w-])(?!\d{4}-\d{2}-\d{2}\b)(?![0-9a-f]{8}-[0-9a-f]{4}-)(?:\+?\d[\d\s().-]{7,}\d)(?![\w-])/gi;
-const KEY_RE =
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sa_[A-Za-z0-9_-]{12,}|sr_[A-Za-z0-9_-]{12,}|Bearer\s+[A-Za-z0-9._~+/=-]{12,}|Basic\s+[A-Za-z0-9+/=]{8,})\b/gi;
-const URL_SECRET_RE =
-  /([?&#](?:token|access_token|refresh_token|api_key|apikey|key|secret|code)=)[^&\s#]+/gi;
+// Canonical redaction spec (RED-02): generated copy of packages/shared/schema/redaction.json.
+const spec = require("./redaction.json");
 
-const BLOCKED_KEYS = new Set([
-  "transcript",
-  "transcript_text",
-  "customer_text",
-  "agent_text",
-  "utterance",
-  "speech",
-  "prompt",
-  "prompt_text",
-  "response_text",
-  "completion",
-  "reply_text",
-  "card_text",
-  "body",
-  "content",
-  "message_text",
-  "name",
-  "customer_name",
-  "full_name",
-  "first_name",
-  "last_name",
-  "contact_name",
-  "phone",
-  "phone_number",
-  "mobile",
-  "tel",
-  "email",
-  "email_address",
-  "customer_email",
-  "api_key",
-  "apikey",
-  "key",
-  "secret",
-  "token",
-  "access_token",
-  "refresh_token",
-  "password",
-  "passwd",
-  "authorization",
-  "cookie",
-  "bearer",
-  "private_key",
-  "audio",
-  "pcm",
-]);
-
-const BLOCKED_SUBSTRINGS = [
-  "transcript",
-  "secret",
-  "access_token",
-  "refresh_token",
-  "auth_token",
-  "auth_header",
-  "set_cookie",
-  "password",
-  "api_key",
-  "apikey",
-  "private_key",
-  "prompt_text",
-  "reply_text",
-  "cookie",
-  "customer_name",
-  "phone",
-  "email",
-];
+const BLOCKED_KEYS = new Set(spec.blocked_keys);
+const BLOCKED_SUBSTRINGS = spec.blocked_substrings;
+const LOG_RULES = spec.profiles.log.order.map((name) => {
+  const pat = spec.patterns[name];
+  return {
+    re: new RegExp(pat.source, `g${pat.flags}`),
+    replacement: spec.profiles.log.replacements[name] ?? pat.replacement,
+  };
+});
 
 function isBlockedKey(key) {
   const low = String(key || "")
@@ -91,12 +30,9 @@ function isBlockedKey(key) {
 }
 
 function redactString(value) {
-  return String(value)
-    .replace(KEY_RE, "[REDACTED_KEY]")
-    .replace(URL_SECRET_RE, "$1[REDACTED_KEY]")
-    .replace(EMAIL_RE, "[REDACTED_EMAIL]")
-    .replace(PHONE_RE, "[REDACTED_PHONE]")
-    .slice(0, 1024);
+  let out = String(value);
+  for (const { re, replacement } of LOG_RULES) out = out.replace(re, replacement);
+  return out.slice(0, 1024);
 }
 
 function redactRecord(obj) {

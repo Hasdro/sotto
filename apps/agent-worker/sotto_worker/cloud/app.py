@@ -2823,6 +2823,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             "setup.js",
             "shell.js",
             "report-issue.js",
+            "shared.js",
             "owner.js",
             "platform.js",
             "owner.css",

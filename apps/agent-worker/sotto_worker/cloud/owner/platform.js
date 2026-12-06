@@ -1,6 +1,6 @@
 // Owner console, platform views (T-079): providers and keys, model routing, prompt studio,
-// health board, Zoho clients and the sign-up queue. Uses $, h, api, toast, table, fmtDate and
-// fmtWhen from owner.js (loaded first). Plain JS, strict CSP: no inline code.
+// health board, Zoho clients and the sign-up queue. Uses $, h, api and toast from shared.js and table, fmtDate and
+// fmtWhen from owner.js (both loaded first). Plain JS, strict CSP: no inline code.
 
 const btn = (label, onclick, cls = "ghost", extra = {}) =>
   h("button", { type: "button", class: cls, onclick, ...extra }, label);

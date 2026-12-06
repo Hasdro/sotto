@@ -44,7 +44,7 @@ function pageSummary({ offset, shown, total, hidden, hideNoise }) {
   return `Showing ${start}–${end} · ${total} shown · ${hideNoise ? hidden : 0} hidden`;
 }
 
-// DOM cells take the page's own h() helper so no second one is defined here.
+// DOM cells take the caller's h() (shared.js) as an argument so no second one is defined here.
 function ipCell(h, ip) {
   if (!ip) return h("td", {}, "—");
   const btn = h(

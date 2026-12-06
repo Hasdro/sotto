@@ -1,6 +1,7 @@
 // Shared per-user override (SS-203): company picker + user selector + mode select + a list of
 // the current overrides with a delete control. Used by Call logs and Local models. Needs
-// selector.js loaded first. The request shape is the one the server already takes:
+// selector.js loaded first, and h() from shared.js (RED-03), which the page loads before both.
+// The request shape is the one the server already takes:
 // { company_id, user_id, [feature_id], enabled: true | false | null }.
 
 const MODES = [
@@ -42,20 +43,6 @@ function describeOverride(o, ctx) {
   return { who, detail: parts.join(" · "), state: stateLabel(o.enabled) };
 }
 
-function el(tag, attrs = {}, ...kids) {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
-    else if (k === "class") n.className = v;
-    else n.setAttribute(k, v === true ? "" : String(v));
-  }
-  for (const kid of kids.flat()) {
-    if (kid !== null && kid !== undefined) n.append(kid instanceof Node ? kid : String(kid));
-  }
-  return n;
-}
-
 // cfg: { root, idPrefix, post(body) -> Promise, loadCompany(id) -> Promise<{users}>,
 //        features?: [{value,label}], onChanged(message), onError(message) }
 // Returns { update({ companies: [{id,name}], overrides }) }.
@@ -79,32 +66,32 @@ function create(cfg) {
   });
   user.setDisabled(true);
   const feature = cfg.features
-    ? el(
+    ? h(
         "select",
         { id: `${p}Feature`, name: "feature_id" },
-        cfg.features.map((f) => el("option", { value: f.value }, f.label)),
+        cfg.features.map((f) => h("option", { value: f.value }, f.label)),
       )
     : null;
-  const mode = el(
+  const mode = h(
     "select",
     { id: `${p}Mode`, name: "mode" },
-    MODES.map((m) => el("option", { value: m.value }, m.label)),
+    MODES.map((m) => h("option", { value: m.value }, m.label)),
   );
-  const save = el("button", { type: "submit", class: "primary" }, "Save user override");
-  const hint = el("span", { class: "field-hint" });
-  const listEl = el("div", { class: "override-list" });
-  const form = el(
+  const save = h("button", { type: "submit", class: "primary" }, "Save user override");
+  const hint = h("span", { class: "field-hint" });
+  const listEl = h("div", { class: "override-list" });
+  const form = h(
     "form",
     { class: "override-form" },
-    el("label", { for: company.input.id }, "Company"),
+    h("label", { for: company.input.id }, "Company"),
     company.el,
-    el("label", { for: user.input.id }, "User"),
+    h("label", { for: user.input.id }, "User"),
     user.el,
-    feature ? el("label", { for: feature.id }, "Feature") : null,
+    feature ? h("label", { for: feature.id }, "Feature") : null,
     feature,
-    el("label", { for: mode.id }, "Override"),
+    h("label", { for: mode.id }, "Override"),
     mode,
-    el("p", {}, save, " ", hint),
+    h("p", {}, save, " ", hint),
   );
   cfg.root.replaceChildren(form, listEl);
 
@@ -177,11 +164,11 @@ function create(cfg) {
     await Promise.all(ids.map((id) => usersOf(id).catch(() => ({}))));
     const featureLabels = new Map((cfg.features || []).map((f) => [f.value, f.label]));
     if (!overrides.length) {
-      listEl.replaceChildren(el("p", { class: "note" }, "No per-user overrides yet."));
+      listEl.replaceChildren(h("p", { class: "note" }, "No per-user overrides yet."));
       return;
     }
     listEl.replaceChildren(
-      el(
+      h(
         "p",
         { class: "note" },
         "Remove override deletes the override: the user follows the company setting again.",
@@ -192,7 +179,7 @@ function create(cfg) {
           users: usersByCompany.get(o.company_id),
           featureLabel: o.feature_id ? featureLabels.get(o.feature_id) : "",
         });
-        const del = el(
+        const del = h(
           "button",
           {
             type: "button",
@@ -218,11 +205,11 @@ function create(cfg) {
           },
           "Remove override",
         );
-        return el(
+        return h(
           "div",
           { class: "row override-row" },
-          el("span", { class: "override-who" }, el("strong", {}, d.who), el("br"), d.detail),
-          el("span", {}, d.state),
+          h("span", { class: "override-who" }, h("strong", {}, d.who), h("br"), d.detail),
+          h("span", {}, d.state),
           del,
         );
       }),

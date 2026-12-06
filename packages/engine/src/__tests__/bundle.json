@@ -1422,5 +1422,329 @@
   "What's the service charge per square foot?": null,
   "Can I see it this weekend?": null,
   "متى التسليم؟": null
- }
+ },
+ "parity": [
+  {
+   "name": "short statement within 4000 ms is stitched",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "We saw your ad.",
+     0,
+     2000
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     3000,
+     5000
+    ]
+   ],
+   "expect_turns": [
+    "We saw your ad.",
+    "We saw your ad. It was on Instagram last week."
+   ],
+   "turns": [
+    "We saw your ad.",
+    "We saw your ad. It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "gap of exactly 4000 ms still stitches",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "We saw your ad.",
+     0,
+     2000
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     6000,
+     8000
+    ]
+   ],
+   "expect_turns": [
+    "We saw your ad.",
+    "We saw your ad. It was on Instagram last week."
+   ],
+   "turns": [
+    "We saw your ad.",
+    "We saw your ad. It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "gap after 4000 ms is not stitched",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "We saw your ad.",
+     0,
+     2000
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     6001,
+     8000
+    ]
+   ],
+   "expect_turns": [
+    "We saw your ad.",
+    "It was on Instagram last week."
+   ],
+   "turns": [
+    "We saw your ad.",
+    "It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "a question before is not stitched",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "Is there parking?",
+     0,
+     1500
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     2000,
+     4000
+    ]
+   ],
+   "expect_turns": [
+    "Is there parking?",
+    "It was on Instagram last week."
+   ],
+   "turns": [
+    "Is there parking?",
+    "It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "answer",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "a long statement before is not stitched",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month.",
+     0,
+     2000
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     3000,
+     5000
+    ]
+   ],
+   "expect_turns": [
+    "We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month.",
+    "It was on Instagram last week."
+   ],
+   "turns": [
+    "We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month.",
+    "It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "agent speech neither stitches nor triggers a card",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "We saw your ad.",
+     0,
+     2000
+    ],
+    [
+     "agent",
+     "Thanks for calling, how can I help today?",
+     2200,
+     3500
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     4000,
+     6000
+    ]
+   ],
+   "expect_turns": [
+    "We saw your ad.",
+    "It was on Instagram last week."
+   ],
+   "turns": [
+    "We saw your ad.",
+    "It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "SKIP shows no card",
+   "reply": "SKIP",
+   "events": [
+    [
+     "customer",
+     "We saw your ad.",
+     0,
+     2000
+    ]
+   ],
+   "expect_turns": [
+    "We saw your ad."
+   ],
+   "turns": [
+    "We saw your ad."
+   ],
+   "cards": []
+  },
+  {
+   "name": "SAY verdict shows the words after the label",
+   "reply": "SAY: Great, shall I send the agreement now?",
+   "events": [
+    [
+     "customer",
+     "Sounds good, how do I sign up?",
+     0,
+     2000
+    ]
+   ],
+   "expect_turns": [
+    "Sounds good, how do I sign up?"
+   ],
+   "turns": [
+    "Sounds good, how do I sign up?"
+   ],
+   "cards": [
+    [
+     "signal",
+     "ai",
+     "Great, shall I send the agreement now?"
+    ]
+   ]
+  },
+  {
+   "name": "TIP verdict shows a tip card",
+   "reply": "TIP: Slow down and let them finish.",
+   "events": [
+    [
+     "customer",
+     "We saw your ad.",
+     0,
+     2000
+    ]
+   ],
+   "expect_turns": [
+    "We saw your ad."
+   ],
+   "turns": [
+    "We saw your ad."
+   ],
+   "cards": [
+    [
+     "question",
+     "ai",
+     "Slow down and let them finish."
+    ]
+   ]
+  },
+  {
+   "name": "text without a verdict shows no card",
+   "reply": "Sure, here are the details without a verdict.",
+   "events": [
+    [
+     "customer",
+     "Do you allow pets?",
+     0,
+     2000
+    ]
+   ],
+   "expect_turns": [
+    "Do you allow pets?"
+   ],
+   "turns": [
+    "Do you allow pets?"
+   ],
+   "cards": []
+  }
+ ]
 }

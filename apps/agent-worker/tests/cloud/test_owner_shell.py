@@ -101,7 +101,9 @@ def test_report_issue_dialog_is_defined_once() -> None:
     module = (OWNER_DIR / "report-issue.js").read_text()
     assert module.count('id: "issueDialog"') == 1
     assert "/api/owner/github/issues" in module
-    assert "/api/owner/issue-attachments" in module
+    # RED-03: the upload is shared.js's attachIssueShot, which the dialog calls.
+    assert "attachIssueShot(" in module
+    assert "/api/owner/issue-attachments" in (OWNER_DIR / "shared.js").read_text()
     for name in ("index.html", "company.html", "owner.js", "company.js"):
         text = (OWNER_DIR / name).read_text()
         assert 'id="issueDialog"' not in text, name
@@ -123,7 +125,9 @@ def test_report_issue_posts_the_same_contract() -> None:
     assert body, "POST call missing"
     for field in ("title", "body", "page_url", "screenshot_url"):
         assert field in body.group(1)
-    assert 'fetch("/api/owner/issue-attachments"' in module
+    # RED-03: the screenshot upload is shared.js's attachIssueShot, which the dialog calls.
+    assert "attachIssueShot(file)" in module
+    assert 'fetch("/api/owner/issue-attachments"' in (OWNER_DIR / "shared.js").read_text()
 
 
 def test_report_issue_js_path_exists_on_disk() -> None:
