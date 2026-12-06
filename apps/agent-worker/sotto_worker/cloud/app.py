@@ -1231,23 +1231,30 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if cookie and not app_origin_ok(request):
             return origin_refused()
         data = await body(request)
-        signed_up_company, _signed_up_user = store.signup(
-            company=str(data.get("company", "")),
-            name=str(data.get("name", "")),
-            email=str(data.get("email", "")),
-            password=str(data.get("password", "")),
+        company = str(data.get("company", ""))
+        name = str(data.get("name", ""))
+        email = str(data.get("email", ""))
+        password = str(data.get("password", ""))
+        store.prepare_signup(company=company, name=name, email=email, password=password)
+        pw_hash = await asyncio.to_thread(store.hash_new_password, password)
+        signed_up_company, signed_up_user = store.signup(
+            company=company,
+            name=name,
+            email=email,
+            password=password,
+            pw_hash=pw_hash,
             ip=ip_of(request),
             examples=seed.examples,
         )
-        user = store.check_login(str(data.get("email", "")), str(data.get("password", "")))
+        user = store.user_row(signed_up_user)
         if user is None:
             raise CloudError("bad_login", "account created; sign in")
         # Round 3 (D-087): the welcome email, in the background; a missing mailbox never
         # blocks the signup. Self-signup already has a password, so no OTP is mentioned.
         welcome_later(
-            str(data.get("email", "")),
-            str(data.get("name", "")),
-            str(data.get("company", "")),
+            email,
+            name,
+            company,
             company_id=signed_up_company,
             otp_code=None,
             language="ar" if str(data.get("language", "")) == "ar" else "en",
@@ -1373,7 +1380,10 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         keys = (ip_key(request), "email:" + email)
         if any(login_limit.blocked(k) for k in keys):
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many tries; wait 10 min")
-        user = store.check_login(email, str(data.get("password", "")))
+        candidate = store.lookup_login_user(email)
+        user = await asyncio.to_thread(
+            store.verify_login_user, candidate, str(data.get("password", ""))
+        )
         if user is None or user["role"] == "owner":
             for k in keys:
                 login_limit.record(k)
@@ -1399,7 +1409,13 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many tries; wait 10 min")
         data = await body(request)
         password_limit.record(who.user_id)
-        store.change_password(who, str(data.get("current", "")), str(data.get("new", "")))
+        current = str(data.get("current", ""))
+        new = str(data.get("new", ""))
+        stored_hash = store.stored_password_hash(who.user_id)
+        new_hash = await asyncio.to_thread(
+            store.prepare_password_change, who, current, new, stored_hash
+        )
+        store.apply_password_change(who, new_hash)
         return JSONResponse({"ok": True})
 
     # --- Round 3: client billing + bug reports (D-086/D-090) -------------------------------------
@@ -2237,12 +2253,19 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     @app_route
     async def team_post(request: Request, who: Principal) -> Response:
         data = await body(request)
+        email = str(data.get("email", ""))
+        name = str(data.get("name", ""))
+        role = str(data.get("role", ""))
+        password = store.prepare_invite(who, email, name, role)
+        pw_hash = await asyncio.to_thread(store.hash_new_password, password)
         user_id, password = store.invite(
             who,
-            str(data.get("email", "")),
-            str(data.get("name", "")),
-            str(data.get("role", "")),
+            email,
+            name,
+            role,
             ip=ip_of(request),
+            password=password,
+            pw_hash=pw_hash,
         )
         return JSONResponse(
             {"id": user_id, "temporary_password": password}, status_code=HTTPStatus.CREATED
@@ -2377,7 +2400,10 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         keys = (ip_key(request), email)
         if any(owner_limit.blocked(k) for k in keys):
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many tries; wait 10 min")
-        user = store.check_login(email, str(data.get("password", "")))
+        candidate = store.lookup_login_user(email)
+        user = await asyncio.to_thread(
+            store.verify_login_user, candidate, str(data.get("password", ""))
+        )
         if user is None or user["role"] != "owner":
             for k in keys:
                 owner_limit.record(k)

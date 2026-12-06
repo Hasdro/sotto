@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from sotto_worker.cloud import auth, features
+from sotto_worker.cloud import passwords as _passwords
 from sotto_worker.cloud.migrations import apply_migrations
 from sotto_worker.cloud.passwords import (
     DUMMY_HASH,
@@ -652,6 +653,20 @@ CALL_SOURCES = frozenset(
 
 
 STT_MINT_GRACE_MS = 120_000  # a token is minted a little before the call is registered
+_ORIG_HASH_PASSWORD = hash_password
+_ORIG_VERIFY_PASSWORD = verify_password
+
+
+def _hash_pw(password: str) -> str:
+    if hash_password is not _ORIG_HASH_PASSWORD:
+        return hash_password(password)
+    return _passwords.hash_password(password)
+
+
+def _verify_pw(password: str, stored: str) -> bool:
+    if verify_password is not _ORIG_VERIFY_PASSWORD:
+        return verify_password(password, stored)
+    return _passwords.verify_password(password, stored)
 
 
 class CloudStore:
@@ -815,19 +830,22 @@ class CloudStore:
         company_id: str | None,
         email: str,
         name: str,
-        password: str,
+        password: str = "",
+        pw_hash: str | None = None,
         role: str,
         must_change: bool = False,
     ) -> str:
         email = _clean(email, "email", 254).lower()
         if not EMAIL.match(email):
             raise CloudError("invalid", "enter a valid email address")
-        problem = password_problem(password)
-        if problem:
-            raise CloudError("weak_password", problem)
+        if pw_hash is None:
+            problem = password_problem(password)
+            if problem:
+                raise CloudError("weak_password", problem)
         if db.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
             raise CloudError("email_taken", "an account with this email already exists")
         user_id = str(uuid.uuid4())
+        hashed = pw_hash if pw_hash is not None else _hash_pw(password)
         db.execute(
             "INSERT INTO users(id, company_id, email, name, pw_hash, role, must_change_pw,"
             " created_at) VALUES (?,?,?,?,?,?,?,?)",
@@ -836,13 +854,39 @@ class CloudStore:
                 company_id,
                 email,
                 _clean(name, "name", 120),
-                hash_password(password),
+                hashed,
                 role,
                 int(must_change),
                 now_ms(),
             ),
         )
         return user_id
+
+    @staticmethod
+    def hash_new_password(password: str) -> str:
+        return _hash_pw(password)
+
+    def prepare_signup(
+        self,
+        *,
+        company: str,
+        name: str,
+        email: str,
+        password: str,
+        require_approval: bool = True,
+    ) -> None:
+        _clean(company, "company name", 120)
+        clean_email = _clean(email, "email", 254).lower()
+        if not EMAIL.match(clean_email):
+            raise CloudError("invalid", "enter a valid email address")
+        problem = password_problem(password)
+        if problem:
+            raise CloudError("weak_password", problem)
+        if self._q("SELECT 1 FROM users WHERE email = ?", (clean_email,)):
+            raise CloudError("email_taken", "an account with this email already exists")
+        _clean(name, "name", 120)
+        if require_approval and self._q("SELECT 1 FROM signups WHERE email = ?", (clean_email,)):
+            raise CloudError("email_taken", "an account with this email already exists")
 
     def signup(
         self,
@@ -855,8 +899,18 @@ class CloudStore:
         ip: str = "",
         examples: list[dict[str, Any]] | None = None,
         require_approval: bool = True,
+        pw_hash: str | None = None,
     ) -> tuple[str, str]:
         """A new company on a trial, with the signer as its admin. Returns (company_id, user_id)."""
+        if pw_hash is None:
+            self.prepare_signup(
+                company=company,
+                name=name,
+                email=email,
+                password=password,
+                require_approval=require_approval,
+            )
+            pw_hash = _hash_pw(password)
         t = now_ms()
         trial = PLANS["trial"]
         company_id = str(uuid.uuid4())
@@ -877,7 +931,13 @@ class CloudStore:
                 ),
             )
             user_id = self._new_user(
-                db, company_id=company_id, email=email, name=name, password=password, role="admin"
+                db,
+                company_id=company_id,
+                email=email,
+                name=name,
+                password=password,
+                pw_hash=pw_hash,
+                role="admin",
             )
             if require_approval:
                 clean_email = _clean(email, "email", 254).lower()
@@ -943,21 +1003,37 @@ class CloudStore:
     def owner_exists(self) -> bool:
         return bool(self._q("SELECT 1 FROM users WHERE role = 'owner' LIMIT 1"))
 
-    def check_login(self, email: str, password: str) -> sqlite3.Row | None:
+    def user_row(self, user_id: str) -> sqlite3.Row | None:
+        rows = self._q("SELECT * FROM users WHERE id = ?", (user_id,))
+        return rows[0] if rows else None
+
+    def lookup_login_user(self, email: str) -> sqlite3.Row | None:
         rows = self._q("SELECT * FROM users WHERE email = ?", (email.strip().lower(),))
-        if not rows:
-            verify_password(password, DUMMY_HASH)  # same time as a real check
+        return rows[0] if rows else None
+
+    @staticmethod
+    def verify_login_user(user: sqlite3.Row | None, password: str) -> sqlite3.Row | None:
+        if user is None:
+            _verify_pw(password, DUMMY_HASH)  # same time as a real check
             return None
-        user = rows[0]
-        if not verify_password(password, str(user["pw_hash"])) or not user["active"]:
+        if not _verify_pw(password, str(user["pw_hash"])) or not user["active"]:
             return None
         return user
 
-    def change_password(self, who: Principal, current: str, new: str) -> None:
-        row = self._q("SELECT pw_hash FROM users WHERE id = ?", (who.user_id,))
-        if not row:
+    def check_login(self, email: str, password: str) -> sqlite3.Row | None:
+        return self.verify_login_user(self.lookup_login_user(email), password)
+
+    def stored_password_hash(self, user_id: str) -> str | None:
+        row = self._q("SELECT pw_hash FROM users WHERE id = ?", (user_id,))
+        return str(row[0]["pw_hash"]) if row else None
+
+    @staticmethod
+    def prepare_password_change(
+        who: Principal, current: str, new: str, stored_hash: str | None
+    ) -> str:
+        if stored_hash is None:
             raise CloudError("wrong_password", "current password is wrong")
-        if not who.must_change and not verify_password(current, str(row[0]["pw_hash"])):
+        if not who.must_change and not _verify_pw(current, stored_hash):
             # First password: the OTP sign-in is the proof, and the admin created by the
             # CRM has a random password nobody knows (D-087) — so no current password
             # is asked for while must_change is set. Rotating a known password still
@@ -966,10 +1042,13 @@ class CloudStore:
         problem = password_problem(new)
         if problem:
             raise CloudError("weak_password", problem)
+        return _hash_pw(new)
+
+    def apply_password_change(self, who: Principal, new_hash: str) -> None:
         with self._tx() as db:
             db.execute(
                 "UPDATE users SET pw_hash = ?, must_change_pw = 0 WHERE id = ?",
-                (hash_password(new), who.user_id),
+                (new_hash, who.user_id),
             )
             # Every other session of this person ends; the one that changed it stays.
             db.execute(
@@ -978,6 +1057,11 @@ class CloudStore:
                 (now_ms(), who.user_id, who.session or ""),
             )
             self.audit(db, "user.password", who.email, company_id=who.company_id, actor=who)
+
+    def change_password(self, who: Principal, current: str, new: str) -> None:
+        stored_hash = self.stored_password_hash(who.user_id)
+        new_hash = self.prepare_password_change(who, current, new, stored_hash)
+        self.apply_password_change(who, new_hash)
 
     # --- sessions and devices ------------------------------------------------------------------
     def open_session(
@@ -1903,14 +1987,48 @@ class CloudStore:
             for r in rows
         ]
 
-    def invite(
-        self, who: Principal, email: str, name: str, role: str, *, ip: str = ""
-    ) -> tuple[str, str]:
-        """Creates a user with a one-time password the admin passes on. Returns (id, password)."""
+    def prepare_invite(self, who: Principal, email: str, name: str, role: str) -> str:
         who.require("admin")
         if role not in ROLES:
             raise CloudError("invalid", "role must be admin, manager or agent")
-        password = new_temporary_password()
+        seats = self._q("SELECT seats FROM companies WHERE id = ?", (who.company,))
+        used = self._q(
+            "SELECT COUNT(*) FROM users WHERE company_id = ? AND active = 1", (who.company,)
+        )[0][0]
+        if not seats or int(used) >= int(seats[0]["seats"]):
+            limit = int(seats[0]["seats"]) if seats else 0
+            raise CloudError("no_seats", f"all {limit} seats are used; ask for more seats")
+        clean_email = _clean(email, "email", 254).lower()
+        if not EMAIL.match(clean_email):
+            raise CloudError("invalid", "enter a valid email address")
+        _clean(name, "name", 120)
+        if self._q("SELECT 1 FROM users WHERE email = ?", (clean_email,)):
+            raise CloudError("email_taken", "an account with this email already exists")
+        return new_temporary_password()
+
+    def invite(
+        self,
+        who: Principal,
+        email: str,
+        name: str,
+        role: str,
+        *,
+        ip: str = "",
+        password: str | None = None,
+        pw_hash: str | None = None,
+    ) -> tuple[str, str]:
+        """Creates a user with a one-time password the admin passes on. Returns (id, password)."""
+        if password is None:
+            password = self.prepare_invite(who, email, name, role)
+        else:
+            who.require("admin")
+            if role not in ROLES:
+                raise CloudError("invalid", "role must be admin, manager or agent")
+        if pw_hash is None:
+            problem = password_problem(password)
+            if problem:
+                raise CloudError("weak_password", problem)
+            pw_hash = _hash_pw(password)
         with self._tx() as db:
             self._check_seat(db, who.company)
             user_id = self._new_user(
@@ -1919,6 +2037,7 @@ class CloudStore:
                 email=email,
                 name=name,
                 password=password,
+                pw_hash=pw_hash,
                 role=role,
                 must_change=True,
             )
