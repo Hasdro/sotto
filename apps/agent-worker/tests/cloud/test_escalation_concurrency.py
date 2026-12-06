@@ -214,7 +214,12 @@ def test_calendar_fetch_failure_is_logged_by_type_and_returns_nothing(
         assert app.scheduler is not None
         t = now_ms()
         t = t - (t % 86_400_000) + 12 * 3_600_000
-        asyncio.run(app.scheduler.jobs["coach_morning_brief"].run(t))
+        job = app.scheduler.jobs["coach_morning_brief"]
+
+        async def run_job() -> None:
+            await job.run(t)
+
+        asyncio.run(run_job())
     finally:
         store.close()
     assert seen == [[]]
