@@ -969,17 +969,45 @@ function renderHealth(data) {
 }
 
 // --- Zoho clients (ZC-01) ------------------------------------------------------------------
+// The override's company picker is the shared searchable selector (SS-203, D5).
+const ovrCompanySel = window.SearchSelect.create({
+  id: "ovrCompany",
+  label: "Company",
+  placeholder: "Search companies…",
+});
+$("#ovrCompanyHost").append(ovrCompanySel.el);
 async function loadZohoClients() {
   renderZohoClients(await api("/api/owner/zoho/clients"));
-  await companyOptions($("#ovrCompany"));
+  ownerCompanies = (await api("/api/owner/companies")).companies;
+  ovrCompanySel.setOptions(ownerCompanies.map((c) => ({ value: c.id, label: c.name })));
+  window.Validate.refreshAll();
 }
+// owner.js no longer provides a table helper, so the two register lists build their own.
+const registerTable = (head, rows) =>
+  h(
+    "div",
+    { class: "table-wrap" },
+    h(
+      "table",
+      {},
+      h("thead", {}, h("tr", {}, ...head.map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, ...rows.map((r) => h("tr", {}, ...r.map((c) => h("td", {}, c))))),
+    ),
+  );
+const emptyWithAction = (text, actionLabel, focusId) =>
+  h(
+    "p",
+    { class: "empty" },
+    `${text} `,
+    btn(actionLabel, () => $(`#${focusId}`).focus(), "ghost"),
+  );
 function renderZohoClients(z) {
   $("#zohoMain").textContent = z.platform.configured
-    ? `Client ID ends ${z.platform.client_id_ends ?? "…"} · home ${z.platform.dc ?? "—"} · saved ${fmtDate(z.platform.updated_at)}`
+    ? `Client ID ends ${z.platform.client_id_ends ?? "…"} · main data centre ${z.platform.dc ?? "—"} · saved ${fmtDate(z.platform.updated_at)}`
     : "No main client yet (Account › Zoho OAuth client).";
   $("#dcList").replaceChildren(
     z.dc_clients.length
-      ? table(
+      ? registerTable(
           ["Data centre", "Client ID", "Saved", ""],
           z.dc_clients.map((c) => [
             c.dc,
@@ -1007,15 +1035,15 @@ function renderZohoClients(z) {
             ),
           ]),
         )
-      : h(
-          "p",
-          { class: "empty" },
-          "No per-data-centre secrets saved yet — the main Zoho client is used.",
+      : emptyWithAction(
+          "No per-data-centre secrets yet, so the main client's secret is used in every data centre. Save a per-DC secret above to add one.",
+          "Go to the form",
+          "dcId",
         ),
   );
   $("#ovrList").replaceChildren(
     z.overrides.length
-      ? table(
+      ? registerTable(
           ["Company", "Data centre", "Client ID", "Saved", ""],
           z.overrides.map((o) => [
             o.company,
@@ -1046,7 +1074,11 @@ function renderZohoClients(z) {
             ),
           ]),
         )
-      : h("p", { class: "empty" }, "No company overrides yet — every company uses the AGN client."),
+      : emptyWithAction(
+          "No company overrides yet, so every company uses the AGN client. Save a company override above to give one company its own Zoho app.",
+          "Go to the form",
+          "ovrCompany",
+        ),
   );
 }
 window.Validate.bind({
@@ -1073,7 +1105,7 @@ $("#dcForm").addEventListener("submit", (e) => {
 window.Validate.bind({
   buttons: $("#ovrForm button[type=submit]"),
   rules: [
-    { el: $("#ovrCompany"), label: "Company" },
+    { value: () => ovrCompanySel.getValue(), label: "Company" },
     { el: $("#ovrId"), label: "Client ID" },
     { el: $("#ovrSecret"), label: "Client secret" },
   ],
@@ -1082,7 +1114,7 @@ $("#ovrForm").addEventListener("submit", (e) => {
   e.preventDefault();
   run(async () => {
     renderZohoClients(
-      await api(`/api/owner/companies/${$("#ovrCompany").value}/zoho-client`, {
+      await api(`/api/owner/companies/${ovrCompanySel.getValue()}/zoho-client`, {
         method: "PUT",
         body: {
           client_id: $("#ovrId").value,

@@ -184,7 +184,7 @@ export async function run({ ctx, page, assert }) {
       /Company/.test(await page.locator("#promptAddendumWrap .field-hint").innerText()),
       "the hint names Company",
     );
-    await picker.fill("Test");
+    await picker.fill("Test — do not use");
     await page
       .locator(`#${await picker.getAttribute("aria-controls")}`)
       .waitFor({ state: "visible" });
