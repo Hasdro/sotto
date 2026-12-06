@@ -28,6 +28,7 @@ class WatchZoho(FakeZoho):
     def __init__(self) -> None:
         super().__init__()
         self.watches: list[tuple[str, dict[str, Any]]] = []
+        self.deals: list[dict[str, Any]] | None = None
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/crm/v8/actions/watch":
@@ -38,6 +39,9 @@ class WatchZoho(FakeZoho):
                 200,
                 json={"watch": [{"code": "SUCCESS", "status": "success", "details": {}}]},
             )
+        if self.deals is not None and request.url.path == f"/crm/v8/Contacts/{CONTACT}/Deals":
+            self.requests.append(request)
+            return httpx.Response(200, json={"data": self.deals})
         return super().handler(request)
 
 
@@ -212,3 +216,88 @@ def test_an_expired_channel_is_refused(
     r = c.post("/api/hooks/zoho/notify", json={**hook, "ids": [DEAL]})
     assert r.status_code == 401
     assert store._q("SELECT * FROM zoho_changes") == []
+
+
+def test_a_change_refreshes_attached_crm_person_brief_and_keeps_prep_fields(
+    c: TestClient, store: CloudStore, zoho: WatchZoho, clock: Clock
+) -> None:
+    h = connected(c, store)
+    c.post("/api/v1/zoho/watch", headers=h)
+    item = zoho.watches[-1][1]
+    old = {
+        "tldr": "Renewal check-in",
+        "objective": "Confirm Q4 seat expansion",
+        "attendees": "Jane Doe",
+        "pains": "Manual reporting",
+        "competitors": "LegacyCRM",
+        "next_step": "Send updated quote",
+        "crm": {
+            "text": "Contact: Jane Doe, CFO\nOpen deal: Acme renewal — Qualification",
+            "meeting_id": "4150868000000500001",
+            "deal_id": DEAL,
+            "person": {"module": "Contacts", "id": CONTACT},
+        },
+    }
+    assert c.put("/api/v1/calls/call-crm/brief", json={"brief": old}, headers=h).status_code == 200
+
+    hook = {"channel_id": item["channel_id"], "token": item["token"], "module": "Deals"}
+    r = c.post("/api/hooks/zoho/notify", json={**hook, "ids": [DEAL], "operation": "update"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ok": True, "refreshed": 1}
+
+    brief = c.get("/api/v1/calls/call-crm/brief", headers=h).json()["brief"]
+    assert "Negotiation" in brief["crm"]["text"]
+    assert brief["crm"]["meeting_id"] == "4150868000000500001"
+    assert brief["crm"]["deal_id"] == DEAL
+    assert brief["crm"]["person"] == {"module": "Contacts", "id": CONTACT}
+    assert brief["tldr"] == "Renewal check-in"
+    assert brief["objective"] == "Confirm Q4 seat expansion"
+    assert brief["attendees"] == "Jane Doe"
+    assert brief["pains"] == "Manual reporting"
+    assert brief["competitors"] == "LegacyCRM"
+    assert brief["next_step"] == "Send updated quote"
+    assert brief["refreshed_at"] == clock.t
+    assert brief["changed"] == {"module": "Deals"}
+
+
+def test_a_change_updates_crm_deal_id_when_fresh_brief_has_one(
+    c: TestClient, store: CloudStore, zoho: WatchZoho, clock: Clock
+) -> None:
+    h = connected(c, store)
+    c.post("/api/v1/zoho/watch", headers=h)
+    item = zoho.watches[-1][1]
+    new_deal_id = "4150868000000300099"
+    zoho.deals = [
+        {
+            "id": new_deal_id,
+            "Deal_Name": "Acme expansion",
+            "Stage": "Proposal",
+            "Amount": 25000,
+            "Currency": "USD",
+            "Closing_Date": "2026-12-15",
+            "Owner": {"name": "Ada Admin"},
+        }
+    ]
+    old = {
+        "objective": "Expand account",
+        "crm": {
+            "text": "old text",
+            "meeting_id": None,
+            "deal_id": DEAL,
+            "person": {"module": "Contacts", "id": CONTACT},
+        },
+    }
+    assert c.put("/api/v1/calls/call-crm2/brief", json={"brief": old}, headers=h).status_code == 200
+
+    hook = {"channel_id": item["channel_id"], "token": item["token"], "module": "Deals"}
+    r = c.post("/api/hooks/zoho/notify", json={**hook, "ids": [DEAL], "operation": "update"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"ok": True, "refreshed": 1}
+
+    brief = c.get("/api/v1/calls/call-crm2/brief", headers=h).json()["brief"]
+    assert "Acme expansion" in brief["crm"]["text"]
+    assert brief["crm"]["deal_id"] == new_deal_id
+    assert brief["crm"]["meeting_id"] is None
+    assert brief["objective"] == "Expand account"
+    assert brief["refreshed_at"] == clock.t
+    assert brief["changed"] == {"module": "Deals"}

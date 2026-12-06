@@ -16,6 +16,7 @@ from starlette.testclient import TestClient
 from sotto_worker.adapters.email.smtp import Outgoing, SmtpAccount, send_mail
 from sotto_worker.cloud.app import CloudConfig, create_cloud_app
 from sotto_worker.cloud.bundle import Seed
+from sotto_worker.cloud.email.render import _inline, markdown_html, render
 from sotto_worker.cloud.store import CloudStore
 from tests.cloud.conftest import ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, PASSWORD
 from tests.cloud.fake_smtp import FakeSmtp
@@ -552,3 +553,42 @@ def test_rich_format_sends_markdown_as_html(
     assert html is not None
     assert plain.get_content().replace("\r\n", "\n").strip() == preview["text"]
     assert "<strong>Best regards,</strong>" in html.get_content()
+
+
+def test_markdown_links_escape_once_without_double_escaping() -> None:
+    raw = '[Click & Go](https://example.com/?a=1&b=2 "x")'
+    expected_link = '<a href="https://example.com/?a=1&amp;b=2">Click &amp; Go</a>'
+    inline_out = _inline(raw)
+    assert inline_out == expected_link
+    assert "&amp;amp;" not in inline_out
+
+    html_out = markdown_html(raw)
+    assert html_out == f"<p>{expected_link}</p>"
+    assert "&amp;amp;" not in html_out
+
+    rendered = render({"opening": "", "signature": ""}, subject="Test", body=raw, values={})
+    assert rendered.html == f"<p>{expected_link}</p>"
+    assert "&amp;amp;" not in rendered.html
+    assert rendered.text == "Click & Go"
+
+    # Non-http schemes drop the anchor and escape label once; plain text & bold/italic escape once.
+    mixed = (
+        "A & B <tag> **bold & more** *it & less* "
+        "[Bad & Link](javascript:alert) "
+        "[Mail & Us](mailto:sales@acme.test?a=1&b=2) "
+        "[Plain & Query](https://example.com/?a=1&b=2)"
+    )
+    mixed_html = markdown_html(mixed)
+    assert "&amp;amp;" not in mixed_html
+    assert (
+        mixed_html == "<p>A &amp; B &lt;tag&gt; <strong>bold &amp; more</strong> "
+        "<em>it &amp; less</em> Bad &amp; Link "
+        '<a href="mailto:sales@acme.test?a=1&amp;b=2">Mail &amp; Us</a> '
+        '<a href="https://example.com/?a=1&amp;b=2">Plain &amp; Query</a></p>'
+    )
+    assert _inline("[Star & Link](https://example.com/?a=*1*&b=*2*)") == (
+        '<a href="https://example.com/?a=*1*&amp;b=*2*">Star &amp; Link</a>'
+    )
+    assert _inline(f"**See {raw}**") == f"<strong>See {expected_link}</strong>"
+    assert markdown_html(f"- {raw}") == f"<ul><li>{expected_link}</li></ul>"
+    assert _inline(f"SOTTOLINK0END {raw}") == f"SOTTOLINK0END {expected_link}"
