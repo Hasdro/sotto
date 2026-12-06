@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import re
-import weakref
 from typing import Any
 
 from sotto_worker.adapters.whatsapp.gallabox import Param, Template
@@ -42,20 +41,15 @@ FIELDS = ("api_key", "api_secret", "account_id", "channel_id")
 # ZC-07: the channel can be picked from what Gallabox returns after the key is saved.
 OPTIONAL = frozenset({"channel_id"})
 TOKEN = re.compile(r"^[A-Za-z0-9_.:\-]{4,300}$")
-_ready: weakref.WeakSet[CloudStore] = weakref.WeakSet()
 
 
 def ensure(store: CloudStore) -> None:
-    if store in _ready:
-        return
-    with store._lock:
-        store._db.executescript(SCHEMA)
-    _ready.add(store)
+    """No-op: schema is created by startup migrations."""
+    _ = store
 
 
 def credentials(store: CloudStore, company_id: str) -> dict[str, str] | None:
     """Server-side only."""
-    ensure(store)
     rows = store._q("SELECT ciphertext FROM company_gallabox WHERE company_id = ?", (company_id,))
     if not rows:
         return None
@@ -77,7 +71,6 @@ def save(
 ) -> None:
     """Blank fields keep the saved value, so the admin can replace one without retyping all.
     Round 2 (D-078): with `company_id` the platform owner sets another company's keys."""
-    ensure(store)
     if company_id is not None:
         if not who.is_owner:
             raise CloudError("forbidden", "only the platform owner can do this")
@@ -112,7 +105,6 @@ def save_channel(
     ip: str = "",
 ) -> None:
     """The WhatsApp number picked from the discovered list (the id never left the server)."""
-    ensure(store)
     if company_id is not None:
         if not who.is_owner:
             raise CloudError("forbidden", "only the platform owner can do this")
@@ -164,7 +156,6 @@ def _write(
 def delete(
     store: CloudStore, who: Principal, *, company_id: str | None = None, ip: str = ""
 ) -> None:
-    ensure(store)
     if company_id is not None:
         if not who.is_owner:
             raise CloudError("forbidden", "only the platform owner can do this")
@@ -179,12 +170,10 @@ def delete(
 
 
 def configured(store: CloudStore, company_id: str) -> bool:
-    ensure(store)
     return bool(store._q("SELECT 1 FROM company_gallabox WHERE company_id = ?", (company_id,)))
 
 
 def status(store: CloudStore, company_id: str) -> dict[str, Any]:
-    ensure(store)
     rows = store._q("SELECT updated_at FROM company_gallabox WHERE company_id = ?", (company_id,))
     creds = credentials(store, company_id) if rows else None
     return {
@@ -200,7 +189,6 @@ def status(store: CloudStore, company_id: str) -> dict[str, Any]:
 
 
 def allowed(store: CloudStore, company_id: str) -> list[Template]:
-    ensure(store)
     rows = store._q(
         "SELECT * FROM gallabox_templates WHERE company_id = ? ORDER BY name, language",
         (company_id,),
@@ -226,7 +214,6 @@ def save_allowed(
     company_id: str | None = None,
     ip: str = "",
 ) -> None:
-    ensure(store)
     if company_id is not None:
         if not who.is_owner:
             raise CloudError("forbidden", "only the platform owner can do this")
@@ -262,7 +249,6 @@ def save_allowed(
 
 
 def claim_send(store: CloudStore, who: Principal, idem: str) -> str:
-    ensure(store)
     with store._tx() as db:
         rows = list(
             db.execute(

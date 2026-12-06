@@ -81,10 +81,6 @@ class Metering:
         self.s = store
         self.seed = seed
         self.table = table or PriceTable.load()
-        with store._tx() as db:
-            for stmt in SCHEMA.split(";"):
-                if stmt.strip():
-                    db.execute(stmt)
 
     # --- spend -----------------------------------------------------------------------------------
     def record_llm_usage(

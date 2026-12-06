@@ -255,8 +255,6 @@ class IntelligenceStore:
 
     def __init__(self, store: CloudStore) -> None:
         self.s = store
-        with self.s._lock:
-            self.s._db.executescript(INTELLIGENCE_SCHEMA)
 
     def _require_org_enabled(self, who: Principal) -> None:
         if not self.s.org_feature_on(who.company, "company_intelligence"):

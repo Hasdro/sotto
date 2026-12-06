@@ -150,13 +150,13 @@ class CardToneStore:
             self._db = db_or_store
             self._lock: threading.Lock | threading.RLock = lock or threading.RLock()
             self._owns_commit = self._db.isolation_level is not None
+            with self._lock:
+                self._db.executescript(SCHEMA)
         else:
             self._store = db_or_store
             self._db = db_or_store._db
             self._lock = db_or_store._lock
             self._owns_commit = False
-        with self._lock:
-            self._db.executescript(SCHEMA)
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:

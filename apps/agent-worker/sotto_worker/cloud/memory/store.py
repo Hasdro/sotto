@@ -148,10 +148,6 @@ def _scope_key(scope: str, user_id: str | None) -> tuple[MemoryScope, str]:
 class MemoryStore:
     def __init__(self, store: CloudStore) -> None:
         self.s = store
-        with store._tx() as db:
-            for stmt in SCHEMA.split(";"):
-                if stmt.strip():
-                    db.execute(stmt)
 
     # --- migration from cloud/learning/ ---------------------------------------------------------
     def migrate_from_learning(self, company_id: str) -> int:

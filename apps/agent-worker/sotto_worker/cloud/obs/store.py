@@ -49,14 +49,6 @@ CREATE INDEX IF NOT EXISTS idx_obs_call_issues_company_fp
 """
 
 
-def ensure_schema(store: CloudStore) -> None:
-    """Idempotently create the obs tables on the given CloudStore database."""
-    with store._tx() as db:
-        for stmt in SCHEMA.split(";"):
-            if stmt.strip():
-                db.execute(stmt)
-
-
 def _require_owner(actor: Principal) -> None:
     if actor.role != "owner":
         raise CloudError("forbidden", "only the platform owner may change call-log settings")
@@ -88,7 +80,6 @@ def set_logs_repo(
 ) -> None:
     """Owner sets the private GitHub logs repo (encrypted token in Vault)."""
     _require_owner(owner)
-    ensure_schema(store)
     cleaned = repo.strip()
     if len(cleaned) > 120 or not GITHUB_REPO.fullmatch(cleaned):
         raise CloudError("invalid", "repo must be in owner/name format")
@@ -108,7 +99,6 @@ def set_logs_repo(
 
 
 def get_logs_repo(store: CloudStore) -> tuple[str, str] | None:
-    ensure_schema(store)
     rows = store._q("SELECT repo, ciphertext FROM obs_logs_config WHERE id = 1")
     if not rows:
         return None
@@ -129,7 +119,6 @@ def set_company_call_logs(
 ) -> None:
     """Owner-only per-company switch for GitHub call logs (default off, audit-logged, L4)."""
     _require_owner(owner)
-    ensure_schema(store)
     store.company_row(company_id)
     t = now_ms()
     with store._tx() as db:
@@ -162,7 +151,6 @@ def set_user_override(
 ) -> None:
     """Owner-only per-user override for D-095 feature IDs (None resets to inherit company)."""
     _require_owner(owner)
-    ensure_schema(store)
     if feature_id not in PER_USER_OVERRIDE_IDS:
         raise CloudError(
             "invalid",
@@ -199,7 +187,6 @@ def set_user_override(
 
 def user_overrides_for(store: CloudStore, company_id: str, user_id: str) -> dict[str, bool]:
     """Return active D-095 per-user overrides for (company_id, user_id)."""
-    ensure_schema(store)
     rows = store._q(
         "SELECT feature_id, enabled FROM obs_user_overrides WHERE company_id = ? AND user_id = ?",
         (company_id, user_id),
@@ -213,7 +200,6 @@ def user_overrides_for(store: CloudStore, company_id: str, user_id: str) -> dict
 
 def call_logs_enabled_for(store: CloudStore, company_id: str, user_id: str) -> bool:
     """Effective L4 switch: user override wins if set, else company switch (default False)."""
-    ensure_schema(store)
     overrides = user_overrides_for(store, company_id, user_id)
     if "call_logs_github" in overrides:
         return overrides["call_logs_github"]
@@ -227,7 +213,6 @@ def call_logs_enabled_for(store: CloudStore, company_id: str, user_id: str) -> b
 def find_open_issue_by_fingerprint(
     store: CloudStore, company_id: str, fingerprint: str
 ) -> dict[str, Any] | None:
-    ensure_schema(store)
     rows = store._q(
         "SELECT * FROM obs_call_issues"
         " WHERE company_id = ? AND fingerprint = ? AND state = 'open'"
@@ -252,7 +237,6 @@ def record_call_issue(
     comment_count: int = 0,
 ) -> int:
     _require_tenant(actor, company_id)
-    ensure_schema(store)
     with store._tx() as db:
         cur: sqlite3.Cursor = db.execute(
             "INSERT INTO obs_call_issues"
@@ -279,7 +263,6 @@ def increment_issue_comments(
     store: CloudStore, actor: Principal, company_id: str, issue_id: int
 ) -> None:
     _require_tenant(actor, company_id)
-    ensure_schema(store)
     with store._tx() as db:
         db.execute(
             "UPDATE obs_call_issues SET comment_count = comment_count + 1"
@@ -290,7 +273,6 @@ def increment_issue_comments(
 
 def list_call_issues(store: CloudStore, actor: Principal, company_id: str) -> list[dict[str, Any]]:
     _require_tenant(actor, company_id)
-    ensure_schema(store)
     if actor.role in ("owner", "admin"):
         rows = store._q(
             "SELECT * FROM obs_call_issues WHERE company_id = ? ORDER BY id DESC LIMIT 100",
@@ -307,7 +289,6 @@ def list_call_issues(store: CloudStore, actor: Principal, company_id: str) -> li
 
 def delete_call_issue(store: CloudStore, actor: Principal, company_id: str, issue_id: int) -> bool:
     _require_tenant(actor, company_id)
-    ensure_schema(store)
     with store._tx() as db:
         if actor.role in ("owner", "admin"):
             cur = db.execute(

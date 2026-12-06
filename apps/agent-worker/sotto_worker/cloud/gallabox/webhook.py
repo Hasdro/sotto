@@ -25,7 +25,6 @@ import hmac
 import json
 import re
 import secrets
-import weakref
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -34,7 +33,6 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from sotto_worker.cloud import features
-from sotto_worker.cloud.gallabox import data
 from sotto_worker.cloud.store import CloudStore, Principal, now_ms
 from sotto_worker.server.vault import VaultError
 
@@ -62,26 +60,13 @@ CREATE TABLE IF NOT EXISTS whatsapp_status (
   PRIMARY KEY (company_id, message_id)
 );
 """
-_ready: weakref.WeakSet[CloudStore] = weakref.WeakSet()
-
-
-def ensure(store: CloudStore) -> None:
-    if store in _ready:
-        return
-    data.ensure(store)
-    with store._lock:
-        store._db.executescript(SCHEMA)
-        have = {r["name"] for r in store._db.execute("PRAGMA table_info(whatsapp_sends)")}
-        if "message_id" not in have:  # migrate cloud.db in place
-            store._db.execute("ALTER TABLE whatsapp_sends ADD COLUMN message_id TEXT")
-    _ready.add(store)
+ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (("whatsapp_sends", "message_id", "TEXT"),)
 
 
 def remember_message(store: CloudStore, company_id: str, idem: str, message_id: str) -> None:
     """Called after a send: links the send log row to Gallabox's message id."""
     if not message_id or not MESSAGE_ID.match(message_id):
         return
-    ensure(store)
     with store._tx() as db:
         db.execute(
             "UPDATE whatsapp_sends SET message_id = ? WHERE company_id = ? AND idem = ?",
@@ -204,8 +189,6 @@ def make_routes(
     bad_secret_record: Callable[[str], None] = lambda _key: None,
     log: Callable[[str], None] = lambda _l: None,
 ) -> list[Route]:
-    ensure(store)
-
     def hook_of(hook_id: str) -> tuple[str, str] | None:
         rows = store._q("SELECT * FROM gallabox_hooks WHERE hook_id = ?", (hook_id,))
         if not rows:

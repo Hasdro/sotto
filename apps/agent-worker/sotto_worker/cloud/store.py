@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from sotto_worker.cloud import auth, features
+from sotto_worker.cloud.migrations import apply_migrations
 from sotto_worker.cloud.passwords import (
     DUMMY_HASH,
     hash_password,
@@ -659,49 +660,38 @@ class CloudStore:
         self._lock = threading.Lock()
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
-        self._db.executescript(SCHEMA)
-        self._add_missing_columns()
-        self._platform_schema()
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA foreign_keys=ON")
+        apply_migrations(self._db)
+        self._ensure_byo_migrated()
         self.migrate_legacy_context()
 
-    def _platform_schema(self) -> None:
-        """T-079 tables (owner platform). On the first start after the upgrade, every company that
+    def _ensure_byo_migrated(self) -> None:
+        """T-079 BYO data migration: on the first start after the upgrade, every company that
         already has its own keys or model routes keeps them working: BYO is switched on for it
         (D-059 BYO, so nothing a company set up stops working; the owner may switch it off)."""
-        from sotto_worker.cloud.intelligence.store import INTELLIGENCE_SCHEMA
-        from sotto_worker.cloud.owner.platform import SCHEMA as PLATFORM_SCHEMA
-
-        self._db.executescript(PLATFORM_SCHEMA)
-        self._db.executescript(INTELLIGENCE_SCHEMA)
         done = self._db.execute(
             "SELECT 1 FROM platform_settings WHERE key = 'byo_migrated'"
         ).fetchone()
         if done is None:
             t = now_ms()
             self._db.execute("BEGIN IMMEDIATE")
-            self._db.execute(
-                "INSERT OR IGNORE INTO company_byo(company_id, enabled_at)"
-                " SELECT company_id, ? FROM company_keys UNION"
-                " SELECT company_id, ? FROM company_routes",
-                (t, t),
-            )
-            self._db.execute(
-                "INSERT INTO platform_settings(key, value, updated_at)"
-                " VALUES ('byo_migrated', '1', ?)",
-                (t,),
-            )
+            try:
+                self._db.execute(
+                    "INSERT OR IGNORE INTO company_byo(company_id, enabled_at)"
+                    " SELECT company_id, ? FROM company_keys UNION"
+                    " SELECT company_id, ? FROM company_routes",
+                    (t, t),
+                )
+                self._db.execute(
+                    "INSERT INTO platform_settings(key, value, updated_at)"
+                    " VALUES ('byo_migrated', '1', ?)",
+                    (t,),
+                )
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
             self._db.execute("COMMIT")
-
-    def _add_missing_columns(self) -> None:
-        """Columns added after a database was created (CREATE TABLE IF NOT EXISTS keeps the old
-        shape): add them, empty, so an existing server keeps its data."""
-        for table, column, kind in ADDED_COLUMNS:
-            have = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
-            if column not in have:
-                self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
-        self._db.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS sessions_refresh ON sessions(refresh_hash)"
-        )
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:

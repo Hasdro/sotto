@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import hashlib
 import ipaddress
@@ -22,7 +23,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import urlsplit
 
 import httpx
@@ -268,10 +269,45 @@ def route_is_server_safe(route: StageRoute) -> bool:
     return not (host == "localhost" or "." not in host or host.endswith(local_suffixes))
 
 
-async def mint_stt_token(vendor: str, key: str) -> dict[str, Any]:
+def _raise_as_httpx_error(err: httpx2.HTTPError) -> NoReturn:
+    """Translate httpx2 exceptions to httpx equivalents for callers catching httpx.HTTPError."""
+    if isinstance(err, httpx2.HTTPStatusError):
+        req = httpx.Request(err.request.method, str(err.request.url))
+        resp = httpx.Response(err.response.status_code, request=req)
+        raise httpx.HTTPStatusError(str(err), request=req, response=resp) from err
+    if isinstance(err, httpx2.TimeoutException):
+        raise httpx.TimeoutException(str(err)) from err
+    if isinstance(err, httpx2.ConnectError):
+        raise httpx.ConnectError(str(err)) from err
+    raise httpx.HTTPError(str(err)) from err
+
+
+@contextlib.asynccontextmanager
+async def _outbound_session(
+    http_client: httpx2.AsyncClient | httpx.AsyncClient | None,
+) -> AsyncIterator[httpx2.AsyncClient | httpx.AsyncClient]:
+    """Use the shared pooled client when supplied; otherwise open and close a one-off client."""
+    if http_client is not None:
+        try:
+            yield http_client
+        except httpx2.HTTPError as err:
+            _raise_as_httpx_error(err)
+    else:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            yield client
+
+
+async def mint_stt_token(
+    vendor: str,
+    key: str,
+    *,
+    http_client: httpx2.AsyncClient | httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
     """A short-lived streaming token, so the vendor key never has to reach the browser (D-022).
     AssemblyAI v3 and Speechmatics both accept these on the WebSocket URL."""
-    async with httpx.AsyncClient(timeout=8) as client:
+    if vendor not in ("assemblyai", "speechmatics"):
+        raise CloudError("invalid", f"no short-lived tokens for {vendor}")
+    async with _outbound_session(http_client) as client:
         if vendor == "assemblyai":
             r = await client.get(
                 "https://streaming.assemblyai.com/v3/token",
@@ -280,19 +316,23 @@ async def mint_stt_token(vendor: str, key: str) -> dict[str, Any]:
             )
             r.raise_for_status()
             return {"token": r.json()["token"], "param": "token", "ttl_s": 60}
-        if vendor == "speechmatics":
-            r = await client.post(
-                "https://mp.speechmatics.com/v1/api_keys",
-                params={"type": "rt"},
-                headers={"Authorization": f"Bearer {key}"},
-                json={"ttl": STT_TOKEN_TTL_S},
-            )
-            r.raise_for_status()
-            return {"token": r.json()["key_value"], "param": "jwt", "ttl_s": STT_TOKEN_TTL_S}
-    raise CloudError("invalid", f"no short-lived tokens for {vendor}")
+        r = await client.post(
+            "https://mp.speechmatics.com/v1/api_keys",
+            params={"type": "rt"},
+            headers={"Authorization": f"Bearer {key}"},
+            json={"ttl": STT_TOKEN_TTL_S},
+        )
+        r.raise_for_status()
+        return {"token": r.json()["key_value"], "param": "jwt", "ttl_s": STT_TOKEN_TTL_S}
 
 
-async def list_models(provider_id: str, url: str, key: str) -> list[str]:
+async def list_models(
+    provider_id: str,
+    url: str,
+    key: str,
+    *,
+    http_client: httpx2.AsyncClient | httpx.AsyncClient | None = None,
+) -> list[str]:
     """ "Test" for a model key, run here so devices never need keys they do not use. The URL is
     the vendor's own models endpoint from the seed catalogue, never from the request."""
     headers = (
@@ -300,7 +340,7 @@ async def list_models(provider_id: str, url: str, key: str) -> list[str]:
         if provider_id == "anthropic"
         else {"Authorization": f"Bearer {key}"}
     )
-    async with httpx.AsyncClient(timeout=8) as client:
+    async with _outbound_session(http_client) as client:
         r = await client.get(url, headers=headers)
         r.raise_for_status()
         data = r.json().get("data") or []
@@ -375,9 +415,55 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         otp_guess_limit,
         hook_secret_limit,
     )
-    minter = config.stt_minter or mint_stt_token
+    # PERF-04: one pooled outbound client for the cloud app (closed in lifespan exit;
+    # non-lifespan requests use a request-scoped client closed before the response finishes).
+    lifespan_client: httpx2.AsyncClient | None = None
+    req_http_client: contextvars.ContextVar[list[httpx2.AsyncClient] | None] = (
+        contextvars.ContextVar("cloud_req_http_client", default=None)
+    )
+
+    def make_http_client() -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
+            transport=config.llm_transport,
+            timeout=10.0,
+            limits=httpx2.Limits(
+                max_connections=200, max_keepalive_connections=50, keepalive_expiry=120.0
+            ),
+        )
+
+    def get_http_client() -> httpx2.AsyncClient | None:
+        if lifespan_client is not None and not lifespan_client.is_closed:
+            return lifespan_client
+        box = req_http_client.get()
+        if box is None:
+            return None
+        if not box:
+            box.append(make_http_client())
+        return box[0]
+
+    @contextlib.asynccontextmanager
+    async def http_request_scope() -> AsyncIterator[None]:
+        if lifespan_client is not None and not lifespan_client.is_closed:
+            yield
+            return
+        box: list[httpx2.AsyncClient] = []
+        token = req_http_client.set(box)
+        try:
+            yield
+        finally:
+            req_http_client.reset(token)
+            if box:
+                await box[0].aclose()
+
+    async def default_minter(vendor: str, key: str) -> dict[str, Any]:
+        return await mint_stt_token(vendor, key, http_client=get_http_client())
+
+    async def default_tester(provider_id: str, url: str, key: str) -> list[str]:
+        return await list_models(provider_id, url, key, http_client=get_http_client())
+
+    minter = config.stt_minter or default_minter
     learning = LearningStore(store)
-    tester = config.key_tester or list_models
+    tester = config.key_tester or default_tester
     stt_key_env = {"assemblyai": "ASSEMBLYAI_API_KEY", "speechmatics": "SPEECHMATICS_API_KEY"}
     static_root = config.static_dir.resolve() if config.static_dir else None
     # REL-01: mail and call logs wait in the SQLite outbox; the handlers are filled in below.
@@ -461,14 +547,6 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     # ZC-12 (T-083 hub lines 1-4): spend caps are enforced on key and STT-token delivery, and
     # the owner gets one email per company, month and level (80 %, 100 %).
     metering = Metering(store, seed)
-    # SEC-01: one pooled connection set to the LLM vendors, shared by every proxied request and
-    # closed when the app stops; tests swap the transport for a mock.
-    llm_client = httpx2.AsyncClient(
-        transport=config.llm_transport,
-        limits=httpx2.Limits(
-            max_connections=500, max_keepalive_connections=100, keepalive_expiry=120.0
-        ),
-    )
     llm_tasks: set[asyncio.Task[Any]] = set()
 
     async def notify_owner(subject: str, text: str) -> None:
@@ -1525,7 +1603,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             token = await minter(vendor, key)
             store.record_stt_mint(who)
             return JSONResponse(token, headers={"Cache-Control": "no-store"})
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, httpx2.HTTPError) as e:
             config.log(f"stt token {vendor}: {type(e).__name__}")
             return fail(HTTPStatus.BAD_GATEWAY, "vendor", f"{vendor} refused the key; test it")
 
@@ -1671,7 +1749,10 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         key, key_source = found
         try:
             adapter = make_llm(
-                route, clock=RealClock(), env={key_env: key, **extra_env}, http_client=llm_client
+                route,
+                clock=RealClock(),
+                env={key_env: key, **extra_env},
+                http_client=get_http_client(),
             )
         except ValueError:
             raise CloudError("invalid", f"no server-side model route for {stage}") from None
@@ -2501,9 +2582,14 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         store.github_delete(who, ip=ip_of(r))
         return JSONResponse({"ok": True})
 
+    def github_http_client() -> httpx2.AsyncClient | None:
+        return None if config.github_transport is not None else get_http_client()
+
     async def o_github_test(_r: Request, _who: Principal) -> Response:
         return JSONResponse(
-            await github_mod.test_repo(store, transport=config.github_transport),
+            await github_mod.test_repo(
+                store, transport=config.github_transport, http_client=github_http_client()
+            ),
             headers={"Cache-Control": "no-store"},
         )
 
@@ -2517,6 +2603,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
                 page_url=str(data.get("page_url", "")),
                 screenshot_url=str(data.get("screenshot_url") or "") or None,
                 transport=config.github_transport,
+                http_client=github_http_client(),
             ),
             status_code=HTTPStatus.CREATED,
         )
@@ -2565,6 +2652,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             page_url=str(report.get("page_url") or ""),
             screenshot_url=shot or None,
             transport=config.github_transport,
+            http_client=github_http_client(),
         )
         store.mark_bug_report_submitted(report["id"], str(created["issue_url"]))
         return JSONResponse(created, headers={"Cache-Control": "no-store"})
@@ -3069,16 +3157,22 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+        nonlocal lifespan_client
+        http_client = make_http_client()
+        lifespan_client = http_client
+        web.state.http_client = http_client
+        out.http_client = http_client
         stop = asyncio.Event()
         task = asyncio.create_task(scheduler.run(stop)) if config.run_scheduler else None
         try:
             yield
         finally:
+            lifespan_client = None
             stop.set()
             if task is not None:
                 await task
             await asyncio.gather(*outbox_inflight, return_exceptions=True)
-            await llm_client.aclose()
+            await http_client.aclose()
 
     allowed = {o.rstrip("/") for o in config.allowed_origins}
     if config.public_origin:
@@ -3088,9 +3182,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     web = Starlette(routes=routes, lifespan=lifespan)
     web.state.outbox = outbox
     web.state.scheduler = scheduler
-    out = Headers(web, frozenset(allowed))
+    web.state.http_client = None
+    out = Headers(web, frozenset(allowed), http_scope=http_request_scope)
     out.scheduler = scheduler
     out.outbox = outbox
+    out.http_client = None
     return out
 
 
@@ -3099,10 +3195,18 @@ class Headers:
 
     scheduler: Scheduler | None = None  # T-081: the server's one runner (tests call tick)
     outbox: CloudOutbox | None = None  # REL-01: the persistent mail and call-log outbox
+    http_client: httpx2.AsyncClient | None = None  # PERF-04: pooled outbound client
 
-    def __init__(self, app: ASGIApp, allowed_origins: frozenset[str] = frozenset()) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        allowed_origins: frozenset[str] = frozenset(),
+        *,
+        http_scope: Callable[[], contextlib.AbstractAsyncContextManager[None]] | None = None,
+    ) -> None:
         self.app = app
         self.allowed_origins = allowed_origins
+        self.http_scope = http_scope
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -3145,4 +3249,8 @@ class Headers:
                 ]
             await send(message)
 
-        await self.app(scope, receive, send_with)
+        if self.http_scope is not None:
+            async with self.http_scope():
+                await self.app(scope, receive, send_with)
+        else:
+            await self.app(scope, receive, send_with)
