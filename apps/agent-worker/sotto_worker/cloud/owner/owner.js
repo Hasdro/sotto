@@ -524,14 +524,47 @@ async function loadCompanies() {
 }
 $("#search").addEventListener("input", renderCompanies);
 $("#statusFilter").addEventListener("change", renderCompanies);
+// SS-302: filter options carry counts (within the current search); two empty states.
+const STATUS_LABELS = {
+  "": "All statuses",
+  trial: "Trial",
+  active: "Active",
+  expired: "Expired",
+  suspended: "Suspended",
+};
 function renderCompanies() {
-  const q = $("#search").value.trim().toLowerCase();
+  const raw = $("#search").value.trim();
+  const q = raw.toLowerCase();
   const st = $("#statusFilter").value;
-  const rows = companies.filter(
-    (c) =>
-      (!st || c.status === st) &&
-      (!q || c.name.toLowerCase().includes(q) || (c.admin_email || "").includes(q)),
+  const matchesQuery = companies.filter(
+    (c) => !q || c.name.toLowerCase().includes(q) || (c.admin_email || "").includes(q),
   );
+  for (const o of $("#statusFilter").options) {
+    const n = matchesQuery.filter((c) => !o.value || c.status === o.value).length;
+    o.textContent = `${STATUS_LABELS[o.value] ?? o.value} (${n})`;
+  }
+  const rows = matchesQuery.filter((c) => !st || c.status === st);
+  const clearSearch = () => {
+    $("#search").value = "";
+    renderCompanies();
+  };
+  const clearFilter = () => {
+    $("#statusFilter").value = "";
+    renderCompanies();
+  };
+  const emptyCell = () => {
+    if (!companies.length)
+      return "No companies yet. Companies appear when someone signs up in the app, or press New company.";
+    if (raw && !matchesQuery.length)
+      return [
+        `No company matches '${raw}'. `,
+        h("button", { type: "button", class: "ghost", onclick: clearSearch }, "Clear search"),
+      ];
+    return [
+      `No companies with status ${STATUS_LABELS[st] ?? st}. `,
+      h("button", { type: "button", class: "ghost", onclick: clearFilter }, "Clear filter"),
+    ];
+  };
   $("#companies tbody").replaceChildren(
     ...(rows.length
       ? rows.map((c) => {
@@ -542,10 +575,15 @@ function renderCompanies() {
             "tr",
             {
               tabindex: 0,
-              onclick: () => openCompany(c.id),
+              onclick: (e) => !e.target.closest("a") && openCompany(c.id),
               onkeydown: (e) => e.key === "Enter" && openCompany(c.id),
             },
-            h("td", {}, h("b", {}, c.name), h("span", { class: "meta" }, c.admin_email || "")),
+            h(
+              "td",
+              {},
+              h("b", {}, h("a", { href: companyHref(c.id) }, c.name)),
+              h("span", { class: "meta" }, c.admin_email || ""),
+            ),
             h(
               "td",
               {},
@@ -582,26 +620,16 @@ function renderCompanies() {
             h("td", {}, fmtWhen(c.last_active)),
           );
         })
-      : [
-          h(
-            "tr",
-            {},
-            h(
-              "td",
-              { colspan: 7, class: "empty" },
-              companies.length
-                ? "No company matches."
-                : "No companies yet. Companies appear when someone signs up in the app, or press New company.",
-            ),
-          ),
-        ]),
+      : [h("tr", {}, h("td", { colspan: 7, class: "empty" }, emptyCell()))]),
   );
 }
 
-// Round 2 (D-078): a company opens as its own page, in a new tab, where the vendor does
-// Gallabox, email per user and the other per-company work. Same origin, same sign-in.
+// Round 2 (D-078): a company opens as its own page, where the vendor does Gallabox, email
+// per user and the other per-company work. Same origin, same sign-in. SS-302: same tab, so a
+// second click never piles up tabs; Back returns to the console view (#v-companies).
+const companyHref = (id) => `/owner/company.html?id=${encodeURIComponent(id)}`;
 function openCompany(id) {
-  window.open(`/owner/company.html?id=${encodeURIComponent(id)}`, "_blank", "noopener");
+  location.assign(companyHref(id));
 }
 
 function showSecret(title, value) {
