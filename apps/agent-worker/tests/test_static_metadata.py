@@ -31,3 +31,15 @@ def test_landing_scale_card_matches_plan_seats() -> None:
     assert match, "Scale seats line not found"
     assert match.group(1) == f"Up to {PLANS['scale']['seats']} agents"
     assert "Unlimited agents" not in html
+
+
+def test_landing_i18n_scale_seats_match_html_and_plan() -> None:
+    html = (ROOT / "apps/landing/index.html").read_text(encoding="utf-8")
+    html_text = re.search(r'<li data-i18n="pricing\.scale\.seats">([^<]*)</li>', html)
+    assert html_text
+    i18n = (ROOT / "apps/landing/i18n.js").read_text(encoding="utf-8")
+    values = re.findall(r'"pricing\.scale\.seats":\s*"([^"]*)"', i18n)
+    assert len(values) == 2, "expected one EN and one AR value"
+    en, ar = values
+    assert en == html_text.group(1)
+    assert str(PLANS["scale"]["seats"]) in ar
