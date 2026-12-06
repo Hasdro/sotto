@@ -1506,3 +1506,133 @@ button.sev-p2 {
 .saved-chip[hidden] {
   display: none;
 }
+
+/* ---------- SS-404: responsive pass (768 and 390 px) ----------------------------------------
+ * Usable, not redesigned: 24 px minimum targets, wrapping long button labels, aligned header strips. */
+input[type="checkbox"],
+input[type="radio"] {
+  inline-size: 24px;
+  block-size: 24px;
+}
+label:has(input[type="checkbox"], input[type="radio"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--ss-space-sm);
+  min-block-size: 28px;
+}
+summary {
+  min-block-size: 24px;
+  padding-block: 3px;
+  cursor: pointer;
+}
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--ss-space-md);
+}
+.who #whoEmail {
+  flex-basis: 100%;
+}
+.who a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 28px;
+  white-space: nowrap;
+}
+@media (min-width: 900px) {
+  /* "Take the tour" (SS-103 note): at 1280x900 the footer fits without scrolling the sidebar.
+     The section list gives way (scrolls) before the footer does. */
+  .side {
+    gap: var(--ss-space-md);
+    overflow: hidden;
+  }
+  .tabs {
+    flex: 0 1 auto;
+    min-block-size: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .tabs button {
+    min-block-size: 34px;
+  }
+  .who {
+    flex: none;
+  }
+}
+@media (max-width: 899px) {
+  /* The links and the two buttons form one strip that scrolls like the section tabs. */
+  .who {
+    order: 4;
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    min-inline-size: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .who > * {
+    flex: none;
+  }
+  #matrix tbody th,
+  #matrix thead th:first-child {
+    inline-size: 11rem;
+    min-inline-size: 11rem;
+    max-inline-size: 11rem;
+    white-space: normal;
+  }
+}
+/* Call logs and Local models: the header strip (SS-312) and each row share one grid. */
+#logs-company-list .row,
+#logs-company-list .col-head,
+#local-models-list .row,
+#local-models-list .col-head {
+  display: grid;
+  align-items: center;
+  justify-content: stretch;
+  column-gap: var(--ss-space-md);
+}
+#logs-company-list .row,
+#logs-company-list .col-head {
+  grid-template-columns: minmax(0, 1fr) 120px;
+}
+#local-models-list .row,
+#local-models-list .col-head {
+  grid-template-columns: minmax(0, 1fr) 90px 90px 190px;
+}
+#logs-company-list .col-head,
+#local-models-list .col-head {
+  margin-top: 0;
+}
+@media (max-width: 520px) {
+  /* The pinned name column stays under half of the table box, so the checkboxes stay reachable. */
+  #matrix tbody th,
+  #matrix thead th:first-child {
+    inline-size: 7.5rem;
+    min-inline-size: 7.5rem;
+    max-inline-size: 7.5rem;
+  }
+  /* The header would take a fifth of a 844 px screen: let it scroll away with the page. */
+  .side {
+    position: static;
+  }
+  /* Each cell carries its own label here, so the strip goes and the row wraps. */
+  #logs-company-list .col-head,
+  #local-models-list .col-head {
+    display: none;
+  }
+  #logs-company-list .row,
+  #local-models-list .row {
+    display: flex;
+    justify-content: flex-start;
+    column-gap: var(--ss-space-lg);
+  }
+  #logs-company-list .row > :first-child,
+  #local-models-list .row > :first-child {
+    flex-basis: 100%;
+  }
+  .ss-main button {
+    max-inline-size: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+}
