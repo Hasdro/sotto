@@ -50,3 +50,19 @@ def test_bug_report_issue_body_does_not_duplicate_reported_from() -> None:
     )
     assert "Reported from:" not in body
     assert "Reported by a@b.test (Acme)" in body
+
+
+def test_owner_console_bug_status_list_matches_server_enum() -> None:
+    """SS-205: the console keeps ONE status list (value + Title Case label); its values are
+    the server's slugs, in the server's order."""
+    import re
+    from pathlib import Path
+
+    from sotto_worker.cloud.store import BUG_STATUSES
+
+    js = (Path(bugreports.__file__).parent / "owner" / "owner.js").read_text()
+    block = re.search(r"const BUG_STATUS_OPTIONS = \[(.*?)\];", js, re.S)
+    assert block, "owner.js must define BUG_STATUS_OPTIONS"
+    pairs = re.findall(r'\["([a-z]+)",\s*"([^"]+)"\]', block.group(1))
+    assert tuple(v for v, _ in pairs) == BUG_STATUSES
+    assert all(label == value.title() for value, label in pairs)
