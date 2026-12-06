@@ -115,10 +115,6 @@ def _clip(value: object, n: int) -> str:
 class CoachingStore:
     def __init__(self, store: CloudStore) -> None:
         self.s = store
-        with store._tx() as db:
-            for stmt in SCHEMA.split(";"):
-                if stmt.strip():
-                    db.execute(stmt)
 
     # --- who sees whom ---------------------------------------------------------------------------
     def _people(self, who: Principal) -> list[sqlite3.Row]:

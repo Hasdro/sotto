@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
-import weakref
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -56,15 +55,6 @@ CREATE TABLE IF NOT EXISTS email_attachments (
 );
 CREATE INDEX IF NOT EXISTS email_attachments_company ON email_attachments(company_id);
 """
-_ready: weakref.WeakSet[CloudStore] = weakref.WeakSet()
-
-
-def ensure(store: CloudStore) -> None:
-    if store in _ready:
-        return
-    with store._lock:
-        store._db.executescript(SCHEMA)
-    _ready.add(store)
 
 
 def check_file(name: str, declared: str, blob: bytes) -> str:
@@ -85,7 +75,6 @@ def check_file(name: str, declared: str, blob: bytes) -> str:
 
 
 def listing(store: CloudStore, company_id: str) -> list[dict[str, Any]]:
-    ensure(store)
     return [
         dict(r)
         for r in store._q(
@@ -114,7 +103,6 @@ def _wanted(chosen: Any) -> list[str]:
 def describe(store: CloudStore, company_id: str, chosen: Any) -> list[dict[str, Any]]:
     """Id, name and size of the chosen files (no bytes), only from this company's list."""
     wanted = _wanted(chosen)
-    ensure(store)
     known = {str(a["id"]): a for a in listing(store, company_id)}
     if any(w not in known for w in wanted):
         raise CloudError("invalid", "pick attachments from your admin's list")
@@ -124,7 +112,6 @@ def describe(store: CloudStore, company_id: str, chosen: Any) -> list[dict[str, 
 def pick(store: CloudStore, company_id: str, chosen: Any) -> list[tuple[str, str, bytes]]:
     """The files for one email (with their bytes), only from this company's list."""
     wanted = _wanted(chosen)
-    ensure(store)
     out = []
     for w in wanted:
         rows = store._q(
@@ -143,7 +130,6 @@ def make_routes(
     app_route: Wrap,
     ip_of: Callable[[Request], str],
 ) -> list[Route]:
-    ensure(store)
 
     @app_route
     async def admin_list(_r: Request, who: Principal) -> Response:

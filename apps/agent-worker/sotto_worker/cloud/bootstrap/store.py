@@ -73,10 +73,6 @@ def _text(value: object, name: str, limit: int) -> str:
 class BootstrapStore:
     def __init__(self, store: CloudStore) -> None:
         self.s = store
-        with store._tx() as db:
-            for stmt in SCHEMA.split(";"):
-                if stmt.strip():
-                    db.execute(stmt)
 
     # --- gates -----------------------------------------------------------------------------------
     def consent(self, company_id: str) -> dict[str, Any] | None:

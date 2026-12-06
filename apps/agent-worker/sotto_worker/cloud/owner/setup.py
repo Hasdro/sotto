@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 from sotto_worker.cloud.obs import store as obs_store
-from sotto_worker.cloud.routing import local_models as lm
 from sotto_worker.cloud.store import CloudStore, Principal
 
 
@@ -13,8 +12,6 @@ def owner_setup_steps(store: CloudStore, owner: Principal | None = None) -> list
     """Return owner-role setup steps with live status, what-this-does, default, and Fix it href."""
     if owner is not None:
         obs_store._require_owner(owner)
-    obs_store.ensure_schema(store)
-    lm.ensure_schema(store)
     logs_cfg = obs_store.get_logs_repo(store)
     company_count = int(store._q("SELECT COUNT(*) AS c FROM companies")[0]["c"])
     provider_keys = (

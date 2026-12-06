@@ -36,9 +36,6 @@ class PersistentRateLimit:
         self.per_key = per_key
         self.window_ms = round(window_s * 1000)
         self._clock = clock
-        with store._tx() as db:
-            for stmt in SCHEMA:
-                db.execute(stmt)
 
     def _now(self, now: int | None) -> int:
         return self._clock() if now is None else now

@@ -157,10 +157,6 @@ class CoachStore:
     def __init__(self, store: CloudStore, *, clock: Callable[[], int] = now_ms) -> None:
         self.s = store
         self.clock = clock
-        with store._tx() as db:
-            for stmt in SCHEMA.split(";"):
-                if stmt.strip():
-                    db.execute(stmt)
 
     # --- Prep chat & Game plans (B2) -------------------------------------------------------------
 

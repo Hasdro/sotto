@@ -50,9 +50,6 @@ def make_routes(
     send_limit: Callable[[str], bool] = lambda _key: True,
     log: Callable[[str], None] = lambda _l: None,
 ) -> list[Route]:
-    data.ensure(store)
-    attachments.ensure(store)
-
     async def test_send(account: SmtpAccount | None, to: str) -> tuple[bool, Response]:
         """Sends the test email; returns (worked, response). The caller records the result."""
         if account is None:
