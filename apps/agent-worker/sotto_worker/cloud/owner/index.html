@@ -155,11 +155,13 @@
 
     <section id="v-spend" class="view" hidden>
       <header class="page-head"><h1 class="ss-page-title">Spend</h1><p class="ss-lead ss-muted">Estimated AI and speech-to-text spend on AGN's keys this month, from the calls each company's apps report and the seed price table (D-060, D-061).</p></header>
-      <div class="panel" id="spendPolicy"><p class="note">At 80% an alert is sent (calls continue). At 100% AGN platform keys are withheld until you raise the cap or the month ends (BYO keys are unaffected).</p></div>
+      <div class="panel" id="spendPolicy"><p class="note">At 80% an alert is sent (calls continue). At 100% AGN platform keys are withheld until you raise the cap or the month ends (BYO keys are unaffected).</p>
+        <p class="note" id="spendScope"></p>
+        <p class="note" id="spendCapNote"></p></div>
       <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Spend table"><table id="spend">
-        <thead><tr><th scope="col">Company</th><th scope="col">This month (estimate)</th><th scope="col">Cap</th><th scope="col">State</th><th scope="col">New cap (USD)</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody></tbody></table></section></div>
+        <thead><tr><th scope="col">Company</th><th scope="col">This month (estimate) <small>Platform keys only</small></th><th scope="col">Company monthly spend cap</th><th scope="col">State</th><th scope="col">New cap (USD)</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody></tbody><tfoot></tfoot></table></section></div>
       <p class="ss-muted" id="spendNote"></p>
     </section>
 

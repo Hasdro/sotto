@@ -1294,8 +1294,45 @@ async function loadSpend() {
   const data = await api("/api/owner/spend");
   const policyEl = $("#spendPolicy p");
   if (policyEl && data.at_cap_behaviour) policyEl.textContent = data.at_cap_behaviour;
+  const priceNote = `Prices from seed table, checked ${data.checked} — not a vendor bill`;
   $("#spendNote").textContent =
     `Estimates from seed/models/prices.yaml (checked ${data.checked}); not a vendor bill. Stages a company runs on its own keys (BYO) are not counted.`;
+  $("#spendScope").textContent = `Platform keys only — BYO stages not counted. ${priceNote}.`;
+  const jobCap =
+    data.routing_job_cap_usd === null || data.routing_job_cap_usd === undefined
+      ? "not set"
+      : `${Number(data.routing_job_cap_usd).toFixed(2)} USD`;
+  $("#spendCapNote").textContent =
+    `Company monthly spend cap — separate from the routing-job budget cap (${jobCap}, set under Routing job).`;
+  const spendSum = data.companies.reduce((a, c) => a + c.spend_usd, 0);
+  const capped = data.companies.filter((c) => c.cap_usd !== null);
+  const capSum = capped.reduce((a, c) => a + c.cap_usd, 0);
+  $("#spend tfoot").replaceChildren(
+    h(
+      "tr",
+      {},
+      h("th", { scope: "row" }, "Total"),
+      h(
+        "td",
+        { class: "num" },
+        `${spendSum.toFixed(2)} USD`,
+        h("small", { class: "ss-muted" }, ` platform keys · prices checked ${data.checked}`),
+      ),
+      h(
+        "td",
+        { class: "num" },
+        `${capSum.toFixed(2)} USD`,
+        h(
+          "small",
+          { class: "ss-muted" },
+          ` ${capped.length} of ${data.companies.length} have a cap`,
+        ),
+      ),
+      h("td", {}),
+      h("td", {}),
+      h("td", {}),
+    ),
+  );
   $("#spend tbody").replaceChildren(
     ...data.companies.map((c) => {
       const input = h("input", {
@@ -1303,7 +1340,7 @@ async function loadSpend() {
         min: "1",
         step: "1",
         inputmode: "decimal",
-        "aria-label": `New monthly cap for ${c.name}`,
+        "aria-label": `New company monthly spend cap for ${c.name}`,
         placeholder: c.cap_usd === null ? "Not set" : String(c.cap_usd),
       });
       const [tone, text] = SPEND_STATE[c.status];
