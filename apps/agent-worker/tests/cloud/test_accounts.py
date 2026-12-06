@@ -14,7 +14,7 @@ from sotto_worker.cloud.passwords import hash_password, verify_password
 from sotto_worker.cloud.store import DAY_MS, CloudStore, plan_state
 from sotto_worker.server.vault import Vault
 from tests.cloud.byo import allow_byo, own_key, own_route
-from tests.cloud.conftest import PASSWORD, SECRET, SignUp, minted
+from tests.cloud.conftest import ORIGIN, PASSWORD, SECRET, SignUp, minted
 
 JSON = {"content-type": "application/json"}
 
@@ -378,10 +378,10 @@ def test_speech_vendors_the_app_cannot_run_are_refused(
 
 def test_cors_preflight_and_headers_on_the_app_api(client: TestClient) -> None:
     r = client.options(
-        "/api/v1/me", headers={"origin": "app://sotto", "access-control-request-method": "GET"}
+        "/api/v1/me", headers={"origin": ORIGIN, "access-control-request-method": "GET"}
     )
     assert r.status_code == 204
-    assert r.headers["access-control-allow-origin"] == "*"
+    assert r.headers["access-control-allow-origin"] == ORIGIN
     assert "authorization" in r.headers["access-control-allow-headers"].lower()
     assert client.get("/healthz").headers["x-content-type-options"] == "nosniff"
     assert "access-control-allow-origin" not in client.get("/api/owner/me").headers

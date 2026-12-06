@@ -16,6 +16,9 @@ PNG_1PX = bytes.fromhex(
 )
 
 
+JPEG_MIN = b"\xff\xd8\xff\xe0" + b"0" * 16
+
+
 def _split_clients(store: CloudStore, seed: Seed) -> tuple[TestClient, TestClient]:
     """Build (app_client, signed_in_owner_client) with separate app and owner origins."""
     config = CloudConfig(
@@ -53,7 +56,8 @@ def test_owner_issue_attachment_upload_succeeds_and_serves_publicly(
     url: str = r.json()["url"]
     assert url.startswith(f"{ORIGIN}/api/v1/issue-attachments/")
     token = url.rsplit("/", 1)[1]
-    assert len(token) == 32
+    assert token.startswith("o-")
+    assert len(token) == 34
     assert store.issue_attachment(token) == ("image/png", PNG_1PX)
 
     got = on_app.get(f"/api/v1/issue-attachments/{token}")
@@ -120,7 +124,7 @@ def test_owner_issue_attachment_rejects_non_owner_host(store: CloudStore, seed: 
 def test_owner_issue_attachment_validates_type_empty_and_size(owner: TestClient) -> None:
     ok = owner.post(
         "/api/owner/issue-attachments",
-        content=PNG_1PX,
+        content=JPEG_MIN,
         headers={"origin": ORIGIN, "content-type": "image/jpeg"},
     )
     assert ok.status_code == 201, ok.text

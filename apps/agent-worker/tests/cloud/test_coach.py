@@ -594,3 +594,133 @@ def test_coach_prep_chat_generate_brief_and_owner_validation(
         "Open with Q2 timeline",
         "Ask decision criteria",
     ]
+
+
+def test_game_plan_manager_coaching_team_scoping(owner: TestClient, sign_up: SignUp) -> None:
+    admin = sign_up("Delta Co", "admin@delta.test")
+    cid = str(admin["company"]["id"])
+    assert (
+        owner.patch(
+            f"/api/owner/companies/{cid}",
+            json={"plan": "team", "seats": 10},
+            headers=H,
+        ).status_code
+        == 200
+    )
+    mgr1 = _invite_login(owner, admin["auth"], "mgr1@delta.test", "Manager One", "manager")
+    mgr2 = _invite_login(owner, admin["auth"], "mgr2@delta.test", "Manager Two", "manager")
+    ag1 = _invite_login(owner, admin["auth"], "ag1@delta.test", "Agent One", "agent")
+    ag2 = _invite_login(owner, admin["auth"], "ag2@delta.test", "Agent Two", "agent")
+
+    for actor, call_id in (
+        (ag1, "plan-ag1"),
+        (ag2, "plan-ag2"),
+        (mgr1, "plan-mgr1"),
+        (mgr2, "plan-mgr2"),
+        (admin, "plan-admin"),
+    ):
+        res = owner.put(
+            f"/api/v1/coach/prep/{call_id}/game-plan",
+            json={"goals": [f"Goal for {call_id}"]},
+            headers=actor["auth"],
+        )
+        assert res.status_code == 200, res.text
+
+    def get_gp(actor: dict[str, Any], call_id: str) -> tuple[int, dict[str, Any]]:
+        r = owner.get(f"/api/v1/coach/prep/{call_id}/game-plan", headers=actor["auth"])
+        return r.status_code, dict(r.json())
+
+    missing_status, missing_body = get_gp(mgr1, "plan-missing")
+    assert missing_status == 200
+    assert missing_body == {"game_plan": None}
+
+    # Unassigned manager sees agents and self per CoachingStore._people, not admin/other managers.
+    for visible in ("plan-ag1", "plan-ag2", "plan-mgr1"):
+        st, body = get_gp(mgr1, visible)
+        assert st == 200
+        assert body["game_plan"] is not None
+    for hidden in ("plan-admin", "plan-mgr2"):
+        assert get_gp(mgr1, hidden) == (missing_status, missing_body)
+
+    # Assign only ag1 to mgr1 via coaching_team.
+    mgr1_id = str(mgr1["user"]["id"])
+    ag1_id = str(ag1["user"]["id"])
+    team_put = owner.put(
+        f"/api/v1/coaching/team/{mgr1_id}",
+        json={"agents": [ag1_id]},
+        headers=admin["auth"],
+    )
+    assert team_put.status_code == 200, team_put.text
+
+    # Team manager gets own plan and assigned agent's plan; other plans behave like missing.
+    for visible in ("plan-ag1", "plan-mgr1"):
+        st, body = get_gp(mgr1, visible)
+        assert st == 200
+        assert body["game_plan"] is not None
+        assert body["game_plan"]["call_id"] == visible
+    for hidden in ("plan-ag2", "plan-mgr2", "plan-admin"):
+        assert get_gp(mgr1, hidden) == (missing_status, missing_body)
+
+    # Unassigned manager keeps CoachingStore._people rule even when another manager has a team.
+    for visible in ("plan-ag1", "plan-ag2", "plan-mgr2"):
+        st, body = get_gp(mgr2, visible)
+        assert st == 200
+        assert body["game_plan"] is not None
+    for hidden in ("plan-admin", "plan-mgr1"):
+        assert get_gp(mgr2, hidden) == (missing_status, missing_body)
+
+    # Admin sees every plan in the company; agent sees only their own.
+    for call_id in ("plan-ag1", "plan-ag2", "plan-mgr1", "plan-mgr2", "plan-admin"):
+        st, body = get_gp(admin, call_id)
+        assert st == 200
+        assert body["game_plan"] is not None
+    assert get_gp(ag1, "plan-ag1")[1]["game_plan"] is not None
+    for hidden in ("plan-ag2", "plan-mgr1", "plan-admin"):
+        assert get_gp(ag1, hidden) == (missing_status, missing_body)
+
+    # Clearing mgr1's team restores unassigned manager visibility.
+    clear_put = owner.put(
+        f"/api/v1/coaching/team/{mgr1_id}",
+        json={"agents": []},
+        headers=admin["auth"],
+    )
+    assert clear_put.status_code == 200, clear_put.text
+    assert get_gp(mgr1, "plan-ag2")[1]["game_plan"] is not None
+
+
+def test_get_game_plan_for_user_without_coaching_team_table(store: CloudStore) -> None:
+    now = _ts(2026, 11, 20, 10, 0)
+    cid, admin_id = store.signup(
+        company="Standalone", name="Ada", email="admin@standalone.test", password=PASSWORD
+    )
+    with store._tx() as db:
+        for uid, role, email, name in (
+            ("u_mgr", "manager", "mgr@standalone.test", "Mgr"),
+            ("u_ag", "agent", "ag@standalone.test", "Ag"),
+        ):
+            db.execute(
+                "INSERT INTO users(id, company_id, email, name, pw_hash, role, active, created_at)"
+                " VALUES (?,?,?,?,'hash',?,1,?)",
+                (uid, cid, email, name, role, now),
+            )
+    adm = Principal(admin_id, cid, "admin", None, "admin@standalone.test", "Ada")
+    mgr = Principal("u_mgr", cid, "manager", None, "mgr@standalone.test", "Mgr")
+    ag = Principal("u_ag", cid, "agent", None, "ag@standalone.test", "Ag")
+    coach = CoachStore(store, clock=lambda: now)
+    coach.save_game_plan(
+        ag, "call-ag", goals=["Ag goal"], objections=[], questions=[], avoid=[], rendered_text="Ag"
+    )
+    coach.save_game_plan(
+        adm,
+        "call-adm",
+        goals=["Adm goal"],
+        objections=[],
+        questions=[],
+        avoid=[],
+        rendered_text="Adm",
+    )
+
+    assert coach.get_game_plan_for_user(mgr, "call-ag") is not None
+    assert coach.get_game_plan_for_user(mgr, "call-adm") is None
+    assert coach.get_game_plan_for_user(adm, "call-ag") is not None
+    assert coach.get_game_plan_for_user(ag, "call-adm") is None

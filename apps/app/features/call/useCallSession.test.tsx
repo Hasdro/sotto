@@ -5,6 +5,14 @@ import { RETRY_MS, useCallSession } from "./useCallSession";
 
 jest.mock("./devGate", () => ({ demoEnabled: jest.fn(() => true) }));
 
+let mockCloud: { status: "signed_in"; bundle: { id: number } } | { status: "signed_out" } = {
+  status: "signed_out",
+};
+const mockClose = jest.fn();
+const mockConnectLocal = jest.fn(() => ({ send: () => {}, close: mockClose, reconnect: () => {} }));
+jest.mock("../../lib/useCloud", () => ({ useCloud: () => mockCloud }));
+jest.mock("./local", () => ({ connectLocal: () => mockConnectLocal() }));
+
 describe("useCallSession", () => {
   let warn: jest.SpyInstance;
   beforeEach(() => {
@@ -137,5 +145,39 @@ describe("useCallSession end (UX-007)", () => {
     jest.setSystemTime(31_000);
     await act(async () => say({ type: "call_ended", call_id: CALL }));
     expect(result.current.state.endedAt).toBe(23_000);
+  });
+});
+
+describe("useCallSession bundle refresh (QUAL-07)", () => {
+  beforeEach(() => {
+    mockClose.mockReset();
+    mockConnectLocal.mockClear();
+    mockCloud = { status: "signed_in", bundle: { id: 1 } };
+  });
+  afterEach(() => {
+    mockCloud = { status: "signed_out" };
+  });
+
+  it("a refreshed bundle does not close the live session; sign-out does", async () => {
+    const factory: SocketFactory = () => ({
+      readyState: 0,
+      onopen: null,
+      onclose: null,
+      onerror: null,
+      onmessage: null,
+      send: () => {},
+      close: () => {},
+    });
+    const view = await renderHook(() =>
+      useCallSession({ mock: false, locale: "en", socketFactory: factory }),
+    );
+    expect(mockConnectLocal).toHaveBeenCalledTimes(1);
+    mockCloud = { status: "signed_in", bundle: { id: 2 } };
+    await view.rerender({});
+    expect(mockClose).not.toHaveBeenCalled();
+    expect(mockConnectLocal).toHaveBeenCalledTimes(1);
+    mockCloud = { status: "signed_out" };
+    await view.rerender({});
+    expect(mockClose).toHaveBeenCalledTimes(1);
   });
 });

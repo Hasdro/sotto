@@ -18,7 +18,7 @@ from sotto_worker.cloud.bundle import Seed
 from sotto_worker.cloud.scheduler.runner import DAY_MS, HOUR_MS
 from sotto_worker.cloud.store import CloudStore
 from tests.cloud.conftest import ORIGIN
-from tests.cloud.test_email import JSON_ORIGIN, agent, owner_login, set_org_smtp, signup
+from tests.cloud.test_email import JSON_ORIGIN, USER_SMTP, agent, owner_login, set_org_smtp, signup
 from tests.cloud.test_gallabox import TEMPLATES, FakeGallabox, cid_of, setup_org
 
 T0 = 1_800_000_000_000
@@ -357,3 +357,29 @@ def test_meeting_reminders_use_utility_templates_before_the_meeting(
     late = reminder_plan()
     late["steps"][0]["due_at"] = late["steps"][0]["prepared"]["meeting_at"] + 1
     assert c.post("/api/v1/followup/plans", json=late, headers=ag).status_code == 400
+
+
+def test_user_mailbox_sender_can_schedule_followup_plan(c: TestClient, store: CloudStore) -> None:
+    h, ag = setup(c, store)
+    cid = cid_of(c, h)
+    uid = next(
+        u["id"]
+        for u in c.get("/api/v1/team", headers=h).json()["users"]
+        if u["email"] == "ag@acme.test"
+    )
+    set_user = c.put(
+        f"/api/owner/companies/{cid}/users/{uid}/smtp", json=USER_SMTP, headers=JSON_ORIGIN
+    )
+    assert set_user.status_code == 200, set_user.text
+    r = c.post(
+        "/api/v1/followup/plans",
+        json=the_plan(
+            steps=[{"kind": "email", "due_at": T0, "prepared": {**EMAIL, "sender": "user"}}]
+        ),
+        headers=ag,
+    )
+    assert r.status_code == 201, r.text
+    step_id = r.json()["steps"][0]["id"]
+    opened = c.get(f"/api/v1/followup/steps/{step_id}", headers=ag)
+    assert opened.status_code == 200
+    assert opened.json()["prepared"]["sender"] == "user"

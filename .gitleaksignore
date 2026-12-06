@@ -2,3 +2,6 @@
 # (synthetic "sk-secret..." unit-test fixtures verifying log redaction).
 0f9261671930483bee24dfb283cfcf5b0c095c0d:apps/agent-worker/tests/cloud/test_obs_log.py:generic-api-key:58
 0f9261671930483bee24dfb283cfcf5b0c095c0d:apps/app/__tests__/network-safety.test.ts:generic-api-key:38
+# Verified false positive in 75c3a8f (SEC 1.3b): synthetic "secret_aai_tok_123" STT token in a
+# unit test that proves STT errors never echo the token query string.
+75c3a8f67fb9a48a1240891b796f58c2added78f:packages/engine/src/stt.test.ts:generic-api-key:159

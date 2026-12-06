@@ -61,9 +61,9 @@ def test_v1_health_endpoint_cors_and_stage_readiness(
 ) -> None:
     """FUNC-001-server: authenticated tenant health check with CORS and stage readiness."""
     s = sign_up("Health Co", "admin@health.test")
-    r0 = client.get("/api/v1/health", headers=s["auth"])
+    r0 = client.get("/api/v1/health", headers={**s["auth"], "origin": ORIGIN})
     assert r0.status_code == 200
-    assert r0.headers.get("access-control-allow-origin") == "*"
+    assert r0.headers.get("access-control-allow-origin") == ORIGIN
     body0 = r0.json()
     assert body0["ok"] is True
     assert body0["stages"]["suggest"]["ready"] is False
