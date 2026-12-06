@@ -658,8 +658,9 @@ function renderDevices() {
   );
 }
 
+const CALLS_SHOWN = 50; // owner_company() returns the latest 50 calls, no day window
 function renderCalls() {
-  $("#callsTitle").textContent = `Recent calls (${c.calls.length})`;
+  $("#callsTitle").textContent = `Recent calls (${c.calls.length}) · last ${CALLS_SHOWN} calls`;
   $("#calls").replaceChildren(
     table(
       ["When", "Agent", "Length", "Cards", "Holding", "p95"],

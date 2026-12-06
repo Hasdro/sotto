@@ -273,12 +273,18 @@ async function loadOverview() {
   const k = $("#kpis");
   const p95Tone = speedTone(s.p95_ms_30d);
   const p95Calls = s.p95_calls_30d ? ` · ${fmtNum(s.p95_calls_30d)} calls` : "";
+  const monthLabel = new Date(s.now).toLocaleDateString("en-US", {
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
   const speedTile = kpi(
-    "Speed (p95, 30 days)",
+    "Speed p95 · last 30 days",
     s.p95_ms_30d === null ? "—" : `${fmtNum(s.p95_ms_30d)} ms`,
     `limit 1,500 ms${p95Calls}`,
     p95Tone,
     () => show("routing"),
+    "95th percentile of per-call p95 values, last 30 days",
   );
   k.replaceChildren(
     kpi(
@@ -289,13 +295,13 @@ async function loadOverview() {
     kpi("Users", s.users, `${s.active_today} active today`),
     kpi("Devices", s.devices, "signed in, not revoked"),
     kpi(
-      "Calls this month",
+      `Calls · ${monthLabel}`,
       s.month.calls,
       `${fmtNum(s.month.minutes)} minute${s.month.minutes === 1 ? "" : "s"}`,
     ),
-    kpi("Cards this month", s.month.cards, `${fmtNum(s.month.holding_lines)} holding lines`),
+    kpi(`Cards · ${monthLabel}`, s.month.cards, `${fmtNum(s.month.holding_lines)} holding lines`),
     speedTile,
-    kpi("Unanswered questions", s.month.escalations, "this month"),
+    kpi(`Unanswered questions · ${monthLabel}`, s.month.escalations, "calendar month, UTC"),
   );
   const stamp = $("#kpiStamp");
   if (stamp) {
@@ -330,11 +336,14 @@ async function loadOverview() {
       : h("p", { class: "empty" }, "No trials end in the next 3 days."),
   );
 }
-function kpi(label, value, sub, tone = "", onclick = null) {
+let kpiHints = 0;
+function kpi(label, value, sub, tone = "", onclick = null, hint = "") {
+  const hintId = hint ? `kpiHint${++kpiHints}` : "";
   return h(
     "div",
     {
       class: `kpi${tone ? ` ${tone}` : ""}${onclick ? " clickable" : ""}`,
+      ...(hint ? { title: hint, "aria-describedby": hintId } : {}),
       ...(onclick
         ? {
             role: "button",
@@ -347,6 +356,7 @@ function kpi(label, value, sub, tone = "", onclick = null) {
     h("div", { class: "label" }, label),
     h("div", { class: "value" }, typeof value === "number" ? fmtNum(value) : value),
     h("div", { class: "sub" }, sub),
+    hint ? h("span", { id: hintId, hidden: true }, hint) : null,
   );
 }
 function bars(el, counts, tone) {
@@ -434,6 +444,12 @@ function drawChart(el, daily, now) {
 // --- companies -----------------------------------------------------------------------------
 async function loadCompanies() {
   companies = (await api("/api/owner/companies")).companies;
+  for (const th of document.querySelectorAll("#v-companies th.num")) {
+    if (th.textContent.trim() === "Speed p95") {
+      th.textContent = "Speed p95 · 30 days";
+      th.title = "95th percentile of per-call p95 values, last 30 days";
+    }
+  }
   renderCompanies();
 }
 $("#search").addEventListener("input", renderCompanies);
@@ -483,7 +499,7 @@ function renderCompanies() {
             ),
             h("td", { class: "num" }, fmtNum(c.calls_30d)),
             (() => {
-              const p95 = c.p95_ms_30d !== undefined ? c.p95_ms_30d : c.p95_avg_ms;
+              const p95 = c.p95_ms_30d;
               const tone = speedTone(p95);
               return h(
                 "td",
