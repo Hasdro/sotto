@@ -2799,6 +2799,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             "coach.js",
             "setup.html",
             "setup.js",
+            "shared.js",
             "owner.js",
             "platform.js",
             "owner.css",

@@ -176,5 +176,8 @@ def test_owner_console_uploaders_use_owner_issue_attachments(client: TestClient)
         shot_block = js.text[js.text.index('$("#issueShot").addEventListener') :].split(
             '$("#issueSubmit")'
         )[0]
-        assert 'fetch("/api/owner/issue-attachments"' in shot_block
+        assert "attachIssueShot(file)" in shot_block
         assert "/api/v1/issue-attachments" not in shot_block
+    shared = client.get("/owner/shared.js").text
+    assert 'fetch("/api/owner/issue-attachments"' in shared
+    assert "/api/v1/issue-attachments" not in shared
