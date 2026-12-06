@@ -658,10 +658,30 @@ class CloudStore:
     def __init__(self, path: Path | str, vault: Vault) -> None:
         self._vault = vault
         self._lock = threading.Lock()
+        self._local = threading.local()
+        self._read_conns_lock = threading.Lock()
+        self._read_conns: list[sqlite3.Connection] = []
+        self._closed = False
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA busy_timeout=5000")
+        wal_row = self._db.execute("PRAGMA journal_mode=WAL").fetchone()
         self._db.execute("PRAGMA foreign_keys=ON")
+        db_file = ""
+        for row in self._db.execute("PRAGMA database_list").fetchall():
+            if str(row["name"]) == "main":
+                db_file = str(row["file"] or "")
+                break
+        wal_on = wal_row is not None and str(wal_row[0]).lower() == "wal"
+        raw_path = str(path)
+        self._read_path: str | None = (
+            db_file
+            if wal_on
+            and db_file
+            and raw_path != ":memory:"
+            and not raw_path.startswith("file::memory:")
+            else None
+        )
         apply_migrations(self._db)
         self._ensure_byo_migrated()
         self.migrate_legacy_context()
@@ -704,17 +724,47 @@ class CloudStore:
                 raise
             self._db.execute("COMMIT")
 
+    def _read_conn(self, read_path: str) -> sqlite3.Connection:
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is not None:
+            return conn
+        with self._read_conns_lock:
+            if self._closed:
+                raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+            conn = sqlite3.connect(read_path, check_same_thread=False, isolation_level=None)
+            try:
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA busy_timeout=5000")
+                conn.execute("PRAGMA query_only=ON")
+            except BaseException:
+                conn.close()
+                raise
+            self._read_conns.append(conn)
+            self._local.conn = conn
+            return conn
+
     def _q(self, sql: str, args: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
-        with self._lock:
-            return list(self._db.execute(sql, args).fetchall())
+        read_path = self._read_path
+        if read_path is None:
+            with self._lock:
+                return list(self._db.execute(sql, args).fetchall())
+        conn = self._read_conn(read_path)
+        return list(conn.execute(sql, args).fetchall())
 
     def close(self) -> None:
+        with self._read_conns_lock:
+            self._closed = True
+            conns = list(self._read_conns)
+            self._read_conns.clear()
+        for conn in conns:
+            conn.close()
         self._db.close()
 
     def backup(self, target: Path) -> None:
         with self._lock:
             dest = sqlite3.connect(str(target))
             try:
+                dest.execute("PRAGMA busy_timeout=5000")
                 self._db.backup(dest)
             finally:
                 dest.close()
