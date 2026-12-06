@@ -8,6 +8,8 @@ import functools
 import hashlib
 import hmac
 import json
+import logging
+import os
 import re
 import secrets
 import sqlite3
@@ -57,8 +59,7 @@ PLANS: dict[str, dict[str, int]] = {
 }
 
 # Round 3 (D-087/D-090): the Zoho Billing plan codes the CRM sends, and what the client billing
-# section shows. Prices are the Zoho Billing prices (AED/month); the hosted payment page URLs
-# are TODO placeholders until the owner copies them from Zoho Billing — never guess them.
+# section shows. Prices are the Zoho Billing prices (AED/month).
 ZOHO_PLAN_MAP = {
     "SHIELD-STARTER": "starter",
     "SHIELD-GROWTH": "growth",
@@ -86,11 +87,41 @@ BILLING_PLANS: dict[str, dict[str, Any]] = {
     "custom": {"name": "Custom", "price_aed": None, "zoho_code": None, "upgrade_to": None},
 }
 
-ZOHO_HOSTED_URLS = {
+DEFAULT_ZOHO_HOSTED_URLS: dict[str, str] = {
     "SHIELD-STARTER": "https://billing.zohosecure.com/subscribe/395005657ac33fead73baa455ab040b3b9de07abf9a0975fad482bf477cf719e/SHIELD-STARTER",
     "SHIELD-GROWTH": "https://billing.zohosecure.com/subscribe/395005657ac33fead73baa455ab040b3b9de07abf9a0975fad482bf477cf719e/SHIELD-GROWTH",
     "SHIELD-SCALE": "https://billing.zohosecure.com/subscribe/395005657ac33fead73baa455ab040b3b9de07abf9a0975fad482bf477cf719e/SHIELD-SCALE",
 }
+
+_log = logging.getLogger(__name__)
+
+
+def load_zoho_hosted_urls(raw: str | None) -> dict[str, str]:
+    """Defaults, with valid https entries of `raw` (JSON {plan code: url}) laid over them."""
+    urls = dict(DEFAULT_ZOHO_HOSTED_URLS)
+    if not raw or not raw.strip():
+        return urls
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        _log.warning("SOTTO_ZOHO_HOSTED_URLS_JSON ignored: not a JSON object")
+        return urls
+    rejected = 0
+    for code, url in data.items():
+        if code in urls and isinstance(url, str) and url.startswith("https://"):
+            urls[code] = url
+        else:
+            rejected += 1
+    if rejected:
+        _log.warning(
+            "SOTTO_ZOHO_HOSTED_URLS_JSON: %d entries ignored (unknown code or not https)", rejected
+        )
+    return urls
+
+
+ZOHO_HOSTED_URLS = load_zoho_hosted_urls(os.environ.get("SOTTO_ZOHO_HOSTED_URLS_JSON"))
 
 SETTINGS: dict[str, tuple[type, tuple[object, ...]]] = {
     "ai_answers_allowed": (bool, ()),
