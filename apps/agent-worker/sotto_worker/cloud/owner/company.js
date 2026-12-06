@@ -708,6 +708,23 @@ function smtpForm(actions, prefix) {
   const from = h("input", { id: `${prefix}-smtp-from`, type: "email", autocomplete: "off" });
   const statusLine = h("p", {});
   const msg = h("p", { class: "note", role: "status" });
+  const presetHint = h("p", { class: "note", role: "status" });
+  // RED-06: a typed mailbox address suggests the server; what the admin already typed stays.
+  from.addEventListener("change", async () => {
+    presetHint.textContent = "";
+    if (!from.value.includes("@")) return;
+    try {
+      const r = await api(`/api/owner/smtp/preset?email=${encodeURIComponent(from.value)}`);
+      if (r.found === "none") return;
+      if (!host.value.trim()) {
+        host.value = r.preset.host;
+        port.value = String(r.preset.port);
+      }
+      presetHint.textContent = `Detected: ${r.preset.label}`;
+    } catch {
+      presetHint.textContent = "";
+    }
+  });
   const read = () => ({
     host: host.value,
     port: Number(port.value),
@@ -806,7 +823,7 @@ function smtpForm(actions, prefix) {
           pass,
         ),
         h("div", {}, h("label", { for: `${prefix}-smtp-from-name` }, "From name"), fromName),
-        h("div", {}, h("label", { for: `${prefix}-smtp-from` }, "From address"), from),
+        h("div", {}, h("label", { for: `${prefix}-smtp-from` }, "From address"), from, presetHint),
       ),
       h("div", { class: "row" }, save, test, remove),
       msg,

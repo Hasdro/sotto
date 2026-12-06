@@ -975,6 +975,27 @@ async function loadSmtp() {
     $("#smtpState").textContent = err.message;
   }
 }
+// RED-06: a typed mailbox address suggests the server; what the admin already typed stays.
+const smtpPresetHint = document.createElement("p");
+smtpPresetHint.className = "note";
+smtpPresetHint.setAttribute("role", "status");
+$("#smtpFrom").after(smtpPresetHint);
+$("#smtpFrom").addEventListener("change", async () => {
+  smtpPresetHint.textContent = "";
+  const email = $("#smtpFrom").value;
+  if (!email.includes("@")) return;
+  try {
+    const r = await api(`/api/owner/smtp/preset?email=${encodeURIComponent(email)}`);
+    if (r.found === "none") return;
+    if (!$("#smtpHost").value.trim()) {
+      $("#smtpHost").value = r.preset.host;
+      $("#smtpPort").value = String(r.preset.port);
+    }
+    smtpPresetHint.textContent = `Detected: ${r.preset.label}`;
+  } catch {
+    smtpPresetHint.textContent = "";
+  }
+});
 $("#smtpForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
