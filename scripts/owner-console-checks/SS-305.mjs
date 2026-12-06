@@ -96,6 +96,11 @@ export async function run({ ctx, page, assert }) {
   assert((await on.textContent()) === "Turn back on", "still off after cancel");
   await on.click();
   await dlg.waitFor({ state: "visible", timeout: 5_000 });
+  assert(await page.locator("#confirmOk").isDisabled(), "turn-on stays disabled until typed");
+  await page.locator("#confirmInput").fill("wrong");
+  assert(await page.locator("#confirmOk").isDisabled(), "a wrong text keeps it disabled");
+  await page.locator("#confirmInput").fill(featureId);
+  assert(await page.locator("#confirmOk").isEnabled(), "typing the feature id enables it");
   await page.locator("#confirmOk").click();
   await dlg.waitFor({ state: "hidden", timeout: 5_000 });
   await page.waitForFunction(
