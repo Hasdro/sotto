@@ -2196,6 +2196,7 @@ class CloudStore:
                 source = "computer"  # a live call the server registered is never practice
         contact = self._clean_contact(data.get("contact"))
         call_title = _clean(data.get("title"), "title", 200, required=False) or None
+        clean_source = source if source in CALL_SOURCES else "computer"
         row = (
             usage_id,
             who.company,
@@ -2214,7 +2215,7 @@ class CloudStore:
             _clean(data.get("llm_vendor"), "llm_vendor", 40, required=False),
             platform if platform in PLATFORMS else "unknown",
             t,
-            source if source in CALL_SOURCES else "computer",
+            clean_source,
             1 if data.get("exclude_p95_alarm") is True else 0,
             json.dumps(contact, ensure_ascii=False) if contact else None,
             call_title,
@@ -2229,6 +2230,17 @@ class CloudStore:
                 row,
             )
             duplicate = cur.rowcount == 0
+            if not duplicate:
+                from sotto_worker.cloud.metering.store import record_usage_spend
+
+                record_usage_spend(
+                    db,
+                    company_id=who.company,
+                    started_at=started,
+                    duration_s=duration,
+                    source=clean_source,
+                    updated_at=t,
+                )
         return call_id, duplicate
 
     def call_contact(self, who: Principal, call_id: str) -> dict[str, str] | None:

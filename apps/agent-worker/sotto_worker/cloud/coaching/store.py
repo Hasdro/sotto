@@ -207,32 +207,37 @@ class CoachingStore:
                 (company, since),
             )
         ]
-        touched: set[str] = set()
+        matched: list[tuple[str, str]] = []
+        for item in raw_q:
+            question = _clip(item.get("question") if isinstance(item, dict) else item, 300)
+            words = topic_words(question)
+            if not words:
+                continue
+            best = max(known, key=lambda k: _jaccard(words, k[1]), default=None)
+            if best and _jaccard(words, best[1]) >= SAME_TOPIC:
+                key = best[0]
+            else:
+                key = " ".join(sorted(words))[:200]
+                known.append((key, frozenset(key.split())))
+            matched.append((key, question))
+        objections = sorted(set(raw_o))
+        touched = sorted({key for key, _ in matched})
+        if not objections and not matched:
+            return {"ok": True, "suggestions": []}
         with self.s._tx() as db:
-            for theme in set(raw_o):
+            for theme in objections:
                 db.execute(
                     "INSERT OR IGNORE INTO coaching_objections(company_id, user_id, call_id, theme,"
                     " at) VALUES (?,?,?,?,?)",
                     (company, who.user_id, call_id, theme, t),
                 )
-            for item in raw_q:
-                question = _clip(item.get("question") if isinstance(item, dict) else item, 300)
-                words = topic_words(question)
-                if not words:
-                    continue
-                best = max(known, key=lambda k: _jaccard(words, k[1]), default=None)
-                if best and _jaccard(words, best[1]) >= SAME_TOPIC:
-                    key = best[0]
-                else:
-                    key = " ".join(sorted(words))[:200]
-                    known.append((key, frozenset(key.split())))
+            for key, question in matched:
                 db.execute(
                     "INSERT OR IGNORE INTO coaching_signals(company_id, user_id, call_id,"
                     " topic_key, question, at) VALUES (?,?,?,?,?,?)",
                     (company, who.user_id, call_id, key, question, t),
                 )
-                touched.add(key)
-            made = [self._maybe_suggest(db, company, key, since, t) for key in sorted(touched)]
+            made = [self._maybe_suggest(db, company, key, since, t) for key in touched]
         return {"ok": True, "suggestions": [m for m in made if m]}
 
     def _maybe_suggest(

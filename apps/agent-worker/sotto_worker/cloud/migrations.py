@@ -199,6 +199,7 @@ def _build_migrations() -> tuple[Migration, ...]:
         _ddl_migration(24, "scheduler_plans", (scheduler_plans.SCHEMA,)),
         _ddl_migration(25, "scheduler_runner", (scheduler_runner.SCHEMA,)),
         _ddl_migration(26, "zoho_webhooks", (zoho_webhooks.SCHEMA,)),
+        _ddl_migration(27, "company_monthly_spend", (metering_store.MONTHLY_SPEND_SCHEMA,)),
     )
 
 
