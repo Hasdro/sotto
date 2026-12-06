@@ -33,7 +33,15 @@ def test_shared_js_is_served_as_javascript_under_the_owner_csp(client: TestClien
 
 def test_shared_js_exports_the_five_helpers_and_publishes_them_globally() -> None:
     src = (OWNER_DIR / "shared.js").read_text()
-    assert re.search(r"export\s*\{\s*\$,\s*h,\s*toast,\s*api,\s*attachIssueShot\s*\}", src)
+    exported = re.search(r"export\s*\{([^}]*)\}", src)
+    assert exported
+    assert {n.strip() for n in exported.group(1).split(",")} == {
+        "$",
+        "h",
+        "toast",
+        "api",
+        "attachIssueShot",
+    }
     assert "globalThis" in src
     assert "/api/owner/issue-attachments" in src
 
