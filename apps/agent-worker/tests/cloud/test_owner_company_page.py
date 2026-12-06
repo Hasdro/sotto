@@ -14,8 +14,10 @@ def _company_plans(client: TestClient) -> list[dict[str, int | str]]:
     m = re.search(r"const OWNER_PLANS = \[(.*?)\n\];", js, re.DOTALL)
     assert m is not None, "plans.js must define OWNER_PLANS once"
     return [
-        {"id": i, "seats": int(se), "minutes": int(mi)}
-        for i, se, mi in re.findall(r'\{ id: "(\w+)", seats: (\d+), minutes: (\d+) \}', m.group(1))
+        {"id": i, "seats": int(se), "minutes": int(mi), "days": int(d) if d else 0}
+        for i, se, mi, d in re.findall(
+            r'\{ id: "(\w+)", seats: (\d+), minutes: (\d+)(?:, days: (\d+))? \}', m.group(1)
+        )
     ]
 
 
@@ -26,6 +28,7 @@ def test_company_plan_list_matches_the_server_plans(client: TestClient) -> None:
     for p in plans:
         assert p["seats"] == PLANS[str(p["id"])]["seats"], p["id"]
         assert p["minutes"] == PLANS[str(p["id"])]["minutes"], p["id"]
+        assert p["days"] == PLANS[str(p["id"])].get("days", 0), p["id"]
 
 
 def test_company_plan_list_is_ordered_by_size(client: TestClient) -> None:

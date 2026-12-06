@@ -2,7 +2,7 @@
 // figures as PLANS in cloud/store.py; tests/cloud/test_owner_company_page.py fails if they drift.
 // team and custom stay listed: they have no Zoho billing path yet (owner decision Q1).
 const OWNER_PLANS = [
-  { id: "trial", seats: 3, minutes: 300 },
+  { id: "trial", seats: 3, minutes: 300, days: 14 },
   { id: "starter", seats: 3, minutes: 2000 },
   { id: "growth", seats: 10, minutes: 5000 },
   { id: "team", seats: 20, minutes: 10000 },
@@ -11,7 +11,9 @@ const OWNER_PLANS = [
 ];
 
 function planLabel(p) {
-  return `${p.id} · ${p.seats.toLocaleString()} seats · ${p.minutes.toLocaleString()} min`;
+  const name = p.id.charAt(0).toUpperCase() + p.id.slice(1);
+  const days = p.days ? ` · ${p.days} days` : "";
+  return `${name}${days} · ${p.seats.toLocaleString()} seats · ${p.minutes.toLocaleString()} min`;
 }
 
 // Fills a <select> with every plan; `selected` (default: the first) is the chosen one.

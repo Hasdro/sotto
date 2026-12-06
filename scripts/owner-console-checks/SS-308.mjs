@@ -329,4 +329,10 @@ export async function run({ ctx, page, assert }) {
     `#nPlan labels; got ${nLabels}`,
   );
   assert((await page.locator("#nPlan").inputValue()) === "trial", "#nPlan defaults to trial");
+  assert(
+    nLabels[0] === "Trial · 14 days · 3 seats · 300 min" &&
+      nLabels[2] === "Growth · 10 seats · 5,000 min",
+    `#nPlan display names; got ${nLabels}`,
+  );
+  assert(JSON.stringify(labels) === JSON.stringify(nLabels), "both pages show the same labels");
 }
