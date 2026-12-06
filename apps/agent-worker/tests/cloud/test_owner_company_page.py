@@ -9,9 +9,10 @@ from starlette.testclient import TestClient
 from sotto_worker.cloud.store import PLANS
 
 
-def _company_plans(js: str) -> list[dict[str, int | str]]:
-    m = re.search(r"const COMPANY_PLANS = \[(.*?)\n\];", js, re.DOTALL)
-    assert m is not None, "company.js must define COMPANY_PLANS once"
+def _company_plans(client: TestClient) -> list[dict[str, int | str]]:
+    js = client.get("/owner/plans.js").text
+    m = re.search(r"const OWNER_PLANS = \[(.*?)\n\];", js, re.DOTALL)
+    assert m is not None, "plans.js must define OWNER_PLANS once"
     return [
         {"id": i, "seats": int(se), "minutes": int(mi)}
         for i, se, mi in re.findall(r'\{ id: "(\w+)", seats: (\d+), minutes: (\d+) \}', m.group(1))
@@ -19,8 +20,7 @@ def _company_plans(js: str) -> list[dict[str, int | str]]:
 
 
 def test_company_plan_list_matches_the_server_plans(client: TestClient) -> None:
-    js = client.get("/owner/company.js").text
-    plans = _company_plans(js)
+    plans = _company_plans(client)
     assert len(plans) == len(PLANS)
     assert {p["id"] for p in plans} == set(PLANS)
     for p in plans:
@@ -29,14 +29,33 @@ def test_company_plan_list_matches_the_server_plans(client: TestClient) -> None:
 
 
 def test_company_plan_list_is_ordered_by_size(client: TestClient) -> None:
-    plans = _company_plans(client.get("/owner/company.js").text)
+    plans = _company_plans(client)
     sizes = [(p["seats"], p["minutes"]) for p in plans]
     assert sizes == sorted(sizes)
 
 
-def test_plan_ids_are_written_once_in_company_js(client: TestClient) -> None:
-    js = client.get("/owner/company.js").text
-    assert len(re.findall(r'"starter"', js)) == 1
+def test_plan_ids_are_written_once_across_the_owner_scripts(client: TestClient) -> None:
+    for name in ("plans.js", "company.js", "owner.js", "platform.js"):
+        count = len(re.findall(r'"starter"', client.get(f"/owner/{name}").text))
+        assert count == (1 if name == "plans.js" else 0), name
+
+
+def test_pages_load_plans_js_and_have_no_hardcoded_plan_options(client: TestClient) -> None:
+    for page, script in {"/owner": "owner.js", "/owner/company.html": "company.js"}.items():
+        html = client.get(page).text
+        assert html.index('src="/owner/plans.js"') < html.index(f'src="/owner/{script}"'), page
+        assert not re.search(r"<select id=\"(nPlan|fPlan)\">\s*<option", html)
+    assert 'id="nPlan"' in client.get("/owner").text
+
+
+def test_index_loads_audit_view_before_owner_js_and_owner_js_has_no_copies(
+    client: TestClient,
+) -> None:
+    html = client.get("/owner").text
+    assert html.index('src="/owner/audit-view.js"') < html.index('src="/owner/owner.js"')
+    js = client.get("/owner/owner.js").text
+    for fn in ("maskIp", "auditIpCell", "auditDetailCell", "auditHideLabel", "humaneEpochs"):
+        assert not re.search(rf"function {fn}\b", js), fn
 
 
 def test_audit_view_js_is_served_and_loaded_by_the_company_page(client: TestClient) -> None:

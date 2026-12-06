@@ -1632,3 +1632,5 @@ $("#tourDialog").addEventListener("close", () => {
 });
 
 start();
+
+window.OwnerPlans.fillPlanSelect($("#nPlan"));

@@ -318,4 +318,15 @@ export async function run({ ctx, page, assert }) {
     labels.every((l) => /seats/.test(l)),
     `each plan shows its size; got ${labels}`,
   );
+
+  // The new-company dialog on the console reads the same list.
+  await page.goto(`${ctx.baseUrl}/owner`);
+  const nPlans = await page.locator("#nPlan option").evaluateAll((os) => os.map((o) => o.value));
+  assert(JSON.stringify(nPlans) === JSON.stringify(plans), `#nPlan order matches; got ${nPlans}`);
+  const nLabels = await page.locator("#nPlan option").allInnerTexts();
+  assert(
+    nLabels.every((l) => /seats/.test(l) && /min/.test(l)),
+    `#nPlan labels; got ${nLabels}`,
+  );
+  assert((await page.locator("#nPlan").inputValue()) === "trial", "#nPlan defaults to trial");
 }
