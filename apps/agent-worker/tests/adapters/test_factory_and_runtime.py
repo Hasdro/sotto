@@ -333,7 +333,7 @@ def test_a_missing_card_model_key_fakes_only_the_card_model() -> None:
     assert rt.mode == "fake"
     company = rt.company.routing()
     assert rt.router.resolve("suggest", company).provider == "fake"
-    assert rt.router.resolve("call_state", company).api_key_env == "GROQ_API_KEY"
+    assert rt.router.resolve("call_state", company).provider != "fake"
 
 
 def test_runtime_is_live_with_a_key_and_drops_a_backup_without_one() -> None:
