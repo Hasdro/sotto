@@ -1,9 +1,12 @@
 /**
- * Step 5 of the Post-Call Wizard (Round 4, A2): Card feedback + whole-call feedback box.
+ * Step 5 of the Post-Call Wizard (Round 4, A2; compact rows, D-155): card feedback + whole-call
+ * feedback box.
  * - Only AI advice cards are rateable (R11).
- * - Each card has thumbs up/down, Round 4 reason chips (too long, too formal, wrong, not relevant),
- *   and an optional per-card note.
- * - Prominent whole-call feedback box ("What should the AI do differently?") supporting OS dictation.
+ * - One compact row per card: the sentence (2 lines) with 👍 / 👎 (44 px targets). The reason
+ *   chips (too long, too formal, wrong, not relevant; good phrasing after 👍) and the optional
+ *   per-card note appear only once the card is rated.
+ * - Whole-call feedback ("What should the AI do differently?"): one line, grows on focus;
+ *   supports OS dictation.
  * - Everything submits via `submitFeedbackOrQueue` (server `add_feedback` or offline outbox) and
  *   triggers the background merge job, surfacing a "Learned N new things – view" toast.
  */
@@ -11,7 +14,6 @@ import {
   Button,
   IconButton,
   minTouchTarget,
-  Panel,
   radius,
   Stack,
   space,
@@ -82,6 +84,7 @@ export function FeedbackStep({
   const [submitted, setSubmitted] = useState(() => Boolean(draftState?.submitted));
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [learnedCount, setLearnedCount] = useState(0);
+  const [noteOpen, setNoteOpen] = useState(() => Boolean(draftState?.callNote));
 
   const syncDrafts = (
     nextDrafts: Record<string, CardDraft>,
@@ -174,10 +177,10 @@ export function FeedbackStep({
   return (
     <Stack gap="md" testID="wizard-feedback-step">
       <View style={styles.header}>
-        <Text variant="heading" weight="semibold" accessibilityRole="header">
+        <Text variant="body" weight="semibold">
           {ft("feedback.heading")}
         </Text>
-        <Text variant="body" tone="muted">
+        <Text variant="label" tone="muted">
           {ft("feedback.subheading")}
         </Text>
       </View>
@@ -197,37 +200,30 @@ export function FeedbackStep({
         />
       ) : null}
 
-      <Panel testID="feedback-whole-call">
-        <TextField
-          testID="feedback-call-note"
-          label={ft("feedback.callNoteLabel")}
-          placeholder={ft("feedback.callNotePlaceholder")}
-          value={callNote}
-          onChangeText={(txt) => {
-            setCallNote(txt);
-            setSubmitted(false);
-            syncDrafts(drafts, txt, false);
-          }}
-          multiline
-        />
-      </Panel>
-
       {rateable.length === 0 ? (
-        <Panel testID="feedback-no-cards">
-          <Text variant="body" tone="muted">
-            {ft("feedback.noCards")}
-          </Text>
-        </Panel>
+        <Text variant="body" tone="muted" testID="feedback-no-cards">
+          {ft("feedback.noCards")}
+        </Text>
       ) : (
-        <Stack gap="sm">
-          {rateable.map((card) => {
+        <View style={[styles.list, { borderColor: color.border }]}>
+          {rateable.map((card, i) => {
             const d = draftOf(card.id);
             const reasons = d.rating ? REASONS_FOR[d.rating] : [];
             return (
-              <Panel key={card.id} testID={`feedback-card-${card.id}`}>
-                <Stack gap="sm">
-                  <Text variant="body">{card.text}</Text>
-                  <View style={styles.row} accessibilityRole="toolbar">
+              <View
+                key={card.id}
+                testID={`feedback-card-${card.id}`}
+                style={[
+                  styles.cardRow,
+                  i > 0 ? { borderTopWidth: StyleSheet.hairlineWidth } : null,
+                  { borderColor: color.border },
+                ]}
+              >
+                <View style={styles.rateRow}>
+                  <Text variant="body" numberOfLines={2} style={styles.cardText}>
+                    {card.text}
+                  </Text>
+                  <View style={styles.thumbs} accessibilityRole="toolbar">
                     <IconButton
                       testID={`fb-up-${card.id}`}
                       icon="check"
@@ -255,7 +251,12 @@ export function FeedbackStep({
                       }
                     />
                   </View>
-                  {reasons.length > 0 ? (
+                </View>
+                {d.rating ? (
+                  <View style={styles.after} testID={`fb-after-${card.id}`}>
+                    <Text variant="label" tone="muted">
+                      {ft("feedback.moreReasons")}
+                    </Text>
                     <View style={styles.row}>
                       {reasons.map((reason) => {
                         const on = d.reasons.includes(reason);
@@ -287,20 +288,39 @@ export function FeedbackStep({
                         );
                       })}
                     </View>
-                  ) : null}
-                  <TextField
-                    testID={`fb-note-${card.id}`}
-                    label={ft("feedback.cardNoteLabel")}
-                    placeholder={ft("feedback.cardNotePlaceholder")}
-                    value={d.note}
-                    onChangeText={(txt) => setCardDraft(card.id, { note: txt })}
-                  />
-                </Stack>
-              </Panel>
+                    <TextField
+                      testID={`fb-note-${card.id}`}
+                      accessibilityLabel={ft("feedback.cardNoteLabel")}
+                      placeholder={ft("feedback.cardNotePlaceholder")}
+                      value={d.note}
+                      onChangeText={(txt) => setCardDraft(card.id, { note: txt })}
+                    />
+                  </View>
+                ) : null}
+              </View>
             );
           })}
-        </Stack>
+        </View>
       )}
+
+      <View testID="feedback-whole-call">
+        <TextField
+          testID="feedback-call-note"
+          label={ft("feedback.callNoteLabel")}
+          placeholder={ft("feedback.callNotePlaceholder")}
+          value={callNote}
+          onChangeText={(txt) => {
+            setCallNote(txt);
+            setSubmitted(false);
+            syncDrafts(drafts, txt, false);
+          }}
+          onFocus={() => setNoteOpen(true)}
+          onBlur={() => setNoteOpen(Boolean(callNote.trim()))}
+          // One line until focused (or filled); then it grows for dictation.
+          multiline={noteOpen}
+          {...(noteOpen ? { height: 88 } : {})}
+        />
+      </View>
 
       {statusMsg ? (
         <Text
@@ -329,6 +349,12 @@ export function FeedbackStep({
 const styles = StyleSheet.create({
   header: { gap: space.xs },
   row: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  list: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.lg },
+  cardRow: { paddingHorizontal: space.md, paddingVertical: space.xs, gap: space.sm },
+  rateRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  cardText: { flex: 1, minWidth: 0 },
+  thumbs: { flexDirection: "row", gap: space.xs, flexShrink: 0 },
+  after: { gap: space.xs, paddingBottom: space.sm },
   submitRow: { flexDirection: "row", justifyContent: "flex-end" },
   chip: {
     minHeight: minTouchTarget,

@@ -413,6 +413,7 @@ describe("EndedView (UX-04, UX-24)", () => {
           callId="e1"
           perform={jest.fn()}
           onAgain={jest.fn()}
+          onDismiss={jest.fn()}
         />,
       );
       await act(async () => {});

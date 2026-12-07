@@ -53,6 +53,9 @@ const en = {
   "whatsapp.duplicate": "Already sent; not sent again.",
   "whatsapp.failed": "Not sent: {error}",
   "whatsapp.another": "Send another",
+  "whatsapp.editFields": "Edit fields",
+  "whatsapp.editFieldsSummary": "Customer name and template values",
+  "whatsapp.change": "Change",
   "hook.title": "Delivery status (webhook)",
   "hook.hint":
     "Shows sent, delivered, read or failed for each message. Needs a Gallabox plan with webhooks (Essential or Advanced). Only the status is kept, never the text.",
@@ -116,6 +119,9 @@ const ar: Record<WhatsAppKey, string> = {
   "whatsapp.duplicate": "أُرسلت سابقًا؛ لم تُرسل مرة أخرى.",
   "whatsapp.failed": "لم تُرسل: {error}",
   "whatsapp.another": "إرسال رسالة أخرى",
+  "whatsapp.editFields": "تعديل الحقول",
+  "whatsapp.editFieldsSummary": "اسم العميل وقيم القالب",
+  "whatsapp.change": "تغيير",
   "hook.title": "حالة التسليم (Webhook)",
   "hook.hint":
     "يعرض أُرسلت أو سُلّمت أو قُرئت أو فشلت لكل رسالة. يتطلب باقة Gallabox تتضمن Webhooks (Essential أو Advanced). تُحفظ الحالة فقط، ولا يُحفظ النص أبدًا.",

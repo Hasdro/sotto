@@ -52,6 +52,7 @@ function session(state: SessionState): CallSession {
     source: "mic",
     toggleMic: jest.fn(),
     startListening: jest.fn(),
+    dismissEnded: jest.fn(),
   };
 }
 

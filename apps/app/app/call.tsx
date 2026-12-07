@@ -33,7 +33,7 @@ import { CardStack } from "../features/call/components/CardStack";
 import { Composer, type MicControl } from "../features/call/components/Composer";
 import { ConfirmEnd } from "../features/call/components/ConfirmEnd";
 import { ContextChat } from "../features/call/components/ContextChat";
-import { EndedView } from "../features/call/components/EndedView";
+import { EndedView, endedWizardShown } from "../features/call/components/EndedView";
 import { ListenBar } from "../features/call/components/ListenBar";
 import { ListenStart, PhoneCallsLater } from "../features/call/components/ListenStart";
 import { PracticeStart } from "../features/call/components/PracticeStart";
@@ -48,7 +48,12 @@ import { practiceScenario, usePracticeRun } from "../features/call/practice";
 import { useCallText } from "../features/call/strings";
 import { type CallSession, useCallSession } from "../features/call/useCallSession";
 import { selectCards } from "../features/cards/reducer";
-import { bindCall, useAttachedFor, useAttachedState } from "../features/crm/attached";
+import {
+  bindCall,
+  clearBoundCall,
+  useAttachedFor,
+  useAttachedState,
+} from "../features/crm/attached";
 import { mockLookup, mockPerform } from "../features/crm/mock";
 import { useEscalations } from "../features/escalations/store";
 import { desktop } from "../lib/desktop";
@@ -142,6 +147,7 @@ export function CallView({
   const { dismissNotice } = session;
   const [confirming, setConfirming] = useState(false);
   const talkMeterGate = useFeature("talk_meter");
+  const wizardGate = useFeature("postcall_wizard");
   const talkDurations = useMemo(() => {
     let agentMs = 0;
     let customerMs = 0;
@@ -337,6 +343,39 @@ export function CallView({
       }}
     />
   );
+  const durationS =
+    state.startedAt !== null && state.endedAt !== null
+      ? Math.max(0, Math.round((state.endedAt - state.startedAt) / 1000))
+      : undefined;
+  // D-155: the post-call wizard owns the viewport (pinned header and footer), so it renders
+  // outside the page scroller; practice and short calls keep the scrolling ended view.
+  const endedWizard =
+    state.phase === "ended" &&
+    endedWizardShown({ practice, durationS, wizardAvailable: wizardGate.state === "available" });
+  const ended =
+    state.phase === "ended" ? (
+      <EndedView
+        cardCount={cards.length}
+        practice={practice}
+        mock={mock}
+        callId={state.callId ?? null}
+        durationS={durationS}
+        cards={cards}
+        perform={mock ? mockPerform : undefined}
+        onAgain={() =>
+          realPractice
+            ? startPractice()
+            : scripted
+              ? session.start(null)
+              : session.startListening(session.source)
+        }
+        // Done / Done for now / Close: back to the idle start screen, never listening (R12).
+        onDismiss={() => {
+          clearBoundCall();
+          session.dismissEnded();
+        }}
+      />
+    ) : null;
   const main = (
     <View style={styles.mainStack}>
       {state.phase === "idle" && scripted ? (
@@ -371,28 +410,7 @@ export function CallView({
           <PhoneCallsLater onPractice={script ? () => setPracticing(true) : undefined} />
         )
       ) : null}
-      {state.phase === "ended" ? (
-        <EndedView
-          cardCount={cards.length}
-          practice={practice}
-          mock={mock}
-          callId={state.callId ?? null}
-          durationS={
-            state.startedAt !== null && state.endedAt !== null
-              ? Math.max(0, Math.round((state.endedAt - state.startedAt) / 1000))
-              : undefined
-          }
-          cards={cards}
-          perform={mock ? mockPerform : undefined}
-          onAgain={() =>
-            realPractice
-              ? startPractice()
-              : scripted
-                ? session.start(null)
-                : session.startListening(session.source)
-          }
-        />
-      ) : null}
+      {endedWizard ? null : ended}
       {state.phase !== "idle" && state.phase !== "ended" ? (
         <SafeBoundary name="call.cards">
           {live && talkMeterGate.state === "available" ? (
@@ -460,7 +478,13 @@ export function CallView({
           {header}
           {/* The toast sits at the top-end of the content, under the header's controls. */}
           <View style={styles.grow}>
-            <ScrollView contentContainerStyle={styles.mainWide}>{main}</ScrollView>
+            {endedWizard ? (
+              <View style={styles.bounded} testID="call-ended-bounded">
+                {ended}
+              </View>
+            ) : (
+              <ScrollView contentContainerStyle={styles.mainWide}>{main}</ScrollView>
+            )}
             {toast}
           </View>
           {confirm}
@@ -474,7 +498,13 @@ export function CallView({
     <View testID="call-live" style={styles.grow}>
       {header}
       <View style={styles.grow}>
-        <ScrollView contentContainerStyle={styles.mainNarrow}>{main}</ScrollView>
+        {endedWizard ? (
+          <View style={styles.bounded} testID="call-ended-bounded">
+            {ended}
+          </View>
+        ) : (
+          <ScrollView contentContainerStyle={styles.mainNarrow}>{main}</ScrollView>
+        )}
         {/* UX-01: on a phone the rail is a bottom sheet over the card, never instead of it. */}
         <Sheet
           open={showRail}
@@ -519,6 +549,7 @@ function FadeIn({ children }: { children: ReactNode }) {
 const styles = StyleSheet.create({
   center: { justifyContent: "center" },
   grow: { flex: 1 },
+  bounded: { flex: 1, minHeight: 0 },
   row: { flex: 1, flexDirection: "row" },
   mainStack: { gap: space.xl },
   mainWide: {

@@ -51,6 +51,8 @@ export type CallSession = {
   startListening: (source: AudioSource) => void;
   /** S2: supervisor status during transient mid-call bridge/pipeline drops. */
   pipeline?: PipelineSupervisorState;
+  /** After the call (D-155): leave the ended screen for the idle start screen. Never listens. */
+  dismissEnded: () => void;
 };
 
 export type MicState = "off" | "starting" | "on" | MicError;
@@ -279,6 +281,7 @@ export function useCallSession(opts: {
     }, [send]),
     retry: useCallback(() => setAttempt((n) => n + 1), []),
     dismissNotice: useCallback((id) => dispatch({ type: "dismiss_notice", id }), []),
+    dismissEnded: useCallback(() => dispatch({ type: "dismiss_ended" }), []),
     mic,
     source,
     toggleMic,

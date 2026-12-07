@@ -59,7 +59,10 @@ export type SessionAction =
   | { type: "call_state"; callState: string }
   | { type: "dismiss_notice"; id: number }
   /** The agent ended the call; sent with the `end` message (useCallSession). */
-  | { type: "end_requested"; now: number };
+  | { type: "end_requested"; now: number }
+  /** Job 4 (D-155): Done / Skip all / Close after a call returns to the idle start screen. Never
+   * starts listening; the connection and the server greeting stay as they are. */
+  | { type: "dismiss_ended" };
 
 /** Transcript lines kept in memory per call. */
 export const MAX_TRANSCRIPT = 200;
@@ -101,6 +104,21 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       return { ...state, endRequestedAt: action.now };
     case "call_state":
       return { ...state, callState: action.callState };
+    case "dismiss_ended":
+      if (state.phase !== "ended") return state;
+      return {
+        ...state,
+        phase: "idle",
+        callId: null,
+        startedAt: null,
+        endedAt: null,
+        endRequestedAt: null,
+        transcript: [],
+        cards: cardsReducer(state.cards, { type: "reset" }),
+        callState: null,
+        escalations: [],
+        partial: null,
+      };
     case "server":
       return applyServer(state, action.msg, action.now);
   }

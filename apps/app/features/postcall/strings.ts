@@ -24,8 +24,13 @@ const STRINGS = {
     "wizard.saveError": "Could not save your place right now. Try again when online.",
     "wizard.draftsExpired": "Unsent drafts expired after 24 hours. You can still share feedback.",
     "wizard.talkItThrough": "Talk it through",
-    "wizard.sendNote":
-      "Next and Skip never send anything. Use the send or save button above to act.",
+    "wizard.sendNote": "Next and Skip never send. Only Send or Save does.",
+    "wizard.skipAll": "Done for now",
+    "wizard.close": "Close",
+    "wizard.endedTitle": "Call ended",
+    "wizard.endedLine": "Call ended · {duration}",
+    "wizard.progress": "Step {current} of {total}, {step}",
+    "wizard.nothingLeft": "Nothing else to do for this call. It is saved in History.",
     "feedback.heading": "How were the AI cards?",
     "feedback.subheading":
       "Your ratings and notes shape your personal style memory for future calls.",
@@ -45,6 +50,7 @@ const STRINGS = {
     "feedback.reason.wrong": "Wrong",
     "feedback.reason.not_relevant": "Not relevant",
     "feedback.reason.good_phrasing": "Good phrasing",
+    "feedback.moreReasons": "Why? (optional)",
     "feedback.learnedToast": "Learned {count} new things – view",
     "feedback.learnedOne": "Learned 1 new thing – view",
     "memory.title": "Style memory",
@@ -102,8 +108,13 @@ const STRINGS = {
     "wizard.draftsExpired":
       "انتهت صلاحية المسودات غير المرسلة بعد 24 ساعة. لا يزال بإمكانك إرسال ملاحظاتك.",
     "wizard.talkItThrough": "ناقشها صوتياً",
-    "wizard.sendNote":
-      "زرا التالي وتخطي لا يرسلان أي شيء. استخدم زر الإرسال أو الحفظ أعلاه للتنفيذ.",
+    "wizard.sendNote": "التالي والتخطي لا يرسلان شيئاً. فقط زر الإرسال أو الحفظ يفعل ذلك.",
+    "wizard.skipAll": "انتهيت الآن",
+    "wizard.close": "إغلاق",
+    "wizard.endedTitle": "انتهت المكالمة",
+    "wizard.endedLine": "انتهت المكالمة · {duration}",
+    "wizard.progress": "الخطوة {current} من {total}، {step}",
+    "wizard.nothingLeft": "لا شيء آخر لهذه المكالمة. إنها محفوظة في السجل.",
     "feedback.heading": "كيف كانت بطاقات الذكاء الاصطناعي؟",
     "feedback.subheading": "تقييماتك وملاحظاتك تشكّل ذاكرة أسلوبك الشخصية للمكالمات القادمة.",
     "feedback.noCards": "لم تظهر بطاقات اقتراحات ذكية في هذه المكالمة.",
@@ -122,6 +133,7 @@ const STRINGS = {
     "feedback.reason.wrong": "غير صحيحة",
     "feedback.reason.not_relevant": "غير ذات صلة",
     "feedback.reason.good_phrasing": "صياغة ممتازة",
+    "feedback.moreReasons": "لماذا؟ (اختياري)",
     "feedback.learnedToast": "تم تعلّم {count} أمور جديدة – عرض",
     "feedback.learnedOne": "تم تعلّم أمر جديد واحد – عرض",
     "memory.title": "ذاكرة الأسلوب",
@@ -164,6 +176,14 @@ const STRINGS = {
 } as const;
 
 export type PostCallKey = keyof (typeof STRINGS)["en"];
+
+/** Strict EN/AR key parity (D-058): both tables carry exactly the same keys. */
+export const POSTCALL_KEYS = {
+  en: Object.keys(STRINGS.en) as PostCallKey[],
+  ar: Object.keys(STRINGS.ar) as (keyof (typeof STRINGS)["ar"])[],
+};
+const _arHasEvery: Record<PostCallKey, string> = STRINGS.ar;
+void _arHasEvery;
 
 export function postCallText(
   locale: Locale,

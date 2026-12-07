@@ -253,4 +253,30 @@ describe("ending a call (UX-007)", () => {
     expect(next.endRequestedAt).toBeNull();
     expect(next.endedAt).toBeNull();
   });
+
+  it("dismiss_ended (D-155): ended -> idle, keeps hello and the connection, clears the call", () => {
+    const over = run([
+      server(hello),
+      server(started, 1000),
+      server(cardMsg(CALL, 0), 1100),
+      server(ended, 9000),
+    ]);
+    expect(over.phase).toBe("ended");
+    const idle = sessionReducer(over, { type: "dismiss_ended" });
+    expect(idle.phase).toBe("idle");
+    expect(idle.hello).toBe(over.hello);
+    expect(idle.connection).toBe("open");
+    expect(idle.callId).toBeNull();
+    expect(idle.startedAt).toBeNull();
+    expect(idle.endedAt).toBeNull();
+    expect(selectCards(idle.cards)).toEqual([]);
+    expect(idle.transcript).toEqual([]);
+  });
+
+  it("dismiss_ended does nothing outside the ended phase", () => {
+    const live = run([server(hello), server(started, 1000)]);
+    expect(sessionReducer(live, { type: "dismiss_ended" })).toBe(live);
+    const idle = run([server(hello)]);
+    expect(sessionReducer(idle, { type: "dismiss_ended" })).toBe(idle);
+  });
 });

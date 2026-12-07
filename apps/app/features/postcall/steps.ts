@@ -38,6 +38,10 @@ export type WizardAvailability = {
   /** Step 4: Zoho feature available AND at least one Zoho action is suggested. */
   zohoEnabled: boolean;
   zohoSuggested: boolean;
+  /** Step 5 (D-155): at least one finished AI card on this call can be rated. */
+  feedbackRateable: boolean;
+  /** Step 1: the `call_review` feature is available (defaults to true). */
+  reviewEnabled?: boolean;
   /** True when resuming after 24h draft expiry (only Step 5 feedback remains). */
   draftsExpired?: boolean;
 };
@@ -51,17 +55,20 @@ export function shouldOpenWizard(
 
 /**
  * Compute visible wizard steps in order.
- * Steps 2–4 are hidden when their feature is off or nothing is suggested (A1).
+ * Steps 2–4 are hidden when their feature is off or nothing is suggested (A1); Step 5 hides when
+ * no card can be rated, and Step 1 when the review feature is off (D-155). Zero visible steps
+ * means the shell shows only the "Call ended" line and Done.
  * When unsent drafts have expired (> 24h), only Step 5 (Card feedback) remains (7-day queue).
  */
 export function computeVisibleSteps(avail: WizardAvailability): WizardStepDef[] {
   if (!shouldOpenWizard(avail)) return [];
   if (avail.draftsExpired) {
     const fbStep = ALL_WIZARD_STEPS[4];
-    return fbStep ? [fbStep] : [];
+    return fbStep && avail.feedbackRateable ? [fbStep] : [];
   }
   return ALL_WIZARD_STEPS.filter((step) => {
-    if (step.id === "review" || step.id === "feedback") return true;
+    if (step.id === "review") return avail.reviewEnabled ?? true;
+    if (step.id === "feedback") return avail.feedbackRateable;
     if (step.id === "whatsapp") return avail.whatsappEnabled && avail.whatsappSuggested;
     if (step.id === "email") return avail.emailEnabled && avail.emailSuggested;
     if (step.id === "zoho") return avail.zohoEnabled && avail.zohoSuggested;

@@ -1,12 +1,17 @@
 /**
- * The after-call review (owner, 21 Oct; UX-27): one line first — the mascot's mood, the coach's
- * tip and the chance to close as Likely / Unclear / Unlikely — then deal-risk signals labelled
- * AI-estimated (INT-07), and everything else (scores, talk time, mood, strengths) under Details.
- * No emoji: colour and shape.
+ * The after-call review (owner, 21 Oct; UX-27; D-155): a calm summary first — the mascot's mood
+ * and the coach's tip, then the chance to close (Likely / Unclear / Unlikely) and the customer's
+ * mood as labelled badges, and deal-risk signals labelled AI-estimated (INT-07) only when there
+ * are any. Everything else (summary, scores, talk time, strengths, the full transcript link) is
+ * under Details, collapsed. Two columns from 960 px of available width, one below.
+ * `variant="wizard"` drops the outer box (the post-call shell already frames it). No emoji:
+ * colour, shape and words.
  */
 import type { CallReview, ReviewDimension } from "@sotto/engine";
 import { chanceBand, REVIEW_DIMENSIONS } from "@sotto/engine";
 import {
+  Badge,
+  type BadgeTone,
   Button,
   Disclosure,
   type Hex,
@@ -18,7 +23,7 @@ import {
   useTheme,
 } from "@sotto/ui";
 import { router } from "expo-router";
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
 import { deviceCall, useReview } from "../../lib/deviceHistory";
 import { useI18n } from "../../lib/locale";
@@ -27,14 +32,42 @@ import { TalkMeter } from "../call/components/TalkMeter";
 import { noReviewReason } from "./noReview";
 import { useReviewText } from "./strings";
 
-export function CallReviewPanel({ callId }: { callId: string | null }) {
+/** At or above this available width the review uses two columns (3fr / 2fr). */
+export const REVIEW_TWO_COLUMN_MIN = 960;
+/** Risk rows shown in the summary; the rest are under Details. */
+const RISKS_SHOWN = 3;
+
+export type CallReviewPanelProps = {
+  callId: string | null;
+  /** "wizard": no outer bordered box (the post-call shell frames it) and a transcript link. */
+  variant?: "default" | "wizard";
+  /** Width of the area the review sits in, when the caller measures it (the wizard); otherwise
+   * the panel measures itself. */
+  layoutWidth?: number;
+  /** An action for the summary column, e.g. the wizard's "Talk it through". */
+  talkAction?: ReactNode;
+};
+
+export function CallReviewPanel({
+  callId,
+  variant = "default",
+  layoutWidth,
+  talkAction,
+}: CallReviewPanelProps) {
   const { t } = useI18n();
   const { color } = useTheme();
   const state = useReview(callId);
-  const shell = (children: React.ReactNode) => (
+  const [ownWidth, setOwnWidth] = useState(0);
+  const boxed = variant !== "wizard";
+  const shell = (children: ReactNode) => (
     <View
       testID={`review-${state.status}`}
-      style={[styles.panel, { backgroundColor: color.surface, borderColor: color.border }]}
+      onLayout={(e) => setOwnWidth(e.nativeEvent.layout.width)}
+      style={
+        boxed
+          ? [styles.panel, { backgroundColor: color.surface, borderColor: color.border }]
+          : styles.bare
+      }
     >
       {children}
     </View>
@@ -49,6 +82,7 @@ export function CallReviewPanel({ callId }: { callId: string | null }) {
             {t("review.pending.body")}
           </Text>
         </View>
+        {talkAction}
       </View>,
     );
   }
@@ -74,10 +108,42 @@ export function CallReviewPanel({ callId }: { callId: string | null }) {
       </View>,
     );
   }
-  return shell(<Review review={state.review} callId={callId} />);
+  const width = layoutWidth && layoutWidth > 0 ? layoutWidth : ownWidth;
+  return shell(
+    <Review
+      review={state.review}
+      callId={callId}
+      twoColumn={width >= REVIEW_TWO_COLUMN_MIN}
+      transcriptLink={variant === "wizard"}
+      talkAction={talkAction}
+    />,
+  );
 }
 
-function Review({ review, callId }: { review: CallReview; callId: string | null }) {
+const CHANCE_TONE: Record<"high" | "medium" | "low", BadgeTone> = {
+  high: "answer", // success family until Job 5 adds semantic tokens
+  medium: "objection", // caution (amber)
+  low: "warning", // danger
+};
+const MOOD_TONE: Record<CallReview["sentiment"], BadgeTone> = {
+  positive: "answer",
+  neutral: "neutral",
+  negative: "warning",
+};
+
+function Review({
+  review,
+  callId,
+  twoColumn,
+  transcriptLink,
+  talkAction,
+}: {
+  review: CallReview;
+  callId: string | null;
+  twoColumn: boolean;
+  transcriptLink: boolean;
+  talkAction: ReactNode;
+}) {
   const { t } = useI18n();
   const rt = useReviewText();
   const { card, color } = useTheme();
@@ -85,72 +151,112 @@ function Review({ review, callId }: { review: CallReview; callId: string | null 
     v >= 7 ? card.answer.accent : v >= 4 ? card.objection.accent : card.warning.accent;
   const resultMood = moodFor(review.success, review.sentiment);
   const band = chanceBand(review.success);
-  const bandTone = { high: card.answer, medium: card.holding, low: card.warning }[band];
-  const mood = {
-    positive: card.answer,
-    neutral: card.holding,
-    negative: card.warning,
-  }[review.sentiment];
   const lines = (callId ? (deviceCall(callId)?.transcript ?? []) : []).flatMap((e, i) =>
     e.kind === "line" ? [{ id: i, speaker: e.speaker, text: e.text, atMs: e.at_ms }] : [],
   );
   const risks = review.risks ?? [];
+  const shownRisks = risks.slice(0, RISKS_SHOWN);
+  const moreRisks = risks.slice(RISKS_SHOWN);
+  const riskText = (r: (typeof risks)[number]) =>
+    r.quote ? `${r.reason} · “${r.quote}”` : r.reason;
   return (
     <View style={styles.body}>
-      {/* UX-27: the one line first — the mascot's mood, the coach's tip, the chance band. */}
-      <View style={styles.row} testID="review-line">
-        <Mascot
-          mood={resultMood}
-          sentiment={review.sentiment}
-          size={44}
-          label={t(`review.mood.${resultMood}`)}
-        />
-        <View style={styles.flex} testID="review-tip">
-          <Text variant="label" weight="semibold" tone="muted">
-            {t("review.tip")}
-          </Text>
-          <Text weight="semibold" accessibilityRole="header">
-            {review.tip}
-          </Text>
-        </View>
-        <View
-          style={[styles.chip, { backgroundColor: bandTone.fill }]}
-          testID="review-chance"
-          accessible
-          accessibilityLabel={rt("rv.chance.a11y", {
-            band: rt(`rv.chance.${band}`),
-            n: review.success,
-          })}
-        >
-          <View style={[styles.dot, { backgroundColor: bandTone.accent }]} />
-          <Text variant="label" weight="medium" color={bandTone.text}>
-            {rt(`rv.chance.${band}`)}
-          </Text>
-        </View>
-      </View>
-
-      {risks.length > 0 ? (
-        <View style={styles.gap} testID="review-risks">
-          <View style={styles.row}>
-            <Text variant="label" weight="semibold">
-              {rt("rv.risks")}
-            </Text>
-            <View style={[styles.tag, { borderColor: color.border }]}>
-              <Text variant="label" tone="muted">
-                {rt("rv.aiEstimated")}
+      {/* UX-27: the summary first — tip and mood on the start side, chance and mood badges on
+          the end side (stacked below 960 px). */}
+      <View style={twoColumn ? styles.columns : styles.body} testID="review-line">
+        <View style={[styles.gap, twoColumn ? styles.mainCol : null]} testID="review-main">
+          <View style={styles.tipRow}>
+            <Mascot
+              mood={resultMood}
+              sentiment={review.sentiment}
+              size={40}
+              label={t(`review.mood.${resultMood}`)}
+            />
+            <View style={styles.flex} testID="review-tip">
+              <Text variant="label" weight="semibold" tone="muted">
+                {t("review.tip")}
+              </Text>
+              <Text variant="heading" weight="semibold" accessibilityRole="header">
+                {review.tip}
               </Text>
             </View>
           </View>
-          {risks.map((r) => (
-            <View key={r.reason} style={styles.point}>
-              <View style={[styles.dot, { backgroundColor: card.warning.accent }]} />
-              <Text variant="label" style={styles.flex}>
-                {r.quote ? `${r.reason} · “${r.quote}”` : r.reason}
-              </Text>
+          {shownRisks.length > 0 ? (
+            <View
+              style={[
+                styles.risks,
+                {
+                  backgroundColor: card.objection.fill,
+                  borderStartColor: card.objection.accent,
+                },
+              ]}
+              testID="review-risks"
+            >
+              <View style={styles.row}>
+                <Text variant="label" weight="semibold" color={card.objection.text}>
+                  {rt("rv.risks")}
+                </Text>
+                <View style={[styles.tag, { borderColor: color.border }]}>
+                  <Text variant="label" tone="muted">
+                    {rt("rv.aiEstimated")}
+                  </Text>
+                </View>
+              </View>
+              {shownRisks.map((r) => (
+                <View key={r.reason} style={styles.point}>
+                  <View style={[styles.dot, { backgroundColor: card.warning.accent }]} />
+                  <Text variant="label" style={styles.flex} color={card.objection.text}>
+                    {riskText(r)}
+                  </Text>
+                </View>
+              ))}
+              {moreRisks.length > 0 ? (
+                <Text variant="label" tone="muted" testID="review-risks-more">
+                  {rt("rv.moreRisks", { n: moreRisks.length })}
+                </Text>
+              ) : null}
             </View>
-          ))}
+          ) : null}
         </View>
-      ) : null}
+        <View style={[styles.gap, twoColumn ? styles.sideCol : null]} testID="review-summary">
+          <View style={styles.badgeRow}>
+            <Text variant="label" weight="semibold" tone="muted">
+              {rt("rv.chanceLabel")}
+            </Text>
+            <View
+              testID="review-chance"
+              accessible
+              accessibilityLabel={rt("rv.chance.a11y", {
+                band: rt(`rv.chance.${band}`),
+                n: review.success,
+              })}
+            >
+              <Badge tone={CHANCE_TONE[band]} dot label={rt(`rv.chance.${band}`)} />
+            </View>
+            <Text
+              variant="label"
+              weight="semibold"
+              style={styles.num}
+              importantForAccessibility="no"
+              aria-hidden
+            >
+              {`${review.success}%`}
+            </Text>
+          </View>
+          <View style={styles.badgeRow}>
+            <Text variant="label" weight="semibold" tone="muted">
+              {rt("rv.mood")}
+            </Text>
+            <Badge
+              tone={MOOD_TONE[review.sentiment]}
+              dot
+              label={t(`review.mood.${review.sentiment}`)}
+              testID="review-mood"
+            />
+          </View>
+          {talkAction ? <View style={styles.action}>{talkAction}</View> : null}
+        </View>
+      </View>
 
       <Disclosure
         title={rt("rv.details")}
@@ -164,6 +270,18 @@ function Review({ review, callId }: { review: CallReview; callId: string | null 
                 {rt("rv.summary")}
               </Text>
               <Text variant="label">{review.summary}</Text>
+            </View>
+          ) : null}
+          {moreRisks.length > 0 ? (
+            <View style={styles.gap} testID="review-risks-rest">
+              {moreRisks.map((r) => (
+                <View key={r.reason} style={styles.point}>
+                  <View style={[styles.dot, { backgroundColor: card.warning.accent }]} />
+                  <Text variant="label" style={styles.flex}>
+                    {riskText(r)}
+                  </Text>
+                </View>
+              ))}
             </View>
           ) : null}
           <View style={styles.gap}>
@@ -208,12 +326,6 @@ function Review({ review, callId }: { review: CallReview; callId: string | null 
               <TalkMeter lines={lines} variant="full" />
             </View>
           ) : null}
-          <View style={[styles.chip, styles.self, { backgroundColor: mood.fill }]}>
-            <View style={[styles.dot, { backgroundColor: mood.accent }]} />
-            <Text variant="label" weight="medium" color={mood.text}>
-              {t(`review.mood.${review.sentiment}`)}
-            </Text>
-          </View>
           <View style={styles.lists}>
             <Points
               title={t("review.strengths")}
@@ -226,9 +338,19 @@ function Review({ review, callId }: { review: CallReview; callId: string | null 
               dot={card.objection.accent}
             />
           </View>
-          <Text variant="label" tone="muted" style={{ color: color.textMuted }}>
+          <Text variant="label" tone="muted">
             {t("review.disclaimer")}
           </Text>
+          {transcriptLink && callId ? (
+            <View style={styles.action}>
+              <Button
+                variant="ghost"
+                label={rt("rv.openTranscript")}
+                onPress={() => router.push(`/history/${callId}`)}
+                testID="review-open-transcript"
+              />
+            </View>
+          ) : null}
         </View>
       </Disclosure>
     </View>
@@ -304,8 +426,9 @@ function Slider({
             borderRadius: knob / 2,
             borderColor: fill,
             backgroundColor: color.surface,
-            left: grow.interpolate({ inputRange: [0, 1], outputRange: ["0%", "100%"] }),
-            marginLeft: -knob / 2,
+            // RTL-safe: the knob sits from the reading-start edge (mirrors in Arabic).
+            start: grow.interpolate({ inputRange: [0, 1], outputRange: ["0%", "100%"] }),
+            marginStart: -knob / 2,
           },
         ]}
       />
@@ -320,7 +443,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: space.md,
   },
+  bare: { gap: space.md },
   body: { gap: space.lg },
+  columns: { flexDirection: "row", alignItems: "flex-start", gap: space.xl },
+  mainCol: { flex: 3, minWidth: 0 },
+  sideCol: { flex: 2, minWidth: 0 },
+  tipRow: { flexDirection: "row", alignItems: "flex-start", gap: space.md },
+  risks: {
+    gap: space.xs,
+    padding: space.md,
+    borderRadius: radius.md,
+    borderStartWidth: 4,
+  },
+  badgeRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm },
+  action: { flexDirection: "row", justifyContent: "flex-start" },
   row: { flexDirection: "row", alignItems: "center", gap: space.md, flexWrap: "wrap" },
   flex: { flex: 1, minWidth: 0 },
   between: {
@@ -331,16 +467,7 @@ const styles = StyleSheet.create({
   },
   gap: { gap: space.sm },
   num: { fontVariant: ["tabular-nums"] },
-  chip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: space.xs,
-    paddingHorizontal: space.md,
-    paddingVertical: space.xs,
-    borderRadius: radius.pill,
-  },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  self: { alignSelf: "flex-start" },
   tag: {
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: radius.pill,
@@ -351,7 +478,6 @@ const styles = StyleSheet.create({
   track: { position: "relative" },
   rail: { overflow: "hidden" },
   knob: { position: "absolute", borderWidth: 3 },
-  tip: { padding: space.lg, borderRadius: radius.xl, gap: space.xs },
   lists: { flexDirection: "row", flexWrap: "wrap", gap: space.xl },
   points: { flexGrow: 1, flexBasis: 220, gap: space.xs },
   point: { flexDirection: "row", alignItems: "center", gap: space.sm },
