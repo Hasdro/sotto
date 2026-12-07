@@ -12,8 +12,9 @@ from sotto_worker.cloud.app import FONT_DIR, OWNER_CSP
 OWNER_DIR = FONT_DIR.parent
 SHARED_TAG = '<script type="module" src="/owner/shared.js"></script>'
 # page -> every other script it loads, in document order: the shared classic scripts (format,
-# confirm, selector, savebar, validate, report-issue, datacentres, audit-view, plans, shell,
-# override) and the page scripts. All of them use the shared helpers, so shared.js comes first.
+# confirm, selector, savebar, validate, report-issue, datacentres, audit-view, plans, labels,
+# shell, override) and the page scripts. All of them use the shared helpers, so shared.js comes
+# first.
 PAGES = {
     "index.html": [
         "format.js",
@@ -25,6 +26,7 @@ PAGES = {
         "datacentres.js",
         "audit-view.js",
         "plans.js",
+        "labels.js",
         "owner.js",
         "platform.js",
     ],
@@ -37,6 +39,7 @@ PAGES = {
         "report-issue.js",
         "audit-view.js",
         "plans.js",
+        "labels.js",
         "company.js",
     ],
     "logs.html": ["format.js", "shell.js", "selector.js", "override.js", "logs.js"],
@@ -44,6 +47,7 @@ PAGES = {
     "coach.html": ["format.js", "shell.js", "savebar.js", "coach.js"],
     "setup.html": ["format.js", "shell.js", "setup.js"],
     "memory.html": ["format.js", "shell.js", "memory.js"],
+    "glossary.html": ["format.js", "shell.js"],
 }
 PAGE_SCRIPTS = sorted({s for scripts in PAGES.values() for s in scripts})
 

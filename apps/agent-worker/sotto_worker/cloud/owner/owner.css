@@ -200,6 +200,42 @@ input[type="checkbox"] {
   color: var(--ss-text-muted);
   min-block-size: 1.2em;
 }
+/* SS-401: a setting, prompt or feature reads as its registry name, then its one-line description,
+   then the raw key as 12 px grey subtext. */
+.label-name,
+.label-desc,
+.raw-key {
+  display: block;
+}
+.label-desc,
+.raw-key {
+  color: var(--ss-text-muted);
+  font-weight: var(--ss-weight-regular);
+}
+.label-desc {
+  font-size: var(--ss-text-label);
+  line-height: var(--ss-leading-label);
+}
+.raw-key {
+  font-size: var(--ss-text-timestamp);
+  line-height: var(--ss-leading-timestamp);
+  overflow-wrap: anywhere;
+}
+/* The selected prompt's description and key sit straight under the picker (the view's gap). */
+#promptAbout {
+  margin: 0;
+}
+/* A decision or requirement code linked to its glossary entry: a 24 px target whose padding
+   is taken back by negative margins, so the words around it keep their spacing and line height. */
+.code-link {
+  display: inline-block;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding-inline: 4px;
+  margin: -4px;
+  line-height: 24px;
+  text-align: center;
+}
 
 /* ---------- Shell: 248 px sidebar on the canvas (DS §4.9) ---------- */
 .side {

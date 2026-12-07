@@ -61,7 +61,10 @@ function ipCell(h, ip) {
   return h("td", {}, btn);
 }
 
-function detailCell(h, detail, fmt) {
+// SS-401: named(text), when given, returns { name, key, rest } for a detail that starts with a
+// setting, prompt or feature key (Labels.auditSubject); the cell then leads with the human name
+// and keeps the raw key as grey subtext.
+function detailCell(h, detail, fmt, named) {
   const text = String(detail || "").trim();
   if (!text) return h("td", {}, "—");
   if (
@@ -75,6 +78,14 @@ function detailCell(h, detail, fmt) {
       /* fall through to plain text */
     }
   }
+  const subject = named ? named(text) : null;
+  if (subject)
+    return h(
+      "td",
+      {},
+      h("span", { class: "label-name" }, `${subject.name}${humaneEpochs(subject.rest, fmt)}`),
+      h("span", { class: "raw-key" }, subject.key),
+    );
   return h("td", {}, humaneEpochs(text, fmt));
 }
 

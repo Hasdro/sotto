@@ -73,6 +73,10 @@ $("#logout").addEventListener("click", async () => {
 
 for (const b of document.querySelectorAll(".tabs button"))
   b.addEventListener("click", () => show(b.dataset.view));
+// SS-401: decision and requirement codes in the view subtitles link to their glossary entries;
+// the text itself stays as written in index.html.
+for (const lead of document.querySelectorAll(".page-head .ss-lead"))
+  lead.replaceChildren(...window.Labels.codeLinks(lead.textContent));
 function viewFromHash() {
   const m = /^#v-([a-z]+)$/.exec(location.hash);
   if (!m) return null;
@@ -223,9 +227,9 @@ function renderAttention(data) {
                     "span",
                     { class: `status ${item.severity === "red" ? "bad" : "warn"}` },
                     h("b", { class: `sev sev-p${sev}` }, `P${sev}`),
-                    ` ${item.title}`,
+                    window.Labels.codeSpan(` ${item.title}`),
                   ),
-                  h("span", { class: "meta" }, item.detail),
+                  h("span", { class: "meta" }, window.Labels.codeLinks(item.detail)),
                 ),
                 h(
                   "button",
@@ -648,184 +652,29 @@ $("#newForm").addEventListener("submit", async (e) => {
 });
 
 // --- features: entitlement matrix and kill switch (D-028) --------------------------------------
-const FEATURE_META = {
-  call_state: {
-    name: "Call state",
-    group: "Live call",
-    desc: "Tracks live call stage and intent.",
-  },
-  talk_meter: {
-    name: "Talk meter",
-    group: "Live call",
-    desc: "Live agent vs customer talk ratio.",
-  },
-  card_style_v2: {
-    name: "Card tone",
-    group: "Live call",
-    desc: "Company tone and banned phrases on live cards.",
-  },
-  card_ratings: {
-    name: "Card ratings",
-    group: "Live call",
-    desc: "Helpful / not helpful feedback on cards.",
-  },
-  prep: { name: "Call prep", group: "Live call", desc: "Pre-call brief and meeting context." },
-  prep_coach: {
-    name: "Prep coach",
-    group: "Live call",
-    desc: "Interactive AI prep before a call.",
-  },
-  call_review: {
-    name: "Call review",
-    group: "After-call & Coaching",
-    desc: "Post-call rubric scores and summary.",
-  },
-  postcall_wizard: {
-    name: "Post-call wizard",
-    group: "After-call & Coaching",
-    desc: "Guided after-call wrap-up steps.",
-  },
-  follow_up: {
-    name: "Follow-up drafts",
-    group: "After-call & Coaching",
-    desc: "AI-drafted follow-up messages.",
-  },
-  followup_plan: {
-    name: "Follow-up plan",
-    group: "After-call & Coaching",
-    desc: "Scheduled follow-up steps after calls.",
-  },
-  recordings: {
-    name: "Recordings",
-    group: "After-call & Coaching",
-    desc: "Call audio upload and playback.",
-  },
-  reports: {
-    name: "Reports",
-    group: "After-call & Coaching",
-    desc: "Team call volume and skill reports.",
-  },
-  voice_coach: {
-    name: "Voice coach",
-    group: "After-call & Coaching",
-    desc: "Spoken post-call coaching sessions.",
-  },
-  morning_brief: {
-    name: "Morning brief",
-    group: "After-call & Coaching",
-    desc: "Daily 08:00 summary of today's meetings.",
-  },
-  style_memory: {
-    name: "Style memory",
-    group: "After-call & Coaching",
-    desc: "Per-agent writing and phrasing rules.",
-  },
-  learned_instructions: {
-    name: "Learned instructions",
-    group: "After-call & Coaching",
-    desc: "Auto-suggested rules from rated cards.",
-  },
-  company_intelligence: {
-    name: "Company Intelligence",
-    group: "After-call & Coaching",
-    desc: "Cross-call recurring questions, objection clusters, and playbook gaps.",
-  },
-  integrations: {
-    name: "Integrations",
-    group: "CRM & Messaging",
-    desc: "Master switch for CRM and messaging.",
-  },
-  zoho: {
-    name: "Zoho CRM",
-    group: "CRM & Messaging",
-    desc: "Read meetings/contacts and save call notes.",
-  },
-  zoho_watch: {
-    name: "Zoho live sync",
-    group: "CRM & Messaging",
-    desc: "Real-time Zoho webhook notifications.",
-  },
-  gallabox: {
-    name: "Gallabox",
-    group: "CRM & Messaging",
-    desc: "WhatsApp Business API integration.",
-  },
-  whatsapp: {
-    name: "WhatsApp",
-    group: "CRM & Messaging",
-    desc: "Send approved WhatsApp templates.",
-  },
-  whatsapp_status: {
-    name: "WhatsApp status",
-    group: "CRM & Messaging",
-    desc: "Track sent, delivered, and read receipts.",
-  },
-  meeting_reminders: {
-    name: "Meeting reminders",
-    group: "CRM & Messaging",
-    desc: "Automated WhatsApp meeting reminders.",
-  },
-  email_send: {
-    name: "Send email",
-    group: "CRM & Messaging",
-    desc: "Send follow-up emails via SMTP.",
-  },
-  email_attachments: {
-    name: "Email attachments",
-    group: "CRM & Messaging",
-    desc: "Attach company files to follow-up emails.",
-  },
-  ai_knowledge: {
-    name: "AI knowledge",
-    group: "Admin & Platform",
-    desc: "Company knowledge fed to AI cards.",
-  },
-  playbook_bootstrap: {
-    name: "Playbook bootstrap",
-    group: "Admin & Platform",
-    desc: "Generate initial playbook from website/Zoho.",
-  },
-  setup_guide: {
-    name: "Setup guide",
-    group: "Admin & Platform",
-    desc: "In-app onboarding checklist.",
-  },
-  call_logs_github: {
-    name: "Call logs to GitHub",
-    group: "Admin & Platform",
-    desc: "Owner-gated telemetry export to GitHub.",
-  },
-  local_models_text: {
-    name: "Local text models",
-    group: "Admin & Platform",
-    desc: "Owner-gated local LLM endpoint.",
-  },
-  local_models_voice: {
-    name: "Local voice models",
-    group: "Admin & Platform",
-    desc: "Owner-gated local STT/voice endpoint.",
-  },
-};
-const featureMeta = (id) => FEATURE_META[id] || { name: id, group: "Other", desc: "" };
+// SS-401: names, descriptions and groups come from the server's naming registry (Labels); the
+// feature id stays the key the API and the typed confirmation use.
+let featureLabels = null;
+const featureMeta = (id) =>
+  featureLabels?.featureEntry(id) || { id, name: id, group: "Other", description: "" };
 const featureName = (id) => featureMeta(id).name;
+const featureLabel = (id) => window.Labels.labelNodes(featureLabels?.featureEntry(id), id);
 let featuresData = null;
 
 async function loadFeatures() {
-  renderFeatures(await api("/api/owner/features"));
+  const [data, labels] = await Promise.all([api("/api/owner/features"), window.Labels.load()]);
+  featureLabels = labels;
+  renderFeatures(data);
 }
-// SS-305: one feature order and grouping for the kill switches and the entitlements.
-const FEATURE_GROUPS = [
-  "Live call",
-  "After-call & Coaching",
-  "CRM & Messaging",
-  "Admin & Platform",
-  "Other",
-];
+// SS-305: one feature order and grouping for the kill switches and the entitlements; the group
+// order is the registry's, then "Other" for a feature it does not name yet.
 function groupedFeatures(features) {
-  return FEATURE_GROUPS.map((group) => ({
-    group,
-    items: features.filter((f) => featureMeta(f.id).group === group),
-  })).filter((g) => g.items.length);
+  return [...(featureLabels?.groups || []), "Other"]
+    .map((group) => ({
+      group,
+      items: features.filter((f) => featureMeta(f.id).group === group),
+    }))
+    .filter((g) => g.items.length);
 }
 function renderFeatures(data) {
   featuresData = data;
@@ -833,17 +682,11 @@ function renderFeatures(data) {
   for (const { group: grp, items } of groupedFeatures(data.features)) {
     killRows.push(h("tr", { class: "group-row" }, h("th", { colspan: 3, scope: "colgroup" }, grp)));
     for (const f of items) {
-      const meta = featureMeta(f.id);
       killRows.push(
         h(
           "tr",
           {},
-          h(
-            "th",
-            { scope: "row" },
-            meta.name,
-            meta.desc ? h("span", { class: "meta" }, meta.desc) : null,
-          ),
+          h("th", { scope: "row" }, featureLabel(f.id)),
           h(
             "td",
             {},
@@ -919,7 +762,7 @@ function renderMatrixForCompany() {
         h(
           "tr",
           {},
-          h("th", { scope: "row" }, m.name, m.desc ? h("span", { class: "meta" }, m.desc) : null),
+          h("th", { scope: "row" }, featureLabel(f.id)),
           h(
             "td",
             { class: "center" },
@@ -1026,7 +869,13 @@ async function loadAudit(resetOffset = true) {
     params.set("exact", "1");
   }
   if ($("#auditHideNoise")?.checked) params.set("hide_noise", "1");
-  const data = await api(`/api/owner/audit?${params.toString()}`);
+  // SS-401: setting, prompt and feature keys in a detail read as their registry names; without
+  // the registry the details stay as logged.
+  const [data, names] = await Promise.all([
+    api(`/api/owner/audit?${params.toString()}`),
+    window.Labels.load().catch(() => null),
+  ]);
+  const named = (a) => names && ((text) => window.Labels.auditSubject(names, a.action, text));
   const items = data.items || [];
   fillAuditActions(data.actions);
   const hideLabel = $("#auditHideLabel");
@@ -1041,7 +890,7 @@ async function loadAudit(resetOffset = true) {
             h("td", {}, a.company || "—"),
             h("td", {}, a.actor || "—"),
             h("td", {}, a.action),
-            window.AuditView.detailCell(h, a.detail, fmtTime),
+            window.AuditView.detailCell(h, a.detail, fmtTime, named(a)),
             window.AuditView.ipCell(h, a.ip),
           ),
         )

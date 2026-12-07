@@ -20,6 +20,7 @@
 <script src="/owner/datacentres.js" defer></script>
 <script src="/owner/audit-view.js" defer></script>
 <script src="/owner/plans.js" defer></script>
+<script src="/owner/labels.js" defer></script>
 <script src="/owner/owner.js" defer></script>
 <script src="/owner/platform.js" defer></script>
 </head>
@@ -67,6 +68,7 @@
       <a class="ghost" href="/owner/local-models.html">Local models</a>
       <a class="ghost" href="/owner/memory">Style memory</a>
       <a class="ghost" href="/owner/coach.html">Voice coach</a>
+      <a class="ghost" href="/owner/glossary.html">Glossary</a>
       <button type="button" id="tourBtn" class="ghost">Take the tour</button>
       <button type="button" id="logout" class="ghost">Sign out</button>
     </div>
@@ -147,7 +149,7 @@
       <header class="page-head"><h1 class="ss-page-title">Routing job</h1><p class="ss-lead ss-muted">Weekly: benchmarks candidate models per live stage on the golden calls, stages the fastest one that meets R1 as a canary on AGN's demo org, then promotes it to everyone or rolls it back on a worse p95 or quality (D-067).</p></header>
       <div class="panel" id="routingJobState" aria-live="polite"></div>
       <div class="panel"><h2>Settings <small>benchmark job budget only — separate from per-company AI spend caps in Spend</small></h2>
-        <label for="routingCap">Weekly benchmark budget cap (US dollars/month), <code>routing.monthly_cap_usd</code></label><input id="routingCap" type="number" min="1" step="1" inputmode="decimal" placeholder="Not set">
+        <label for="routingCap">Weekly benchmark budget cap (US dollars/month) <span class="raw-key">routing.monthly_cap_usd</span></label><input id="routingCap" type="number" min="1" step="1" inputmode="decimal" placeholder="Not set">
         <label for="routingDemo">Demo org for canaries</label><select id="routingDemo"></select>
         <p><button type="button" class="primary" id="routingJobSave">Save</button> <button type="button" class="ghost" id="routingCapClear">Clear cap</button> <button type="button" class="ghost" id="routingToSpend">Company spend caps</button></p>
       </div>
@@ -176,6 +178,7 @@
         <span id="promptActiveBadge" class="status ok">Default (seed)</span>
         <span class="spacer"></span>
       </div>
+      <p id="promptAbout" class="note"></p>
       <form id="promptForm" class="panel">
         <h2>Editor</h2>
         <p id="promptVars" class="note"></p>
