@@ -1,16 +1,16 @@
 {
-  "version": "0.7.5",
-  "generatedAt": "2026-12-07T18:45:18.450Z",
+  "version": "0.8.0",
+  "generatedAt": "2026-12-07T22:40:00.963Z",
   "files": {
     "mac-arm64": {
-      "file": "AGN Sales Shield-0.7.5-arm64.dmg",
-      "size": 127993674,
-      "sha256": "7b857f538a2d33404f496ce1549e6cf5f27d141ec54b47511a72c0d90c2681df"
+      "file": "AGN Sales Shield-0.8.0-arm64.dmg",
+      "size": 128010882,
+      "sha256": "b3b676cfd812364c914fb93a6cebd3e82ae049d019cb9b1df275c5baba108b78"
     },
     "win-x64": {
-      "file": "AGN Sales Shield Setup 0.7.5.exe",
-      "size": 115266465,
-      "sha256": "58ddea903d8377f9eb04144121aa9709308099db1d91ba3df5e852e6a8d752fe"
+      "file": "AGN Sales Shield Setup 0.8.0.exe",
+      "size": 115277081,
+      "sha256": "cf0a6dc50dac9c8be838f58fd286e962ef1a04883b6f60a98e00badb228bc7c4"
     }
   }
 }

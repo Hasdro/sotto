@@ -4,7 +4,9 @@
 *.AppImage
 *.zip
 *.blockmap
-# Sotto-named installers of earlier versions: keep only the version in downloads.json (the script
-# skips the current files automatically).
+# Sotto-named and AGN Sales Shield installers of earlier versions: keep only the version in
+# downloads.json (the script skips the current files automatically).
 Sotto-*.dmg
 Sotto*Setup*.exe
+AGN Sales Shield-*.dmg
+AGN Sales Shield Setup *.exe
