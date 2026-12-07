@@ -542,25 +542,15 @@ def test_call_runtimes_only_see_provider_keys(
     assert seen[0] == {"GROQ_API_KEY": "gsk-test-not-real"}
 
 
-def test_the_next_call_uses_the_managers_own_answers(
-    tmp_path: Path, static_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import sotto_worker.server.__main__ as main_module
+def test_the_next_call_uses_the_managers_own_answers(tmp_path: Path, static_dir: Path) -> None:
+    from starlette.testclient import TestClient
+
     from sotto_worker.server.__main__ import build, parser
+    from tests.server.test_app import collect
 
-    runtimes: list[Any] = []
-    from sotto_worker.runtime import build_demo_runtime as real
-
-    def spy(*args: Any, **kw: Any) -> Any:
-        runtime = real(*args, **kw)
-        runtimes.append(runtime)
-        return runtime
-
-    monkeypatch.setattr(main_module, "build_demo_runtime", spy)
     args = parser().parse_args(["--fake", "--static", str(static_dir)])
     env = {"SOTTO_DATA_DIR": str(tmp_path / "d"), "SOTTO_SECRET_KEY": "x" * 40}
     _config, app = build(args, env)
-    from starlette.testclient import TestClient
 
     with TestClient(app) as client:
         client.post(
@@ -568,11 +558,16 @@ def test_the_next_call_uses_the_managers_own_answers(
             json={"question": "Do you allow pets in the building?", "answer": "One cat or dog."},
             headers={"content-type": "application/json"},
         )
+        # Ask in a real call, so the card comes from that call's own runtime. "The last runtime
+        # built" can be the start-up warm-up's, which runs in its own thread and may predate
+        # the POST.
         with client.websocket_connect("/ws") as ws:
             ws.receive_text()
-    hit = runtimes[-1].playbook.lookup("Are pets allowed in the building?")
-    assert hit is not None
-    assert hit.entry.short_answer == "One cat or dog."
+            question = "Are pets allowed in the building?"
+            ws.send_text(json.dumps({"type": "say", "speaker": "customer", "text": question}))
+            cards = [m["card"] for m in collect(ws, 1) if m["type"] == "card"]
+    assert cards[0]["source"] == "playbook"
+    assert "".join(c["delta"] for c in cards).strip() == "One cat or dog."
 
 
 async def test_benchmark_times_the_models_first_word_on_playbook_misses(
