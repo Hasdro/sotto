@@ -9,6 +9,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sotto_worker.cloud import github as gh
+from sotto_worker.cloud.bundle import Seed
 from sotto_worker.cloud.obs import call_logs as obs_call_logs
 from sotto_worker.cloud.obs import store as obs_store
 from sotto_worker.cloud.owner import local_models as owner_lm
@@ -203,7 +204,7 @@ def test_company_admin_blocked_from_per_user_override_features(
         assert r.status_code == 403, f"expected 403 for {fid}, got {r.status_code}: {r.text}"
 
 
-def test_owner_modules_enforce_owner_principal(store: CloudStore) -> None:
+def test_owner_modules_enforce_owner_principal(store: CloudStore, seed: Seed) -> None:
     non_owner = Principal(
         user_id="u1", company_id="c1", role="admin", device_id="d1", email="a@x", name="A"
     )
@@ -212,7 +213,7 @@ def test_owner_modules_enforce_owner_principal(store: CloudStore) -> None:
     with pytest.raises(CloudError):
         owner_lm.overview(store, non_owner)
     with pytest.raises(CloudError):
-        owner_setup.owner_setup_steps(store, non_owner)
+        owner_setup.owner_setup_steps(store, seed, non_owner)
 
 
 def test_http_routes_owner_and_app_platform_round4(

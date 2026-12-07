@@ -25,17 +25,18 @@ from sotto_worker.cloud.bootstrap.store import BootstrapStore
 from sotto_worker.cloud.bundle import Seed
 from sotto_worker.cloud.metering.store import Metering
 from sotto_worker.cloud.owner import platform
+from sotto_worker.cloud.owner import setup as owner_setup
 from sotto_worker.cloud.owner.prompt_check import ALLOWED_PLATFORM_VARIABLES, check_prompt
 from sotto_worker.cloud.routing import job as routing_job
 from sotto_worker.cloud.routing import store as routing_store
-from sotto_worker.cloud.store import CloudError, CloudStore, Principal
+from sotto_worker.cloud.store import CloudError, CloudStore, Principal, now_ms
 from sotto_worker.company import CLIENT_LLM_STAGES
 from sotto_worker.runtime import SEED
 
 Handler = Callable[[Request], Awaitable[Response]]
 Inner = Callable[[Request, Principal], Awaitable[Response]]
 NO_STORE = {"Cache-Control": "no-store"}
-STT_TOKEN_VENDORS = ("assemblyai", "speechmatics")
+STT_TOKEN_VENDORS = platform.STT_TOKEN_VENDORS
 SIGNUP_HEADER = "x-agn-signup-secret"
 MAX_HOOK_BODY = 8 * 1024
 PROMPT_BODY_MAX = 64 * 1024
@@ -295,6 +296,39 @@ def make_routes(
     async def o_key_test(r: Request, _who: Principal) -> Response:
         result = await run_key_test(r.path_params["env"])
         return JSONResponse({**providers_out(), "result": result}, headers=NO_STORE)
+
+    # --- setup guide: Test it (D-146) ------------------------------------------------------------
+    async def o_setup_test(r: Request, _who: Principal) -> Response:
+        """Test it on one Setup card. Providers: the vendor test of each saved key its stages
+        use, stored the way the Providers view's Test stores it. The other cards have nothing
+        outside AGN to call: their settings are read again, and the summary says exactly that."""
+        step_id = r.path_params["id"]
+        if step_id not in owner_setup.STEP_IDS:
+            raise CloudError("not_found", "no such setup step")
+        if step_id == "providers":
+            tested: list[str] = []
+            no_test: list[str] = []
+            missing: list[str] = []
+            seen: set[str] = set()
+            for s in owner_setup.provider_stages(store, seed):
+                if s["state"] == "missing":
+                    missing.append(s["label"])
+                elif s["key_env"] not in seen:
+                    seen.add(s["key_env"])
+                    if s["state"] == "no_test":
+                        no_test.append(s["vendor"])
+                    else:
+                        await run_key_test(s["key_env"])
+                        tested.append(s["vendor"])
+            summary = owner_setup.providers_test_summary(tested, no_test, missing)
+        else:
+            summary = owner_setup.READ_AGAIN[step_id]
+        fresh = owner_setup.step(store, seed, step_id)
+        ok = bool(fresh and fresh["ok"])
+        return JSONResponse(
+            {"step": fresh, "test": {"ok": ok, "at": now_ms(), "summary": summary}},
+            headers=NO_STORE,
+        )
 
     # --- model routing ---------------------------------------------------------------------------
     async def o_route_put(r: Request, who: Principal) -> Response:
@@ -1109,6 +1143,7 @@ def make_routes(
         o("keys/{env}", o_key_put, "PUT"),
         o("keys/{env}", o_key_delete, "DELETE"),
         o("keys/{env}/test", o_key_test, "POST"),
+        o("setup/{id}/test", o_setup_test, "POST"),
         o("keys/{env}/rotate", o_key_rotate, "POST"),
         o("routing-job", o_routing_job),
         o("routing-job", o_routing_job_put, "PUT"),

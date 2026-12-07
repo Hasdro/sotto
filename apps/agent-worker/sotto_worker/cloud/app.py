@@ -2773,7 +2773,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
 
     async def o_setup(_r: Request, who: Principal) -> Response:
         return JSONResponse(
-            {"steps": owner_setup.owner_setup_steps(store, who)},
+            {"steps": owner_setup.owner_setup_steps(store, seed, who)},
             headers={"Cache-Control": "no-store"},
         )
 

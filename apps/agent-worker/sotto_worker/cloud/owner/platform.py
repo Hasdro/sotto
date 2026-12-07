@@ -57,7 +57,7 @@ if TYPE_CHECKING:
     from sotto_worker.cloud.bundle import Seed
     from sotto_worker.cloud.store import CloudStore
     from sotto_worker.router import StageRoute
-    from sotto_worker.server.catalog import Catalog
+    from sotto_worker.server.catalog import Catalog, Provider
 
 SCHEMA = """
 -- T-079 (D-059, D-061): AGN's own provider keys, one row per key name, no company data.
@@ -389,6 +389,18 @@ def platform_keys(store: CloudStore, names: Iterable[str] | None = None) -> dict
 def platform_key_status(store: CloudStore) -> dict[str, dict[str, Any]]:
     """Status only (set, when, last test, rotation window): never a key, not even a part."""
     return store.repos.keys.platform_key_status()
+
+
+# STT vendors whose key test asks for a short-lived streaming token; the others have no test.
+STT_TOKEN_VENDORS = ("assemblyai", "speechmatics")
+
+
+def key_has_test(provider: Provider) -> bool:
+    """Whether "Test" can check this vendor's key: an STT token vendor, or an LLM vendor with
+    an address that lists its models."""
+    if provider.kind == "stt":
+        return provider.id in STT_TOKEN_VENDORS
+    return bool(provider.models_url())
 
 
 def record_key_test(store: CloudStore, key_env: str, ok: bool, detail: str) -> None:
