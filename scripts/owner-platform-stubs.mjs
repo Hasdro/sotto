@@ -161,6 +161,8 @@ export function platformStubs(NOW, DAY) {
     },
     "/api/owner/signups": {
       secret_set_at: NOW - DAY,
+      // D-147: no platform mailbox, so axe also sees the notice and a Send invite button.
+      mailbox: false,
       signups: [
         {
           id: "s1",
@@ -174,6 +176,19 @@ export function platformStubs(NOW, DAY) {
           status: "trial",
           trial_ends_at: NOW + 13 * DAY,
           approved_at: null,
+        },
+        {
+          id: "s2",
+          email: "mia@north.example",
+          name: "Mia North",
+          company: "North Co",
+          company_id: "c3",
+          phone: "",
+          created_at: NOW - 7_200_000,
+          invited_at: null,
+          status: "trial",
+          trial_ends_at: NOW + 13 * DAY,
+          approved_at: NOW - 3_600_000,
         },
       ],
     },
