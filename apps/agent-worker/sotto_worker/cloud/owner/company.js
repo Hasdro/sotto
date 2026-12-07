@@ -15,7 +15,6 @@ const tileState = {
   models: null, // {status, stages, companyRoutes, unavailable}
   engine: null, // {total, customized}
 };
-let currentTile = null; // section key open in #tileDialog, or null
 
 const fmtNum = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString());
 const fmtWhen = fmtTimeWithAgo;
@@ -73,9 +72,7 @@ $("#sCopy").addEventListener("click", () =>
   ),
 );
 
-// --- tiles (D-092): one tile per section; a tile opens its section in #tileDialog -------------
-// The section node is moved into the dialog while open and moved back on close, so every
-// existing renderer keeps working on the same node wherever it sits.
+// --- tiles (D-092): one tile per section; a tile scrolls to its section (SS-308) -------------
 const ENGINE_TITLE = "Live AI & Engine (company overrides)";
 const SECTIONS = {
   plan: { title: "Plan", sec: "sec-plan" },
@@ -183,7 +180,7 @@ function renderTiles() {
           {
             type: "button",
             class: "tile",
-            onclick: () => openTile(key),
+            onclick: () => goToSection(SECTIONS[key].sec),
             "aria-label": `${SECTIONS[key].title}: ${s.head}, ${s.sub}`,
           },
           h("span", { class: `tile-dot ${s.dot}` }),
@@ -218,12 +215,6 @@ function renderRollup() {
   const done = parts.filter((s) => s === "ok" || s === "warn").length;
   $("#intRollup").textContent = `Integrations: ${done} of 5 set up.`;
 }
-function openTile(key) {
-  if (!document.getElementById(SECTIONS[key].sec)) return;
-  currentTile = key;
-  goToSection(SECTIONS[key].sec);
-}
-
 // --- one navigation system (SS-308) --------------------------------------------------------
 // Section links and summary cards both go through goToSection(): it writes the #sec-* hash and
 // marks the matching link active. Scrolling moves the active link; a click holds it until the
@@ -276,18 +267,12 @@ window.addEventListener("hashchange", () => {
     document.getElementById(sec)?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 });
-$("#tileClose").addEventListener("click", () => $("#tileDialog").close());
-$("#tileDialog").addEventListener("close", () => {
-  const sec = currentTile ? document.getElementById(SECTIONS[currentTile].sec) : null;
-  if (sec && openTile.home) openTile.home.insertBefore(sec, openTile.next);
-  currentTile = null;
-});
 
 // --- GitHub issue reporting (D-085): the dialog and its logic live in report-issue.js --------
-// The dialog auto-fills the exact page address: location.href plus the open tile's section fragment.
+// The dialog fills in the page address with the section in the current #sec-* address: tiles,
+// section links and Back all write it (goToSection, hashchange).
 function pageAddress() {
-  const base = location.href.split("#")[0];
-  return currentTile ? `${base}#${SECTIONS[currentTile].sec}` : base;
+  return window.ReportIssue.addressWithSection(location.href, NAV_IDS);
 }
 window.ReportIssue.init({ api, toast, pageAddress });
 
