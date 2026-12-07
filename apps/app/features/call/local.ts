@@ -148,8 +148,10 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     handlers.onMessage(msg);
     if (msg.type === "call_started") {
       setCallLive(true);
-      // Practice minutes are not counted, and a practice call never reaches the proxy's call gate.
-      proxyCallId = practiceRun() ? undefined : msg.call_id;
+      // Practice calls stay out of calls/start and minutes billing, but pass a `practice-` id to
+      // the server proxy so practice live cards work under a dedicated per-user rate limit and
+      // full LLM token metering (D-150).
+      proxyCallId = practiceRun() ? `practice-${msg.call_id}` : msg.call_id;
       startGate = practiceRun() ? Promise.resolve() : registerStart(msg.call_id);
       startGate.catch(() => {}); // the refusal is shown by registerStart; requests re-throw it
     }

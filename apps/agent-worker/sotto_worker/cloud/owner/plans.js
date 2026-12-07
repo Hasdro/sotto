@@ -1,6 +1,6 @@
 // One plan list for the owner console (SS-308), ordered by size (seats, then minutes). Same
 // figures as PLANS in cloud/store.py; tests/cloud/test_owner_company_page.py fails if they drift.
-// team and custom stay listed: they have no Zoho billing path yet (owner decision Q1).
+// team and custom stay listed as owner-assigned / invoice-billed plans (D-151).
 const OWNER_PLANS = [
   { id: "trial", seats: 3, minutes: 300, days: 14 },
   { id: "starter", seats: 3, minutes: 2000 },

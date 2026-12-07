@@ -850,3 +850,19 @@ Review backlog, November 2026 (`docs/reviews/backlog-2026-11.md`). D-042…D-058
   - Voice Coach company settings add `PUT /api/owner/coach/companies` (`{"companies": [{"id", "stages_configured", "enabled", "cap_usd"}, ...]}`), handled by `CoachStore.configure_companies_coach`, which validates every company row before writing all rows in one transaction; `coach.js` uses it whenever more than one company changed, keeping `PUT /api/owner/coach/companies/{company_id}` for a single company (SS-310 compatibility).
 - **Why:** Sequential per-row requests in `platform.js`, `company.js`, and `coach.js` left earlier rows saved when a later row failed validation or R1 benchmark checks. Server-side validation + single SQLite transactions avoid partial state and client-side rollback races.
 - **Rejected:** Client-side compensating rollbacks after partial writes (cannot guarantee atomicity if the network drops or a revert fails, and leaves confusing partial audit entries).
+
+## D-150 — Allow `practice-` call IDs on live LLM stages with per-user rate limit and full metering (7 Dec 2026)
+2026-12-07 · accepted · owner-delegated decision resolving `HANDOFF_DESKTOP_AGENT.md` §6 (practice calls)
+- **Decision:** Practice calls keep their client isolation (excluded from `/api/v1/calls/start`, minutes billing, device call history, escalations, learning, and review uploads), while passing a `practice-<id>` `call_id` to `POST /api/v1/llm/stream`. On live stages (`LLM_OWN_CALL_STAGES`), the server proxy accepts `call_id` starting with `practice-` (non-empty suffix) without requiring a `call_starts` row, subject to all company suspension/trial/cap checks, full LLM token metering in `llm_usage_ledger` (`call_id = "practice-..."`), and a dedicated per-user rate limit (`practice_llm_limit`: 20 requests per 10 minutes per user, 5,000 total).
+- **Why:** Removing vendor keys from bundles (`bundle.keys = {}`, SEC-01) left practice mode with zero live AI cards because the proxy rejected `practice-` IDs. A dedicated 20 req / 10 min per-user rate limit plus token metering makes self-onboarding practice runs work out of the box without enabling unbilled live calls or bypassing minute caps.
+- **Rejected:** Keeping practice AI cards permanently broken (`400`); routing practice calls into `call_starts` (would charge plan call minutes for scripted onboarding).
+
+## D-151 — Resolve remaining pre-0.8.0 owner-console, copy, and release-gate product choices (7 Dec 2026)
+2026-12-07 · accepted · owner-delegated decisions closing `HANDOFF_DESKTOP_AGENT.md` §6 and `remaining-debt.md` §1
+- **Q1 (`team` & `custom` plans):** Keep both listed in the owner console as owner-assigned / invoice-billed plans; do not invent self-serve Zoho checkout URLs or prices until commercial pricing is finalized.
+- **Q2 (benchmark expiry window):** Keep `BENCHMARK_MAX_AGE_DAYS = 14` on live-stage assignments (`SS-101`).
+- **Q3 (audit IP privacy default):** Keep audit-log IP addresses masked by default with per-row click-to-reveal (`owner/audit-view.js`).
+- **O-32 (Arabic landing pricing copy):** Accept `"حتى 100 موظف"` in `apps/landing/i18n.js` (`pricing.scale.seats`) as final (consistent MSA with `"3 موظفين"`, `"10 موظفين"`, and `"كل موظف إضافي"`).
+- **D-063 (Legal/consent `DRAFT` copy):** Keep explicit `DRAFT` markers on consent/legal pages until pre-public legal sign-off (must be replaced before onboarding external customer orgs).
+- **O-27 (Farm agent 6 model name):** Keep `"Gemini 4 Hydrogen (XHigh)"` unchanged on the farm machine and defer confirming the exact `Neon (XHigh)` CLI model string until the next multi-agent farm run.
+- **`SS-101` & `replay:live` / golden calls (`P0.5`, `P2.8`):** Keep `SS-101` enforced; run `python -m sotto_worker.cloud benchmark` on `us3` on demand whenever assigning a new live-stage model, and keep deterministic `pnpm replay --all` (`p95 <= 1500 ms`, `R4 = 0`) as the release gate until recorded pilot calls exist.

@@ -389,14 +389,69 @@ def test_a_colleagues_call_is_not_yours(
     assert upstream.requests == []
 
 
-def test_practice_ids_never_reach_a_live_stage(
-    owner: TestClient, sign_up: SignUp, upstream: Upstream
+def test_practice_ids_allowed_on_live_stage_metered_and_rate_limited(
+    owner: TestClient, sign_up: SignUp, store: CloudStore, upstream: Upstream
 ) -> None:
-    s = sign_up()
+    s = sign_up("PracticeCo", "admin@practiceco.test")
+    cid = s["company"]["id"]
     _platform_keys(owner)
-    _start(owner, s, "practice-1")  # even when it was registered
+
+    # Missing or bare "practice-" id still rejected without touching upstream.
+    for bad in (None, "practice-"):
+        body = _payload("suggest") if bad is None else _payload("suggest", call_id=bad)
+        r = owner.post(URL, json=body, headers=s["auth"])
+        assert r.status_code == 400
+        assert r.json()["code"] == "invalid"
+    assert upstream.requests == []
+
+    # Unregistered non-practice call id still requires calls/start.
+    r_unknown = owner.post(URL, json=_payload("suggest", call_id="real-unknown"), headers=s["auth"])
+    assert r_unknown.status_code == 404
+    assert upstream.requests == []
+
+    # Valid practice-<id> runs without /api/v1/calls/start and meters LLM usage.
+    r_ok = owner.post(URL, json=_payload("suggest", call_id="practice-1"), headers=s["auth"])
+    assert r_ok.status_code == 200, r_ok.text
+    assert len(upstream.requests) == 1
+    rows = store._q(
+        "SELECT call_id, stage, input_tokens, output_tokens FROM llm_usage_ledger"
+        " WHERE company_id = ?",
+        (cid,),
+    )
+    assert len(rows) == 1
+    assert rows[0]["call_id"] == "practice-1"
+    assert rows[0]["stage"] == "suggest"
+
+    # Practice rate limit: 20/user pass, 21st gets 429, while real started calls still pass.
+    for i in range(2, 21):
+        res = owner.post(URL, json=_payload("suggest", call_id=f"practice-{i}"), headers=s["auth"])
+        assert res.status_code == 200, (i, res.text)
+    r_limited = owner.post(URL, json=_payload("suggest", call_id="practice-21"), headers=s["auth"])
+    assert r_limited.status_code == 429
+    assert r_limited.json()["code"] == "rate_limited"
+
+    _start(owner, s, "real-after-limit")
+    r_real = owner.post(
+        URL, json=_payload("suggest", call_id="real-after-limit"), headers=s["auth"]
+    )
+    assert r_real.status_code == 200, r_real.text
+
+
+def test_practice_ids_respect_company_suspension(
+    owner: TestClient, sign_up: SignUp, store: CloudStore, upstream: Upstream
+) -> None:
+    s = sign_up("SuspendedPractice", "admin@susppractice.test")
+    _platform_keys(owner)
+    assert (
+        owner.patch(
+            f"/api/owner/companies/{s['company']['id']}",
+            json={"suspended": True},
+            headers=H,
+        ).status_code
+        == 200
+    )
     r = owner.post(URL, json=_payload("suggest", call_id="practice-1"), headers=s["auth"])
-    assert r.status_code == 400
+    assert r.status_code == 402
     assert upstream.requests == []
 
 

@@ -171,6 +171,29 @@ describe("the call start gate (SEC-01, SEC-06)", () => {
     expect(typeof mockProxyFactories[0]).toBe("function");
   });
 
+  it("passes a practice- call id to the proxy for practice runs without calling calls/start (D-150)", () => {
+    const llmProxy = require("../../lib/llmProxy") as typeof import("../../lib/llmProxy");
+    const spy = jest.spyOn(llmProxy, "makeProxyFactory");
+    try {
+      const bridge = connectLocal(live as CallBundle, handlers as never);
+      const opts = spy.mock.calls[0]?.[0];
+      expect(typeof opts?.callId).toBe("function");
+
+      bridge.send({ type: "start", scenario_id: "practice:practice" } as never);
+      mockSend?.({ type: "call_started", call_id: CALL });
+      expect(opts?.callId?.()).toBe(`practice-${CALL}`);
+      expect(mockApi).not.toHaveBeenCalledWith("/api/v1/calls/start", expect.anything());
+
+      // Next real call restores the bare call_id and calls calls/start.
+      bridge.send({ type: "start", scenario_id: null } as never);
+      mockSend?.({ type: "call_started", call_id: CALL });
+      expect(opts?.callId?.()).toBe(CALL);
+      expect(mockApi).toHaveBeenCalledWith("/api/v1/calls/start", expect.anything());
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it.each([402, 403])("ends the call and says so when calls/start answers %i", async (status) => {
     const { CloudError } = jest.requireMock("../../lib/cloud");
     mockApi.mockImplementationOnce(async () => {

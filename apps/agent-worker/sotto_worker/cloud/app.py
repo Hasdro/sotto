@@ -368,6 +368,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     send_limit = RateLimit(per_key=10, total=600, window_s=60)  # email + WhatsApp sends
     coach_llm_limit = RateLimit(per_key=30, total=2000, window_s=600)
     llm_stream_limit = RateLimit(per_key=120, total=100_000, window_s=60)
+    practice_llm_limit = RateLimit(per_key=20, total=5_000, window_s=600)
     intel_limit = RateLimit(per_key=35, total=2000, window_s=60)
     # UX-39 (draft D-053 (backlog)): reset requests, per address and per client (counted on every
     # request).
@@ -1706,9 +1707,14 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             if not any(st.state == "available" for st in states):
                 raise FeatureUnavailable(LLM_SUMMARY_FEATURES[0], states[0])
         if stage in LLM_OWN_CALL_STAGES:
-            if call_id is None or call_id.startswith("practice-"):
+            if call_id is None:
                 raise CloudError("invalid", "a live stage needs the id of a real call")
-            if not store.call_started_by(who, call_id):
+            if call_id.startswith("practice-"):
+                if len(call_id) <= len("practice-"):
+                    raise CloudError("invalid", "a practice call id needs a suffix")
+                if not practice_llm_limit.hit(who.user_id):
+                    raise CloudError("rate_limited", "too many practice requests; wait a moment")
+            elif not store.call_started_by(who, call_id):
                 raise CloudError("not_found", "no such call")
         if not llm_stream_limit.hit(who.user_id):
             raise CloudError("rate_limited", "too many requests; wait a moment")
