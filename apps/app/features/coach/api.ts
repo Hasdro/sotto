@@ -53,6 +53,7 @@ export type MorningBrief = {
     day: string;
     has_zoho_meetings: boolean;
     meetings: { title: string; start?: string }[];
+    next_meeting?: { title: string; start?: string } | null;
     tip: string;
     pending_reviews_count: number;
     summary_text: string;

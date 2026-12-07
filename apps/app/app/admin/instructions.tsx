@@ -433,6 +433,8 @@ const ORIGIN: Record<LearnedVersion["origin"], StringKey> = {
   learning: "learning.origin.learning",
   edit: "learning.origin.edit",
   revert: "learning.origin.revert",
+  promote: "learning.origin.promote",
+  migration: "learning.origin.migration",
 };
 
 function VersionRow(props: {
@@ -458,7 +460,7 @@ function VersionRow(props: {
       <View style={styles.versionText}>
         <View style={styles.head}>
           <Text weight="semibold">{t("learning.version", { n: v.version })}</Text>
-          <Badge label={t(ORIGIN[v.origin])} tone="neutral" />
+          <Badge label={ORIGIN[v.origin] ? t(ORIGIN[v.origin]) : v.origin} tone="neutral" />
           {v.active ? <Badge label={t("learning.active")} tone="answer" /> : null}
           {v.status === "pending" ? <Badge label={t("learning.pending")} tone="notice" /> : null}
           {v.status === "rejected" ? <Badge label={t("learning.rejected")} tone="neutral" /> : null}

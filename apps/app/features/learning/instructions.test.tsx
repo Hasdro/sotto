@@ -233,6 +233,40 @@ describe("instruction editor", () => {
     );
   });
 
+  it("shows Promoted and Migrated badges for memory-originated versions (ARCH-03)", async () => {
+    const base = decided();
+    serve(
+      decided({
+        versions: [
+          ...base.versions,
+          {
+            version: 4,
+            status: "applied",
+            origin: "promote",
+            source_call: null,
+            actor: "Owner",
+            created_at: 0,
+            items: [],
+            active: false,
+          },
+          {
+            version: 5,
+            status: "applied",
+            origin: "migration",
+            source_call: null,
+            actor: "System",
+            created_at: 0,
+            items: [],
+            active: false,
+          },
+        ],
+      }),
+    );
+    await wrap(<InstructionsRoute />);
+    expect(await screen.findByText("Promoted")).toBeOnTheScreen();
+    expect(screen.getByText("Migrated")).toBeOnTheScreen();
+  });
+
   it("shows the empty state when nothing was learned yet", async () => {
     serve(learning({ items: [], versions: [], pending: [], new: 0, active_version: 0 }));
     await wrap(<InstructionsRoute />);

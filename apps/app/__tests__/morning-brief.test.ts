@@ -40,6 +40,23 @@ describe("Morning brief lines (UX-002)", () => {
     ]);
   });
 
+  it("uses server next_meeting when meetings list for today is empty", () => {
+    const monday = { title: "Desmond", start: "2026-11-30T07:00:00Z" };
+    const fromServer = {
+      ...content([]),
+      next_meeting: monday,
+      summary_text: "No meetings today. Next upcoming: Desmond (2026-11-30T07:00:00Z).",
+    };
+    expect(briefLines(fromServer, coachText("en"), "en", friday)).toEqual([
+      "No meetings today · Next: Mon 30 Nov",
+      "Tip for today: Pause after the price.",
+    ]);
+    expect(briefLines(fromServer, coachText("ar"), "ar", friday)).toEqual([
+      "لا اجتماعات اليوم · التالي: الاثنين، 30 نوفمبر",
+      "نصيحة اليوم: Pause after the price.",
+    ]);
+  });
+
   it("never guesses a day for a meeting without a time", () => {
     expect(briefLines(content([{ title: "Desmond" }]), coachText("en"), "en", friday)).toEqual([
       "Tip for today: Pause after the price.",

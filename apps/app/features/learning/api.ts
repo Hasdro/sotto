@@ -14,7 +14,7 @@ export type Instruction = {
 export type LearnedVersion = {
   version: number;
   status: "applied" | "pending" | "rejected";
-  origin: "learning" | "edit" | "revert";
+  origin: "learning" | "edit" | "revert" | "promote" | "migration";
   source_call: string | null;
   actor: string;
   created_at: number;
