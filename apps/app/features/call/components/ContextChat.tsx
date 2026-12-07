@@ -10,6 +10,7 @@ import {
   type ContextIntakeResult,
   contextIntakeRouter,
   evaluateContextInput,
+  heuristicIntake,
   isContextSourceEnabled,
 } from "@sotto/engine";
 import { Button, ChatComposer, type ChatMessage, ChatThread, space } from "@sotto/ui";
@@ -21,6 +22,7 @@ import { useCloud } from "../../../lib/useCloud";
 import {
   addUserMessage,
   applyIntake,
+  formatChatReply,
   learnedFacts,
   type ReplyCopy,
   undoEntry,
@@ -57,11 +59,12 @@ export function ContextChat({ evaluate }: { evaluate?: Evaluate } = {}) {
   const [draft, setDraft] = useState("");
 
   const copy: ReplyCopy = {
-    added: (facts) =>
-      [t("context.chat.added"), ...facts.slice(0, 5).map((f) => `• ${f}`)].join("\n"),
-    noteSaved: (note) => t("context.chat.noteSaved", { note }),
-    notAdded: (followUp) =>
-      `${t("context.chat.notAdded")} ${followUp?.trim() || t("context.chat.followUp")}`,
+    added: (facts, reply) =>
+      [reply?.trim() || t("context.chat.added"), ...facts.slice(0, 5).map((f) => `• ${f}`)].join(
+        "\n",
+      ),
+    noteSaved: (note, reply) => reply?.trim() || t("context.chat.noteSaved", { note }),
+    reply: (reply, followUp) => formatChatReply(reply, followUp, t("context.chat.followUp")),
     off: t("context.chat.off"),
   };
 
@@ -70,23 +73,15 @@ export function ContextChat({ evaluate }: { evaluate?: Evaluate } = {}) {
     if (!message || chat.busy) return;
     setDraft("");
     const known = learnedFacts();
+    const language = locale === "ar" ? "ar" : "en";
     addUserMessage(message);
     void run({
       message,
       known,
       companyName: bundle?.company.name,
-      language: locale === "ar" ? "ar" : "en",
+      language,
     })
-      .catch(
-        (): ContextIntakeResult => ({
-          kind: "noise",
-          facts: [],
-          note: null,
-          reply: "",
-          follow_up: null,
-          source: "heuristic",
-        }),
-      )
+      .catch((): ContextIntakeResult => heuristicIntake(message, language))
       .then((result) =>
         applyIntake(result, copy, {
           agentNoteEnabled: isContextSourceEnabled("agent_note", bundle?.engine_config),

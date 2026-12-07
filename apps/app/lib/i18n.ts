@@ -573,8 +573,8 @@ const en = {
   "context.chat.send": "Send",
   "context.chat.added": "Got it. I'll use:",
   "context.chat.noteSaved": "Saved for after the call: {note}",
-  "context.chat.notAdded": "I didn't add that.",
-  "context.chat.followUp": "Who is the decision maker?",
+  "context.chat.followUp":
+    "Whenever you're ready, tell me who you're calling, what they need, or any budget or timeline details.",
   "context.chat.off":
     "Your company has switched agent notes off for live suggestions, so I didn't add that.",
   "context.chat.undo": "Undo",
@@ -1750,8 +1750,8 @@ const ar: Record<StringKey, string> = {
   "context.chat.send": "إرسال",
   "context.chat.added": "تمام. سأستخدم:",
   "context.chat.noteSaved": "حُفظ لما بعد المكالمة: {note}",
-  "context.chat.notAdded": "لم أضف ذلك.",
-  "context.chat.followUp": "من صاحب القرار؟",
+  "context.chat.followUp":
+    "متى ما كنت جاهزاً، أخبرني مع من تتحدث، وما الذي يحتاجه، أو أي تفاصيل عن الميزانية أو الموعد.",
   "context.chat.off": "أوقفت شركتك ملاحظات الوكيل في الاقتراحات المباشرة، لذلك لم أضف ذلك.",
   "context.chat.undo": "تراجع",
   "context.chat.undone": "تمت الإزالة. لن أستخدمها.",

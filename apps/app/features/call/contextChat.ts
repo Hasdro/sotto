@@ -83,15 +83,29 @@ export function addUserMessage(text: string): void {
 }
 
 export type ReplyCopy = {
-  added: (facts: string[]) => string;
-  noteSaved: (note: string) => string;
-  notAdded: (followUp: string | null) => string;
+  added: (facts: string[], reply?: string) => string;
+  noteSaved: (note: string, reply?: string) => string;
+  reply: (reply: string, followUp: string | null) => string;
   off: string;
 };
 
+/** Combines a natural reply and optional follow-up without duplicating questions or scolding. */
+export function formatChatReply(reply: string, followUp: string | null, fallback: string): string {
+  const r = reply.trim();
+  const f = followUp?.trim() || "";
+  if (r && f) {
+    if (r.toLowerCase().includes(f.toLowerCase()) || /[?؟]$/.test(r)) return r;
+    return `${r} ${f}`;
+  }
+  if (r) return r;
+  if (f) return f;
+  return fallback;
+}
+
 /**
  * Applies one evaluated message: useful facts go into the call context (unless the company
- * switched the agent note source off), an after-call note into the call's notes, noise nowhere.
+ * switched the agent note source off), an after-call note into the call's notes, and natural
+ * chat or unclear replies appear without polluting live call context.
  */
 export function applyIntake(
   result: ContextIntakeResult,
@@ -101,14 +115,19 @@ export function applyIntake(
   let entry: ContextChatEntry;
   if (result.kind === "context" && result.facts.length) {
     entry = opts.agentNoteEnabled
-      ? { id: nextId(), role: "assistant", text: copy.added(result.facts), facts: result.facts }
+      ? {
+          id: nextId(),
+          role: "assistant",
+          text: copy.added(result.facts, result.reply),
+          facts: result.facts,
+        }
       : { id: nextId(), role: "assistant", text: copy.off };
   } else if (result.kind === "after_call_note" && result.note) {
     const prev = callNotes().trim();
     setCallNotes(prev ? `${prev}\n${result.note}` : result.note);
-    entry = { id: nextId(), role: "assistant", text: copy.noteSaved(result.note) };
+    entry = { id: nextId(), role: "assistant", text: copy.noteSaved(result.note, result.reply) };
   } else {
-    entry = { id: nextId(), role: "assistant", text: copy.notAdded(result.follow_up) };
+    entry = { id: nextId(), role: "assistant", text: copy.reply(result.reply, result.follow_up) };
   }
   set({ entries: [...state.entries, entry], busy: false });
   if (entry.facts) pushFacts();
