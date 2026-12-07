@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AGN Sales Shield",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "Live sales-call suggestions in Chrome's side panel, next to your web phone or CRM.",
   "action": { "default_title": "Open AGN Sales Shield" },
   "side_panel": { "default_path": "sidepanel.html" },
