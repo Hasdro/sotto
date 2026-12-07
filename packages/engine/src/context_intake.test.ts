@@ -112,7 +112,7 @@ describe("context_intake prompt and route", () => {
     };
 
     const proxied = contextIntakeRouter(
-      { ...bundle, keys: {}, key_status: { GROQ_API_KEY: 1 }, llm_proxy: true },
+      { ...bundle, keys: {}, key_status: { DEEPSEEK_API_KEY: 1 }, llm_proxy: true },
       undefined,
       realClock,
       proxyFactory,
@@ -139,11 +139,11 @@ describe("context_intake prompt and route", () => {
       ),
     ).toBeNull();
     expect(
-      contextIntakeRouter({ ...bundle, keys: {}, key_status: { GROQ_API_KEY: 1 } }),
+      contextIntakeRouter({ ...bundle, keys: {}, key_status: { DEEPSEEK_API_KEY: 1 } }),
     ).toBeNull();
     expect(
       contextIntakeRouter(
-        { ...bundle, keys: {}, key_status: { GROQ_API_KEY: 1 }, llm_proxy: false },
+        { ...bundle, keys: {}, key_status: { DEEPSEEK_API_KEY: 1 }, llm_proxy: false },
         undefined,
         realClock,
         proxyFactory,
@@ -155,8 +155,8 @@ describe("context_intake prompt and route", () => {
     const inlineRouter = contextIntakeRouter(
       {
         ...bundle,
-        keys: { GROQ_API_KEY: "inline" },
-        key_status: { GROQ_API_KEY: 1 },
+        keys: { DEEPSEEK_API_KEY: "inline" },
+        key_status: { DEEPSEEK_API_KEY: 1 },
         llm_proxy: true,
       },
       undefined,

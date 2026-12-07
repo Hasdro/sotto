@@ -171,7 +171,7 @@ def test_byo_on_company_key_wins_and_the_vendor_sets_the_route(
     assert b["stages"]["suggest"]["vendor"] == "gemini"
     owner.delete(f"/api/owner/companies/{cid}/routes/suggest", headers=H)
     b_reset = owner.get("/api/v1/bundle", headers=s["auth"]).json()
-    assert b_reset["stages"]["suggest"]["vendor"] == "groq"
+    assert b_reset["stages"]["suggest"]["vendor"] == "deepseek"
 
 
 def test_platform_routing_per_stage_with_benchmark_guard_and_rollback(
@@ -229,7 +229,7 @@ def test_platform_routing_per_stage_with_benchmark_guard_and_rollback(
     r = owner.delete("/api/owner/routes/suggest", headers=H)
     stage = next(x for x in r.json()["stages"] if x["id"] == "suggest")
     assert stage["source"] == "default"
-    assert stage["provider_id"] == "groq"
+    assert stage["provider_id"] == "deepseek"
     actions = [a["action"] for a in store.owner_audit()]
     assert "owner.route.set" in actions
     assert "owner.route.reset" in actions

@@ -71,6 +71,7 @@ def _setup_keys_and_github(client: TestClient, store: CloudStore) -> tuple[dict[
     # the vendor (SS-207), and these tests count every outbound request after setup.
     owner = _existing_owner(store)
     for env_name, val in (
+        ("DEEPSEEK_API_KEY", "sk-ds-" + "p" * 30),
         ("GROQ_API_KEY", "gsk_" + "p" * 30),
         ("ASSEMBLYAI_API_KEY", "aai-" + "q" * 20),
         ("SPEECHMATICS_API_KEY", "sm_" + "r" * 20),

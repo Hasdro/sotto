@@ -67,14 +67,14 @@ def test_v1_health_endpoint_cors_and_stage_readiness(
     body0 = r0.json()
     assert body0["ok"] is True
     assert body0["stages"]["suggest"]["ready"] is False
-    assert "GROQ_API_KEY" not in r0.text
+    assert "DEEPSEEK_API_KEY" not in r0.text
 
-    # Save platform Groq key -> suggest becomes ready without exposing the key.
-    owner.put("/api/owner/keys/GROQ_API_KEY", json={"value": "gsk_" + "x" * 24}, headers=SAME)
+    # Save platform DeepSeek key -> suggest becomes ready without exposing the key.
+    owner.put("/api/owner/keys/DEEPSEEK_API_KEY", json={"value": "sk-ds-" + "x" * 24}, headers=SAME)
     r1 = client.get("/api/v1/health", headers=s["auth"])
     assert r1.status_code == 200
     assert r1.json()["stages"]["suggest"]["ready"] is True
-    assert "gsk_" not in r1.text
+    assert "sk-ds-" not in r1.text
 
 
 def test_devices_include_user_and_os_label_and_audit_filters_noise(

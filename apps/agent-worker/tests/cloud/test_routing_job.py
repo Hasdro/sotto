@@ -20,7 +20,7 @@ from sotto_worker.server.catalog import apply_overrides
 from tests.cloud.conftest import ORIGIN, SignUp
 
 H = {"origin": ORIGIN}
-SEED_SUGGEST = ("groq", "openai/gpt-oss-20b")
+SEED_SUGGEST = ("deepseek", "deepseek-flash")
 FAST = ("groq", "openai/gpt-oss-120b")
 SLOW = ("gemini", "gemini-2.5-flash")
 CANDIDATES = {"suggest": [FAST, SLOW]}

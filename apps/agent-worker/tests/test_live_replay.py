@@ -134,9 +134,9 @@ def test_live_cli_refuses_without_the_primary_key(
 ) -> None:
     from replay.__main__ import main
 
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     assert main(["--live"]) == 1
-    assert "GROQ_API_KEY is not set" in capsys.readouterr().out
+    assert "DEEPSEEK_API_KEY is not set" in capsys.readouterr().out
 
 
 async def test_model_check_reports_a_key_bound_to_another_host() -> None:
@@ -213,15 +213,15 @@ def test_parse_candidate_and_default_bakeoff_matrix() -> None:
     candidates = default_bakeoff_candidates(seed_cfg, catalog)
     assert len(candidates) == 3
     labels = [c.label for c in candidates]
+    assert any("deepseek-flash" in lb for lb in labels)
+    assert any("deepseek-v4-pro" in lb for lb in labels)
     assert any("gpt-oss-20b" in lb for lb in labels)
-    assert any("gemini-2.5-flash" in lb for lb in labels)
-    assert any("gpt-oss-120b" in lb for lb in labels)
-    c120 = next(c for c in candidates if "gpt-oss-120b" in c.label)
-    assert c120.route.first_token_ms == seed_cfg.stages["suggest"].first_token_ms
-    assert c120.route.settings.get("max_tokens") == seed_cfg.stages["suggest"].settings.get(
+    cpro = next(c for c in candidates if "deepseek-v4-pro" in c.label)
+    assert cpro.route.first_token_ms == seed_cfg.stages["suggest"].first_token_ms
+    assert cpro.route.settings.get("max_tokens") == seed_cfg.stages["suggest"].settings.get(
         "max_tokens"
     )
-    assert c120.route.settings.get("temperature") == seed_cfg.stages["suggest"].settings.get(
+    assert cpro.route.settings.get("temperature") == seed_cfg.stages["suggest"].settings.get(
         "temperature"
     )
 
@@ -250,14 +250,14 @@ async def test_live_bakeoff_compares_multiple_candidates_with_mock_adapters() ->
     seed_cfg = RoutingConfig.load(SEED / "models" / "default.yaml")
     catalog = Catalog.load(SEED / "models" / "providers.yaml")
     candidates = default_bakeoff_candidates(seed_cfg, catalog)
-    delays = {"openai/gpt-oss-20b": 5, "gemini-2.5-flash": 20, "openai/gpt-oss-120b": 45}
+    delays = {"deepseek-flash": 5, "deepseek-v4-pro": 20, "openai/gpt-oss-20b": 45}
 
     def factory(route: StageRoute, clock: Clock, _env: Mapping[str, str]) -> LLMAdapter:
         return _MockCandidateLLM(route, clock, delays.get(route.model, 10))
 
     results = await run_bakeoff(
         calls,
-        env={"GROQ_API_KEY": "gk", "GEMINI_API_KEY": "mk"},
+        env={"DEEPSEEK_API_KEY": "dk", "GROQ_API_KEY": "gk"},
         candidates=candidates,
         base_config=seed_cfg,
         final_after_t0_ms=5,
@@ -275,9 +275,9 @@ async def test_live_bakeoff_compares_multiple_candidates_with_mock_adapters() ->
     assert "SKIP%" in table
     assert "cache%" in table
     assert "USD/call" in table
+    assert "deepseek-flash" in table
+    assert "deepseek-v4-pro" in table
     assert "gpt-oss-20b" in table
-    assert "gemini-2.5-flash" in table
-    assert "gpt-oss-120b" in table
 
     # Missing credentials without adapter_factory skips cleanly without network calls
     skipped = await run_bakeoff(calls[:1], env={}, candidates=candidates[:1], base_config=seed_cfg)
@@ -504,24 +504,24 @@ async def test_live_cli_validates_selected_candidate_keys_and_checks_candidate_m
     async def missing_checks(
         _cfg: RoutingConfig, _env: Mapping[str, str], _client: object
     ) -> list[ModelCheck]:
-        return [ModelCheck("suggest", "openai/gpt-oss-20b", "api.groq.com", "missing")]
+        return [ModelCheck("suggest", "deepseek-flash", "api.deepseek.com", "missing")]
 
     monkeypatch.setattr(replay_main, "check_model_ids", missing_checks)
-    assert await replay_main.run_live({"GROQ_API_KEY": "gk"}) == 1
+    assert await replay_main.run_live({"DEEPSEEK_API_KEY": "dk"}) == 1
     assert "fix the model IDs above" in capsys.readouterr().out
 
     # 5. Non-bakeoff run_live path prints LIVE replay summary
     async def ok_checks(
         _cfg: RoutingConfig, _env: Mapping[str, str], _client: object
     ) -> list[ModelCheck]:
-        return [ModelCheck("suggest", "openai/gpt-oss-20b", "api.groq.com", "ok")]
+        return [ModelCheck("suggest", "deepseek-flash", "api.deepseek.com", "ok")]
 
     async def fake_replay_live(*_args: object, **_kw: object) -> ReplayReport:
         return ReplayReport()
 
     monkeypatch.setattr(replay_main, "check_model_ids", ok_checks)
     monkeypatch.setattr(replay_main, "replay_live", fake_replay_live)
-    assert await replay_main.run_live({"GROQ_API_KEY": "gk"}) == 0
+    assert await replay_main.run_live({"DEEPSEEK_API_KEY": "dk"}) == 0
     assert "LIVE replay" in capsys.readouterr().out
 
 

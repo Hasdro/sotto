@@ -211,7 +211,7 @@ describe("local call bridge", () => {
     const runtime = buildRuntime(
       {
         ...bundle,
-        keys: { GROQ_API_KEY: "k" },
+        keys: { DEEPSEEK_API_KEY: "k" },
         card_tone: { tone: "casual", banned_en: [], banned_ar: [] },
       },
       undefined,
@@ -355,11 +355,25 @@ describe("buildRuntime proxyFactory", () => {
       ]);
     }) as unknown as typeof fetch;
 
+    const splitBackupBundle = {
+      ...bundle,
+      stages: {
+        ...bundle.stages,
+        suggest_backup: {
+          provider: "openai_compatible",
+          model: "gemini-2.5-flash",
+          first_token_ms: 700,
+          base_url: "https://generativelanguage.googleapis.com/v1beta/openai/",
+          api_key_env: "GEMINI_API_KEY",
+          settings: { max_tokens: 120, temperature: 0.2, reasoning_effort: "none" },
+        },
+      },
+    };
     const runtime = buildRuntime(
       {
-        ...bundle,
+        ...splitBackupBundle,
         keys: {},
-        key_status: { GROQ_API_KEY: 1 },
+        key_status: { DEEPSEEK_API_KEY: 1 },
         llm_proxy: true,
       },
       undefined,
@@ -412,7 +426,7 @@ describe("buildRuntime proxyFactory", () => {
       {
         ...bundle,
         keys: {},
-        key_status: { GROQ_API_KEY: 1, GEMINI_API_KEY: 1 },
+        key_status: { DEEPSEEK_API_KEY: 1 },
         llm_proxy: true,
       },
       undefined,
@@ -424,9 +438,10 @@ describe("buildRuntime proxyFactory", () => {
           stage,
           fetchFn: (async () => {
             if (stage === "suggest") {
-              return new Response(JSON.stringify({ error: "rate limit", code: "rate_limited" }), {
-                status: 429,
-              });
+              return new Response(
+                JSON.stringify({ error: "upstream error", code: "upstream_failed" }),
+                { status: 500 },
+              );
             }
             return proxySse(['data: {"text":"Backup answer"}\n\n', "data: [DONE]\n\n"]);
           }) as unknown as typeof fetch,
@@ -472,11 +487,22 @@ describe("buildRuntime proxyFactory", () => {
       });
     };
 
-    // Explicit inline key for suggest (GROQ_API_KEY) uses makeLLM; suggest_backup (GEMINI_API_KEY) uses proxyFactory
+    // Explicit inline key for suggest (DEEPSEEK_API_KEY) uses makeLLM; suggest_backup (GEMINI_API_KEY) uses proxyFactory
     const mixed = buildRuntime(
       {
         ...bundle,
-        keys: { GROQ_API_KEY: "inline-groq" },
+        stages: {
+          ...bundle.stages,
+          suggest_backup: {
+            provider: "openai_compatible",
+            model: "gemini-2.5-flash",
+            first_token_ms: 700,
+            base_url: "https://generativelanguage.googleapis.com/v1beta/openai/",
+            api_key_env: "GEMINI_API_KEY",
+            settings: { max_tokens: 120, temperature: 0.2, reasoning_effort: "none" },
+          },
+        },
+        keys: { DEEPSEEK_API_KEY: "inline-deepseek" },
         key_status: { GEMINI_API_KEY: 1 },
         llm_proxy: true,
       },
@@ -500,7 +526,7 @@ describe("buildRuntime proxyFactory", () => {
       directOut += c;
     }
     expect(directOut).toBe("Direct response");
-    expect(directUrls).toEqual(["https://api.groq.com/openai/v1/chat/completions"]);
+    expect(directUrls).toEqual(["https://api.deepseek.com/v1/chat/completions"]);
     expect(proxiedStages).toEqual([]);
     mixed.router.adapter("suggest_backup");
     expect(proxiedStages).toEqual(["suggest_backup"]);
@@ -512,7 +538,7 @@ describe("buildRuntime proxyFactory", () => {
       {
         ...bundle,
         keys: {},
-        key_status: { GROQ_API_KEY: 1, GEMINI_API_KEY: 1 },
+        key_status: { DEEPSEEK_API_KEY: 1 },
         llm_proxy: true,
         local_model: {
           mode: "local_live",
@@ -540,7 +566,7 @@ describe("buildRuntime proxyFactory", () => {
       {
         ...bundle,
         keys: {},
-        key_status: { GROQ_API_KEY: 1 },
+        key_status: { DEEPSEEK_API_KEY: 1 },
         llm_proxy: false,
       },
       undefined,

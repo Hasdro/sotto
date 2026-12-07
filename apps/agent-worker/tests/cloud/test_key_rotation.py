@@ -40,11 +40,12 @@ def test_rotation_switches_on_the_next_refresh_and_retires_the_old_key(
 ) -> None:
     s = sign_up()
     assert (
-        owner.put("/api/owner/keys/GROQ_API_KEY", json={"value": OLD}, headers=H).status_code == 200
+        owner.put("/api/owner/keys/DEEPSEEK_API_KEY", json={"value": OLD}, headers=H).status_code
+        == 200
     )
     assert _vendor_key(owner, s["auth"], upstream) == OLD
 
-    r = owner.post("/api/owner/keys/GROQ_API_KEY/rotate", json={"value": NEW}, headers=H)
+    r = owner.post("/api/owner/keys/DEEPSEEK_API_KEY/rotate", json={"value": NEW}, headers=H)
     assert r.status_code == 200, r.text
     assert OLD not in r.text
     assert NEW not in r.text
@@ -56,18 +57,18 @@ def test_rotation_switches_on_the_next_refresh_and_retires_the_old_key(
     providers = owner.get("/api/owner/providers")
     assert OLD not in providers.text
     assert NEW not in providers.text
-    groq = next(p for p in providers.json()["providers"] if p["id"] == "groq")
-    assert groq["key_set"] is True
+    deepseek = next(p for p in providers.json()["providers"] if p["id"] == "deepseek")
+    assert deepseek["key_set"] is True
 
-    status = platform.platform_key_status(store)["GROQ_API_KEY"]
+    status = platform.platform_key_status(store)["DEEPSEEK_API_KEY"]
     assert status["retiring"]["retire_at"] == rotation["retire_at"]
-    assert platform.retiring_key(store, "GROQ_API_KEY", t=rotation["rotated_at"] + 1) == OLD
+    assert platform.retiring_key(store, "DEEPSEEK_API_KEY", t=rotation["rotated_at"] + 1) == OLD
     # After its window the retiring key stops: not usable, not listed, deleted from the store.
     after = rotation["retire_at"] + 1
-    assert platform.retiring_key(store, "GROQ_API_KEY", t=after) is None
-    assert platform.purge_retired(store, t=after) == ["GROQ_API_KEY"]
+    assert platform.retiring_key(store, "DEEPSEEK_API_KEY", t=after) is None
+    assert platform.purge_retired(store, t=after) == ["DEEPSEEK_API_KEY"]
     assert store._q("SELECT * FROM platform_keys_retiring") == []
-    assert platform.platform_key_status(store)["GROQ_API_KEY"]["retiring"] is None
+    assert platform.platform_key_status(store)["DEEPSEEK_API_KEY"]["retiring"] is None
     audit = [r["action"] for r in store._q("SELECT action FROM audit")]
     assert "owner.key.rotated" in audit
     assert "owner.key.retired" in audit

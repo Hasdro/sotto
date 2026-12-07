@@ -251,7 +251,7 @@ def test_stage_choice_is_validated_saved_and_reset(make_client: MakeClient) -> N
     stages = {s["id"]: s for s in client.get("/api/providers").json()["stages"]}
     assert stages["stt"]["provider_id"] == "assemblyai"
     assert stages["stt"]["source"] == "default"
-    assert stages["suggest"]["provider_id"] == "groq"
+    assert stages["suggest"]["provider_id"] == "deepseek"
     r = client.put(
         "/api/stages/suggest", json={"provider_id": "deepgram", "model": "nova-3"}, headers=JSON
     )
@@ -470,7 +470,7 @@ def test_measuring_a_stage_records_its_speed_and_the_r1_guard_refuses_slow_model
     from sotto_worker.server.benchmark import Bench
 
     speeds = {
-        "openai/gpt-oss-20b": Bench(True, 480, 870, 3),
+        "deepseek-flash": Bench(True, 480, 870, 3),
         "slow-model": Bench(True, 1400, 2100, 3),
     }
     measured: list[str] = []
@@ -502,7 +502,7 @@ def test_measuring_a_stage_records_its_speed_and_the_r1_guard_refuses_slow_model
     summary = next(s for s in client.get("/api/providers").json()["stages"] if s["id"] == "summary")
     assert summary["model"] == "slow-model"
     assert summary["live"] is False
-    assert measured == ["openai/gpt-oss-20b", "slow-model"]
+    assert measured == ["deepseek-flash", "slow-model"]
 
 
 def test_the_next_call_on_the_same_screen_uses_a_playbook_change(

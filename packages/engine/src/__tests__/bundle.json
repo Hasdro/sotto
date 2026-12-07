@@ -42,85 +42,85 @@
    },
    "suggest": {
     "provider": "openai_compatible",
-    "model": "openai/gpt-oss-20b",
+    "model": "deepseek-flash",
     "first_token_ms": 1150,
     "settings": {
      "max_tokens": 300,
      "temperature": 0.2,
-     "reasoning_effort": "low"
+     "reasoning_effort": "none"
     },
-    "base_url": "https://api.groq.com/openai/v1",
-    "api_key_env": "GROQ_API_KEY",
-    "vendor": "groq"
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "vendor": "deepseek"
    },
    "suggest_backup": {
     "provider": "openai_compatible",
-    "model": "gemini-2.5-flash",
+    "model": "deepseek-flash",
     "first_token_ms": 700,
     "settings": {
      "max_tokens": 120,
      "temperature": 0.2,
      "reasoning_effort": "none"
     },
-    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-    "api_key_env": "GEMINI_API_KEY",
-    "vendor": "gemini"
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "vendor": "deepseek"
    },
    "summary": {
     "provider": "openai_compatible",
-    "model": "openai/gpt-oss-120b",
-    "settings": {
-     "reasoning_effort": "medium"
-    },
-    "base_url": "https://api.groq.com/openai/v1",
-    "api_key_env": "GROQ_API_KEY",
-    "vendor": "groq"
-   },
-   "call_state": {
-    "provider": "openai_compatible",
-    "model": "openai/gpt-oss-20b",
-    "settings": {
-     "max_tokens": 220,
-     "temperature": 0.1,
-     "reasoning_effort": "low"
-    },
-    "base_url": "https://api.groq.com/openai/v1",
-    "api_key_env": "GROQ_API_KEY",
-    "vendor": "groq"
-   },
-   "context_merge": {
-    "provider": "openai_compatible",
-    "model": "openai/gpt-oss-20b",
-    "settings": {
-     "max_tokens": 320,
-     "temperature": 0.1,
-     "reasoning_effort": "low"
-    },
-    "base_url": "https://api.groq.com/openai/v1",
-    "api_key_env": "GROQ_API_KEY",
-    "vendor": "groq"
-   },
-   "context_intake": {
-    "provider": "openai_compatible",
-    "model": "openai/gpt-oss-20b",
-    "settings": {
-     "max_tokens": 300,
-     "temperature": 0,
-     "reasoning_effort": "low"
-    },
-    "base_url": "https://api.groq.com/openai/v1",
-    "api_key_env": "GROQ_API_KEY",
-    "vendor": "groq"
-   },
-   "quality_judge": {
-    "provider": "openai_compatible",
-    "model": "gemini-2.5-flash",
+    "model": "deepseek-v4-pro",
     "settings": {
      "reasoning_effort": "none"
     },
-    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-    "api_key_env": "GEMINI_API_KEY",
-    "vendor": "gemini"
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "vendor": "deepseek"
+   },
+   "call_state": {
+    "provider": "openai_compatible",
+    "model": "deepseek-flash",
+    "settings": {
+     "max_tokens": 220,
+     "temperature": 0.1,
+     "reasoning_effort": "none"
+    },
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "vendor": "deepseek"
+   },
+   "context_merge": {
+    "provider": "openai_compatible",
+    "model": "deepseek-flash",
+    "settings": {
+     "max_tokens": 320,
+     "temperature": 0.1,
+     "reasoning_effort": "none"
+    },
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "vendor": "deepseek"
+   },
+   "context_intake": {
+    "provider": "openai_compatible",
+    "model": "deepseek-flash",
+    "settings": {
+     "max_tokens": 300,
+     "temperature": 0,
+     "reasoning_effort": "none"
+    },
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "vendor": "deepseek"
+   },
+   "quality_judge": {
+    "provider": "openai_compatible",
+    "model": "deepseek-v4-pro",
+    "settings": {
+     "reasoning_effort": "none"
+    },
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "vendor": "deepseek"
    }
   },
   "overrides": [],
@@ -590,7 +590,7 @@
      "first_token_ms": 1150,
      "temperature": 0.2,
      "max_tokens": 300,
-     "reasoning_effort": "low"
+     "reasoning_effort": "none"
     },
     "suggest_backup": {
      "first_token_ms": 700,
@@ -601,23 +601,23 @@
     "call_state": {
      "temperature": 0.1,
      "max_tokens": 220,
-     "reasoning_effort": "low"
+     "reasoning_effort": "none"
     },
     "context_merge": {
      "temperature": 0.1,
      "max_tokens": 320,
-     "reasoning_effort": "low"
+     "reasoning_effort": "none"
     },
     "context_intake": {
      "temperature": 0,
      "max_tokens": 300,
-     "reasoning_effort": "low"
+     "reasoning_effort": "none"
     },
     "quality_judge": {
      "reasoning_effort": "none"
     },
     "summary": {
-     "reasoning_effort": "medium"
+     "reasoning_effort": "none"
     }
    },
    "prompt_mode": {}

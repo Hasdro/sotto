@@ -312,7 +312,7 @@ def test_runtime_is_fake_without_keys() -> None:
     rt = build_demo_runtime(FakeClock(), {})
     assert rt.mode == "fake"
     assert rt.router.resolve("suggest", rt.company.routing()).provider == "fake"
-    assert any("GROQ_API_KEY" in note for note in rt.notes)
+    assert any("DEEPSEEK_API_KEY" in note for note in rt.notes)
 
 
 def test_forced_fake_runtime_fakes_every_stage_even_with_keys() -> None:
@@ -337,24 +337,36 @@ def test_a_missing_card_model_key_fakes_only_the_card_model() -> None:
 
 
 def test_runtime_is_live_with_a_key_and_drops_a_backup_without_one() -> None:
-    rt = build_demo_runtime(FakeClock(), {"GROQ_API_KEY": "g"})
+    # Default seed routes both suggest and suggest_backup to DeepSeek (D-157): one key activates
+    # both stages.
+    both = build_demo_runtime(FakeClock(), {"DEEPSEEK_API_KEY": "d"})
+    assert both.mode == "live"
+    route = both.router.resolve("suggest", both.company.routing())
+    assert route.api_key_env == "DEEPSEEK_API_KEY"
+    assert "suggest_backup" not in both.company.backup_disabled
+
+    # When suggest_backup uses a separate provider whose key is missing, backup is dropped.
+    from sotto_worker.router import RoutingConfig
+    from sotto_worker.server.catalog import apply_overrides
+
+    split_cfg = apply_overrides(
+        RoutingConfig.load(SEED / "models" / "default.yaml"),
+        Catalog.load(SEED / "models" / "providers.yaml"),
+        {"suggest_backup": ("gemini", "gemini-2.5-flash")},
+    )
+    rt = build_demo_runtime(FakeClock(), {"DEEPSEEK_API_KEY": "d"}, config=split_cfg)
     assert rt.mode == "live"
-    route = rt.router.resolve("suggest", rt.company.routing())
-    assert route.api_key_env == "GROQ_API_KEY"
     assert "suggest_backup" in rt.company.backup_disabled
     assert any("GEMINI_API_KEY" in note for note in rt.notes)
 
-    both = build_demo_runtime(FakeClock(), {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "m"})
-    assert "suggest_backup" not in both.company.backup_disabled
-
 
 def test_default_routing_needs_no_anthropic_key() -> None:
-    # The owner does not use Claude (D-016): the seed must run on the free providers alone.
-    rt = build_demo_runtime(FakeClock(), {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "m"})
+    # Default DeepSeek routing (D-157) needs DEEPSEEK_API_KEY only — no Anthropic/Groq/Gemini key.
+    rt = build_demo_runtime(FakeClock(), {"DEEPSEEK_API_KEY": "d"})
     for stage in ("trigger", "suggest", "suggest_backup", "summary", "judge"):
         route = rt.router.resolve(stage, rt.company.routing())
         assert route.provider != "anthropic", stage
-        assert has_credentials(route, {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "m"}), stage
+        assert has_credentials(route, {"DEEPSEEK_API_KEY": "d"}), stage
 
 
 def test_preload_imports_provider_modules_at_start(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -408,14 +420,16 @@ def test_server_runtimes_share_model_clients_until_the_key_or_model_changes() ->
     from sotto_worker.runtime import build_demo_runtime
 
     shared: dict[str, LLMAdapter] = {}
-    env = {"GROQ_API_KEY": "gsk-test-not-real", "GEMINI_API_KEY": "g-test-not-real"}
+    env = {"DEEPSEEK_API_KEY": "dsk-test-not-real"}
     first = build_demo_runtime(RealClock(), env, adapters=shared)
     second = build_demo_runtime(RealClock(), env, adapters=shared)
     company = first.company.routing()
     assert first.router.adapter_for("suggest", company) is second.router.adapter_for(
         "suggest", company
     )
-    rotated = build_demo_runtime(RealClock(), {**env, "GROQ_API_KEY": "gsk-new"}, adapters=shared)
+    rotated = build_demo_runtime(
+        RealClock(), {**env, "DEEPSEEK_API_KEY": "dsk-new"}, adapters=shared
+    )
     assert rotated.router.adapter_for("suggest", company) is not first.router.adapter_for(
         "suggest", company
     )

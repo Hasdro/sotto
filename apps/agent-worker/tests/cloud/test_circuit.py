@@ -35,7 +35,7 @@ def _called(client: TestClient, *sessions: dict[str, Any]) -> None:
         assert r.status_code == 200, r.text
 
 
-def _report(client: TestClient, s: dict[str, Any], n: int, vendor: str = "groq") -> Any:
+def _report(client: TestClient, s: dict[str, Any], n: int, vendor: str = "deepseek") -> Any:
     return client.post(
         "/api/v1/provider-health",
         json={
@@ -50,22 +50,41 @@ def test_failures_from_two_tenants_demote_the_primary_for_everyone(
 ) -> None:
     a, b = sign_up("A", "a@a.test"), sign_up("B", "b@b.test")
     c = sign_up("C", "c@c.test")  # never reported anything
+    # Give suggest_backup a distinct vendor so demoting primary leaves backup untouched.
+    platform.record_benchmark(
+        store,
+        provider_id="gemini",
+        model="gemini-2.5-flash",
+        stage="suggest_backup",
+        p50_ms=300,
+        p95_ms=700,
+        samples=40,
+        source="replay-live",
+    )
+    assert (
+        owner.put(
+            "/api/owner/routes/suggest_backup",
+            json={"provider": "gemini", "model": "gemini-2.5-flash"},
+            headers=H,
+        ).status_code
+        == 200
+    )
     _called(owner, a, b)
     assert _report(owner, a, 50).json()["demoted"] == {}  # one tenant's flood is not enough
     r = _report(owner, b, 3)
     assert r.status_code == 200
-    assert "groq" in r.json()["demoted"]
+    assert "deepseek" in r.json()["demoted"]
     # The next 10-minute refresh carries it, and the bundle marks the stage for the router.
     f = owner.get("/api/v1/features", headers=c["auth"]).json()
-    assert "groq" in f["demoted"]
+    assert "deepseek" in f["demoted"]
     stages = owner.get("/api/v1/bundle", headers=c["auth"]).json()["stages"]
-    assert stages["suggest"]["vendor"] == "groq"
-    assert stages["suggest"]["demoted_until"] == f["demoted"]["groq"]
+    assert stages["suggest"]["vendor"] == "deepseek"
+    assert stages["suggest"]["demoted_until"] == f["demoted"]["deepseek"]
     assert "demoted_until" not in stages["suggest_backup"]  # the backup (Gemini) is not
     board = {p["id"]: p for p in owner.get("/api/owner/health").json()["providers"]}
-    assert board["groq"]["demoted"] is True
-    assert board["groq"]["companies_10m"] == 2
-    assert board["groq"]["until"] > board["groq"]["since"]
+    assert board["deepseek"]["demoted"] is True
+    assert board["deepseek"]["companies_10m"] == 2
+    assert board["deepseek"]["until"] > board["deepseek"]["since"]
     assert "platform.provider.demoted" in [x["action"] for x in store.owner_audit()]
 
 
@@ -76,7 +95,7 @@ def test_the_vendor_returns_after_the_demotion_ends(
     _called(client, a, b)
     _report(client, a, 5)
     _report(client, b, 5)
-    until = platform.demotions(store)["groq"]
+    until = platform.demotions(store)["deepseek"]
     assert platform.demotions(store, until + 1) == {}
     with store._tx() as db:  # time passes
         db.execute("UPDATE provider_demotions SET until = ?", (1,))

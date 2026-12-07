@@ -682,14 +682,29 @@ describe("local call (demo protocol, offline model)", () => {
     expect(turnText).toBe("Our timeline is flexible. What is your policy on subletting?");
   });
   it("turns keys into a live runtime with the backup only when its key exists", () => {
-    const live = buildRuntime({ ...bundle, keys: { GROQ_API_KEY: "k" } });
+    const splitBackup = {
+      ...bundle,
+      stages: {
+        ...bundle.stages,
+        suggest_backup: {
+          provider: "openai_compatible",
+          model: "gemini-2.5-flash",
+          first_token_ms: 700,
+          base_url: "https://generativelanguage.googleapis.com/v1beta/openai/",
+          api_key_env: "GEMINI_API_KEY",
+          settings: { max_tokens: 120, temperature: 0.2, reasoning_effort: "none" },
+        },
+      },
+    };
+    const live = buildRuntime({ ...splitBackup, keys: { DEEPSEEK_API_KEY: "k" } });
     expect(live.mode).toBe("live");
     expect(live.company.backup_disabled).toContain("suggest_backup");
     const both = buildRuntime({
       ...bundle,
-      keys: { GROQ_API_KEY: "k", GEMINI_API_KEY: "g" },
+      keys: { DEEPSEEK_API_KEY: "k" },
       key_status: { ASSEMBLYAI_API_KEY: 1 },
     });
+    expect(both.mode).toBe("live");
     expect(both.company.backup_disabled).not.toContain("suggest_backup");
     expect(both.sttRoutes.map((r) => r.provider)).toEqual(["assemblyai"]);
   });
@@ -700,7 +715,21 @@ describe("local call (demo protocol, offline model)", () => {
   it("tells the agent in plain words when real AI or the backup is off (no key names)", () => {
     const none = buildRuntime({ ...bundle, keys: {} });
     expect(none.notes).toEqual(["Real AI answers are off — ask your admin to connect a model."]);
-    const noBackup = buildRuntime({ ...bundle, keys: { GROQ_API_KEY: "k" } });
+    const noBackup = buildRuntime({
+      ...bundle,
+      stages: {
+        ...bundle.stages,
+        suggest_backup: {
+          provider: "openai_compatible",
+          model: "gemini-2.5-flash",
+          first_token_ms: 700,
+          base_url: "https://generativelanguage.googleapis.com/v1beta/openai/",
+          api_key_env: "GEMINI_API_KEY",
+          settings: { max_tokens: 120, temperature: 0.2, reasoning_effort: "none" },
+        },
+      },
+      keys: { DEEPSEEK_API_KEY: "k" },
+    });
     expect(noBackup.notes).toEqual([
       "The backup AI is off — ask your admin to connect a second model.",
     ]);

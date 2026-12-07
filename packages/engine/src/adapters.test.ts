@@ -70,6 +70,10 @@ describe("key hosts", () => {
     expect(() => checkKeyHost("GROQ_API_KEY", "https://u:p@api.groq.com/v1")).toThrow(/user info/);
     expect(() => checkKeyHost("GROQ_API_KEY", "http://api.groq.com/v1")).toThrow(/https/);
     expect(() => checkKeyHost("GROQ_API_KEY", "https://api.groq.com/openai/v1")).not.toThrow();
+    expect(() => checkKeyHost("DEEPSEEK_API_KEY", "https://api.deepseek.com/v1")).not.toThrow();
+    expect(() => checkKeyHost("DEEPSEEK_API_KEY", "https://evil.test/v1")).toThrow(
+      /api\.deepseek\.com/,
+    );
   });
   it("names the key each route needs, and whether it is there", () => {
     expect(keyEnvOf({ provider: "openai", model: "m" })).toBe("OPENAI_API_KEY");
@@ -404,6 +408,113 @@ describe("OpenAI-compatible chat", () => {
     }
     expect((caught as { statusCode?: number; retryAfterMs?: number }).statusCode).toBe(429);
     expect((caught as { statusCode?: number; retryAfterMs?: number }).retryAfterMs).toBe(4000);
+  });
+
+  it("drops DeepSeek reasoning_content, parses prompt_cache_hit_tokens, and caches reasoning_effort 400/422 fallback", async () => {
+    const dsSent: Sent[] = [];
+    const dsFetch = (async (url: string, init: RequestInit) => {
+      dsSent.push({ url, init });
+      return sse([
+        JSON.stringify({
+          choices: [{ delta: { reasoning_content: "Hidden thought" } }],
+        }),
+        JSON.stringify({
+          choices: [{ delta: { content: "SAY: Ten percent." } }],
+        }),
+        JSON.stringify({
+          choices: [],
+          usage: {
+            prompt_tokens: 200,
+            completion_tokens: 6,
+            prompt_cache_hit_tokens: 150,
+            prompt_cache_miss_tokens: 50,
+          },
+        }),
+        "[DONE]",
+      ]);
+    }) as unknown as typeof fetch;
+
+    const ds = new OpenAIChat(
+      "openai_compatible",
+      "deepseek-flash",
+      "https://api.deepseek.com/v1",
+      "ds-key",
+      dsFetch,
+    );
+    const dsChunks = await collectChunks(
+      ds.streamChunks(
+        { ...REQ, settings: { reasoning_effort: "none" } },
+        new AbortController().signal,
+      ),
+    );
+    expect(dsChunks.map((c) => c.text).join("")).toBe("SAY: Ten percent.");
+    expect(dsChunks.find((c) => c.usage)?.usage).toEqual({
+      prompt_tokens: 200,
+      completion_tokens: 6,
+      cached_tokens: 150,
+    });
+    expect(dsSent[0]?.url).toBe("https://api.deepseek.com/v1/chat/completions");
+    expect(JSON.parse(String(dsSent[0]?.init.body))).toMatchObject({
+      model: "deepseek-flash",
+      reasoning_effort: "none",
+      stream_options: { include_usage: true },
+    });
+
+    // Cached fallback when an endpoint rejects reasoning_effort (and/or generic extra inputs)
+    const bodies: Record<string, unknown>[] = [];
+    const fallbackFetch = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      bodies.push(body);
+      if ("reasoning_effort" in body) {
+        return new Response(
+          JSON.stringify({ error: { message: "Unknown field: reasoning_effort" } }),
+          { status: 400 },
+        );
+      }
+      return sse([JSON.stringify({ choices: [{ delta: { content: "Ok" } }] }), "[DONE]"]);
+    }) as unknown as typeof fetch;
+
+    const compat = new OpenAIChat(
+      "openai_compatible",
+      "m",
+      "http://127.0.0.1:11434/v1",
+      null,
+      fallbackFetch,
+    );
+    const req = { ...REQ, settings: { reasoning_effort: "none" } };
+    expect(await collect(compat.stream(req, new AbortController().signal))).toBe("Ok");
+    expect(bodies).toHaveLength(2);
+    expect("reasoning_effort" in (bodies[0] ?? {})).toBe(true);
+    expect("reasoning_effort" in (bodies[1] ?? {})).toBe(false);
+
+    // Subsequent request remembers reasoning_effort is unsupported (0 extra RTT)
+    expect(await collect(compat.stream(req, new AbortController().signal))).toBe("Ok");
+    expect(bodies).toHaveLength(3);
+    expect("reasoning_effort" in (bodies[2] ?? {})).toBe(false);
+
+    // Generic unknown-field rejection strips stream_options first, then reasoning_effort
+    const genericBodies: Record<string, unknown>[] = [];
+    const genericChat = new OpenAIChat(
+      "openai_compatible",
+      "m",
+      "http://127.0.0.1:11434/v1",
+      null,
+      (async (_u: string, init: RequestInit) => {
+        const b = JSON.parse(String(init.body)) as Record<string, unknown>;
+        genericBodies.push(b);
+        if ("stream_options" in b || "reasoning_effort" in b) {
+          return new Response(
+            JSON.stringify({ error: { message: "Additional properties are not allowed" } }),
+            { status: 422 },
+          );
+        }
+        return sse([JSON.stringify({ choices: [{ delta: { content: "Ok" } }] }), "[DONE]"]);
+      }) as unknown as typeof fetch,
+    );
+    expect(await collect(genericChat.stream(req, new AbortController().signal))).toBe("Ok");
+    expect(genericBodies).toHaveLength(3);
+    expect("stream_options" in (genericBodies[2] ?? {})).toBe(false);
+    expect("reasoning_effort" in (genericBodies[2] ?? {})).toBe(false);
   });
 });
 

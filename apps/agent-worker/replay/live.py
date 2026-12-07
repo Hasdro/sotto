@@ -422,7 +422,7 @@ def default_bakeoff_candidates(
         eff = backup.settings.get("reasoning_effort")
         _add(f"backup/{backup.model}" + (f" ({eff})" if eff else ""), backup)
 
-    for vendor_id in ("groq", "gemini"):
+    for vendor_id in ("deepseek", "groq", "gemini"):
         entry = catalog.providers.get(vendor_id)
         if entry is None:
             continue
