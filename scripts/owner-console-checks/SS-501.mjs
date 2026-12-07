@@ -614,13 +614,19 @@ async function signUp({ ctx, page, assert }) {
     ),
     row.getByRole("button", { name: "Approve", exact: true }).click(),
   ]);
+  // D-147: the row says whether the invite really went out. The scratch server's mailbox (if an
+  // earlier check saved one) points at a server that does not exist, so it is normally not sent.
   const invite = (await approved.json()).invite;
-  await row.getByText(/Invite sent/).waitFor({ timeout: 10_000 });
+  const sent = invite === "sent";
+  await (sent
+    ? row.getByText(/Invite sent/)
+    : row.getByRole("button", { name: "Send invite" })
+  ).waitFor({ timeout: 20_000 });
   await reloadConsole(page, assert, "signups");
   const after = await page.locator("#signups tbody tr", { hasText: signup.email }).innerText();
   assert(
-    /Invite sent/.test(after) && /Approved/.test(after),
-    `after reload: approved and invited; got "${after}"`,
+    (sent ? /Invite sent/ : /No invite sent/).test(after) && /Approved/.test(after),
+    `after reload: approved, and the invite state matches "${invite}"; got "${after}"`,
   );
   assert(
     (await page
@@ -631,7 +637,10 @@ async function signUp({ ctx, page, assert }) {
   );
   const listed = await api(ctx, "GET", "/api/owner/signups");
   const saved = listed.signups.find((s) => s.id === signup.id);
-  assert(saved?.invited_at && saved?.approved_at, "invited_at and approved_at are recorded");
+  assert(
+    saved?.approved_at && Boolean(saved?.invited_at) === sent,
+    "approved_at is recorded, and invited_at only when the invite was sent",
+  );
   log(
     `sign-up: test sign-up ${signup.email} created, approved (invite: ${invite}); stays approved`,
   );

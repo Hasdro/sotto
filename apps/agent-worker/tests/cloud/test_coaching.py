@@ -76,7 +76,7 @@ def client(store: CloudStore, seed: Seed, mailer: FakeMailer) -> TestClient:
         body=body,
         ip_of=lambda _r: "test",
         origin=ORIGIN,
-        mailer=mailer,
+        mailer=lambda: mailer,
     )
     for i, r in enumerate(routes):
         inner.router.routes.insert(i, r)

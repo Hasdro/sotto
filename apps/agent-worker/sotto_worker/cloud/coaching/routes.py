@@ -122,8 +122,10 @@ def make_routes(
     body: Callable[[Request], Awaitable[dict[str, Any]]],
     ip_of: Callable[[Request], str],
     origin: str,
-    mailer: EmailSender | None,
+    mailer: Callable[[], EmailSender | None],
 ) -> list[Route]:
+    """`mailer` returns the platform sender, or None while no mailbox is set up (D-147); it is
+    asked on each request, so a mailbox saved later takes effect without a restart."""
     api = "/api/v1"
     reason = reason_for(prompts)
 
@@ -166,7 +168,7 @@ def make_routes(
             who,
             prompts=prompts,
             origin=origin,
-            mailer=mailer,
+            mailer=mailer(),
             key=f"coach-preview-{who.user_id}-{now_ms()}",
         )
         return JSONResponse(out)

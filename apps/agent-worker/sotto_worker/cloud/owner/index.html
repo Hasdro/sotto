@@ -303,6 +303,8 @@
           <div class="row"><button type="button" id="hookSecretDone" class="primary">I have copied it</button></div>
         </section>
         <div class="row"><button type="button" id="hookRotate">New secret</button> <button type="button" id="hookTest" class="ghost" disabled>Send test sign-up</button></div></div>
+      <div id="signupMailbox" class="ss-notice signup-mailbox" hidden><p>No platform mailbox is set up, so no invite can reach a new admin. Add one in Account › Email, then press Send invite on each approved sign-up.</p>
+        <button type="button" id="signupToMailbox" class="ghost">Open Account › Email</button></div>
       <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Sign-ups table"><table id="signups">
         <thead><tr><th scope="col">When</th><th scope="col">Company</th><th scope="col">Admin</th><th scope="col">Status</th><th scope="col">Invite</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>

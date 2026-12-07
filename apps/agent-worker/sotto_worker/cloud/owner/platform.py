@@ -274,8 +274,9 @@ def pending_signup(store: CloudStore, company_id: str) -> bool:
 def approve_signup(
     store: CloudStore, owner: Principal, signup_id: str, *, ip: str
 ) -> tuple[str, str, str, str] | None:
-    """Stamp approved_at. Returns (company_id, user_id, email, name) of the first admin when no
-    invite went out yet (invited_at is NULL), else None."""
+    """Stamp approved_at; a second press (the queue's "Send invite") keeps the first time and
+    writes no second approval to the audit log. Returns (company_id, user_id, email, name) of the
+    first admin when no invite went out yet (invited_at is NULL), else None."""
     _owner(owner)
     rows = store._q(
         "SELECT company_id, email, name, invited_at FROM signups WHERE id = ?", (signup_id,)
@@ -284,8 +285,12 @@ def approve_signup(
         raise CloudError("not_found", "no such sign-up")
     company_id = str(rows[0]["company_id"])
     with store._tx() as db:
-        db.execute("UPDATE signups SET approved_at = ? WHERE id = ?", (now_ms(), signup_id))
-        store.audit(db, "owner.signup.approved", "", company_id=company_id, actor=owner, ip=ip)
+        first = db.execute(
+            "UPDATE signups SET approved_at = ? WHERE id = ? AND approved_at IS NULL",
+            (now_ms(), signup_id),
+        ).rowcount
+        if first:
+            store.audit(db, "owner.signup.approved", "", company_id=company_id, actor=owner, ip=ip)
     if rows[0]["invited_at"] is not None:
         return None
     admin = store._q(
@@ -297,7 +302,7 @@ def approve_signup(
 
 
 def clear_signup_invite(store: CloudStore, company_id: str) -> None:
-    """A send that failed leaves no invite on record, so the next Approve tries again."""
+    """An invite that was not sent leaves none on record, so the next Approve tries again."""
     with store._tx() as db:
         db.execute("UPDATE signups SET invited_at = NULL WHERE company_id = ?", (company_id,))
 

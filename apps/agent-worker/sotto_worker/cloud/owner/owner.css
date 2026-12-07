@@ -1672,3 +1672,8 @@ summary {
     text-align: center;
   }
 }
+
+/* D-147: the sign-up queue says when no invite can be sent. */
+.signup-mailbox p {
+  margin: 0 0 var(--ss-space-sm);
+}

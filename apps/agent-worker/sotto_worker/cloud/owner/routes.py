@@ -111,7 +111,8 @@ def make_routes(
     signup_limit: Callable[[str], bool],
     bad_secret_limit: Callable[[str], bool],
     bad_secret_record: Callable[[str], None],
-    send_invite: Callable[[str, str, str], Awaitable[None]],
+    send_invite: Callable[[str, str, str], Awaitable[str]],
+    mailbox_ready: Callable[[], bool],
     log: Callable[[str], None],
     zoho_call: bootstrap_routes.ZohoCall | None = None,
 ) -> list[Route]:
@@ -874,23 +875,35 @@ def make_routes(
                 "secret_set_at": platform.signup_secret_set(store),
                 "refused_count": refused_count,
                 "refused_last_at": refused_last_at,
+                "mailbox": mailbox_ready(),
             },
             headers=NO_STORE,
         )
 
+    async def invite_first_admin(company_id: str, user_id: str, email: str, name: str) -> str:
+        """Send the first admin's set-password invite. Says what happened: "sent", "no_mailbox"
+        (no platform mailbox, so nothing was tried) or "failed". Only a sent invite stays on
+        record, so the queue offers "Send invite" again for the others (D-147)."""
+        if not mailbox_ready():
+            log("signup invite: no platform mailbox is set up")
+            return "no_mailbox"
+        token = platform.invite_token(store, company_id, user_id)
+        try:
+            result = await send_invite(email, name, token)
+        except Exception as err:
+            log(f"signup invite email failed: {type(err).__name__}")
+            result = "failed"
+        if result != "sent":
+            platform.clear_signup_invite(store, company_id)
+        return result
+
     async def o_signup_approve(r: Request, who: Principal) -> Response:
+        """Approve (the first press keeps its time) and send the invite when none went out yet;
+        the queue's "Send invite" calls this again once a mailbox exists."""
         pending = platform.approve_signup(store, who, r.path_params["id"], ip=ip_of(r))
         invite = "already_sent"
         if pending is not None:
-            company_id, user_id, email, name = pending
-            token = platform.invite_token(store, company_id, user_id)
-            try:
-                await send_invite(email, name, token)
-                invite = "sent"
-            except Exception as err:  # approval stands; the next Approve tries the invite again
-                log(f"signup invite email failed: {type(err).__name__}")
-                platform.clear_signup_invite(store, company_id)
-                invite = "failed"
+            invite = await invite_first_admin(*pending)
         return JSONResponse(
             {"signups": platform.signups(store), "invite": invite}, headers=NO_STORE
         )
@@ -977,13 +990,10 @@ def make_routes(
         if made is None:
             return JSONResponse({"ok": True, "created": False})
         company_id, user_id = made
-        token = platform.invite_token(store, company_id, user_id)
-        try:
-            await send_invite(
-                fields.get("email", "").strip().lower(), fields.get("name", ""), token
-            )
-        except Exception as err:  # the owner can resend from the queue (reset)
-            log(f"signup invite email failed: {type(err).__name__}")
+        # Not sent (no mailbox, or the send failed): the queue offers "Send invite" (D-147).
+        await invite_first_admin(
+            company_id, user_id, fields.get("email", "").strip().lower(), fields.get("name", "")
+        )
         return JSONResponse({"ok": True, "created": True}, status_code=HTTPStatus.CREATED)
 
     # --- Overview attention queue (F-07 / R-02) --------------------------------------------------

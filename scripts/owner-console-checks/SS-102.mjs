@@ -1,6 +1,6 @@
 export const id = "SS-102";
 export const title =
-  "Sign-up webhook: secret shown once with copy buttons, 401 on a wrong secret, test button gated, Approve records the invite, rotation confirms";
+  "Sign-up webhook: secret shown once with copy buttons, 401 on a wrong secret, test button gated, Approve says whether the invite went out, rotation confirms";
 
 export async function run({ ctx, page, assert }) {
   const hook = `${ctx.baseUrl}/hooks/zoho-forms/signup`;
@@ -64,20 +64,30 @@ export async function run({ ctx, page, assert }) {
   assert(wrong.status() === 401, `wrong secret is 401; got ${wrong.status()}`);
   assert((await wrong.text()) === noSecretBody, "401 body is the same as before");
 
-  // Test sign-up, then Approve: the invite is recorded and shown.
+  // Test sign-up, then Approve. D-147: the scratch server has no platform mailbox yet, so no
+  // invite goes out and the queue says so (TD-4 covers the notice and Send invite in full).
   await test.click();
   const testRow = page.locator("#signups tbody tr", { hasText: "Test — delete me" }).first();
   await testRow.waitFor({ state: "visible", timeout: 5_000 });
   assert(/No invite sent/.test(await testRow.innerText()), "test sign-up shows No invite sent");
-  await testRow.getByRole("button", { name: "Approve", exact: true }).click();
-  await page
-    .locator("#signups tbody tr", { hasText: "Test — delete me" })
-    .first()
-    .getByText(/Invite sent/)
+  const [approved] = await Promise.all([
+    page.waitForResponse((r) =>
+      /\/api\/owner\/signups\/[^/]+\/approve$/.test(new URL(r.url()).pathname),
+    ),
+    testRow.getByRole("button", { name: "Approve", exact: true }).click(),
+  ]);
+  const invite = (await approved.json()).invite;
+  assert(invite === "no_mailbox", `with no mailbox Approve answers no_mailbox; got ${invite}`);
+  await testRow
+    .getByRole("button", { name: "Send invite", exact: true })
     .waitFor({ state: "visible", timeout: 5_000 });
+  assert(
+    /No invite sent/.test(await testRow.innerText()),
+    "the approved row still says No invite sent",
+  );
   const listed = await (await page.request.get(`${ctx.baseUrl}/api/owner/signups`)).json();
   const row = listed.signups.find((s) => s.company === "Test — delete me");
-  assert(row?.invited_at && row?.approved_at, "invited_at and approved_at are recorded");
+  assert(row?.approved_at && !row?.invited_at, "approved_at is recorded and no invite is");
   assert(
     listed.signups.some((s) => s.email === "b@ss102.test"),
     "the webhook sign-up is listed",

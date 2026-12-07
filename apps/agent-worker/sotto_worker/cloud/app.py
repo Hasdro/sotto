@@ -23,7 +23,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 from urllib.parse import urlsplit
 
 import httpx
@@ -58,6 +58,7 @@ from sotto_worker.cloud.coaching.store import CoachingStore
 from sotto_worker.cloud.email import attachments as email_attachments
 from sotto_worker.cloud.email import data as email_data
 from sotto_worker.cloud.email import routes as email_routes
+from sotto_worker.cloud.email.platform_mailer import PlatformMailer
 from sotto_worker.cloud.export.routes import weekly_export_job
 from sotto_worker.cloud.features import FeatureUnavailable
 from sotto_worker.cloud.gallabox import routes as gallabox_routes
@@ -233,7 +234,7 @@ class CloudConfig:
     key_tester: Callable[[str, str, str], Awaitable[list[str]]] | None = None
     log: Callable[[str], None] = field(default=lambda _line: None)
     recordings: Recordings | None = None  # None: recordings are not kept on this server
-    mailer: EmailSender | None = None  # None: manager emails are off (Inbox only)
+    mailer: EmailSender | None = None  # email.json; the DB platform mailbox goes first (D-147)
     zoho_transport: httpx.AsyncBaseTransport | None = None  # tests: a mocked Zoho
     smtp_sender: email_routes.Sender | None = None  # tests: a local fake SMTP server
     gallabox_transport: httpx.AsyncBaseTransport | None = None  # tests: a mocked Gallabox
@@ -466,6 +467,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     tester = config.key_tester or default_tester
     stt_key_env = {"assemblyai": "ASSEMBLYAI_API_KEY", "speechmatics": "SPEECHMATICS_API_KEY"}
     static_root = config.static_dir.resolve() if config.static_dir else None
+    # D-147: every platform email (invites, escalations, spend alerts, digests, reminders, codes)
+    # goes through one sender: the DB platform mailbox first, then email.json, else not sent.
+    platform_mailer = PlatformMailer(store, config.mailer, config.smtp_sender)
     # REL-01: mail and call logs wait in the SQLite outbox; the handlers are filled in below.
     outbox_handlers: dict[str, Handler] = {}
     outbox = CloudOutbox(store, outbox_handlers, log=config.log)
@@ -528,7 +532,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             learning,
             prompts=seed.prompts,
             origin=config.public_origin or "http://localhost:8788",
-            mailer=config.mailer,
+            mailer=platform_mailer.resolve(),
             now=now,
         )
 
@@ -550,7 +554,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     llm_tasks: set[asyncio.Task[Any]] = set()
 
     async def notify_owner(subject: str, text: str) -> None:
-        if config.mailer is None:
+        if not platform_mailer.ready():
             config.log(f"spend alert (no platform mailbox): {subject}")
             return
         key = hashlib.sha256(subject.encode()).hexdigest()[:16]
@@ -558,7 +562,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             outbox.enqueue(
                 "platform_mail",
                 idempotency_key=f"spend-{key}-{r['email']}",
-                payload={"to": str(r["email"]), "subject": subject, "text": text, "via": "mailer"},
+                payload={"to": str(r["email"]), "subject": subject, "text": text},
                 now=config.clock(),
             )
         outbox_kick()
@@ -657,11 +661,12 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             return []
 
     async def _coach_send_email(to_addr: str, subject: str, body_text: str) -> None:
-        if config.mailer is None:
+        """Coach cap alerts and review reminders (D-147). With no platform mailbox the send
+        raises NoMailbox, so each caller logs its own "email failed" event, not a send."""
+        if not platform_mailer.ready():
             config.log(f"coach email (no platform mailbox): {subject}")
-            return
         key = hashlib.sha256(f"{to_addr}:{subject}:{body_text}".encode()).hexdigest()[:16]
-        await config.mailer.send(
+        await platform_mailer.send(
             EmailMessage(to=to_addr, subject=subject, text=body_text),
             idempotency_key=f"coach-{key}",
         )
@@ -1052,36 +1057,19 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
 
     # --- Round 3: platform mail (D-087/D-089) ----------------------------------------------------
     def mailbox_ready() -> bool:
-        return email_data.account(store, email_data.PLATFORM) is not None or (
-            config.mailer is not None
-        )
+        return platform_mailer.ready()
 
     async def deliver_platform_mail(payload: dict[str, Any], key: str) -> None:
         """One attempt, from the platform mailbox: the DB platform SMTP scope first (the
-        canonical sender, D-089), else the legacy file-based mailer. Raises on failure so the
-        outbox retries; "via": "mailer" keeps manager and spend mail on the legacy mailer."""
-        to_email, subject, text = str(payload["to"]), str(payload["subject"]), str(payload["text"])
-        if payload.get("via") == "mailer":
-            if config.mailer is None:
-                raise RuntimeError("no mailbox")
-            await config.mailer.send(
-                EmailMessage(to=to_email, subject=subject, text=text), idempotency_key=key
-            )
-            return
-        account = email_data.account(store, email_data.PLATFORM)
-        if account is not None:
-            await (config.smtp_sender or send_mail)(
-                account,
-                Outgoing(
-                    to=(to_email,), cc=(), subject=subject, text=text, message_id_seed=key[:60]
-                ),
-            )
-        elif config.mailer is not None:
-            await config.mailer.send(
-                EmailMessage(to=to_email, subject=subject, text=text), idempotency_key=key[:60]
-            )
-        else:
-            raise RuntimeError("no mailbox")
+        canonical sender, D-089), else the legacy file-based mailer (D-147: manager and spend
+        mail too; an older job's "via": "mailer" is ignored). Raises on failure, NoMailbox
+        included, so the outbox retries."""
+        await platform_mailer.send(
+            EmailMessage(
+                to=str(payload["to"]), subject=str(payload["subject"]), text=str(payload["text"])
+            ),
+            idempotency_key=key,
+        )
 
     outbox_handlers["platform_mail"] = deliver_platform_mail
 
@@ -1298,9 +1286,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             )
         company_id, _admin_id = created
         code = store.request_otp(email, "signup", ip=ip_of(request))
-        sender_ready = (
-            email_data.account(store, email_data.PLATFORM) is not None or config.mailer is not None
-        )
+        sender_ready = platform_mailer.ready()
         if code is not None and sender_ready:
             welcome_later(
                 email,
@@ -2170,17 +2156,21 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         item, is_new = store.add_escalation(
             who, str(data.get("question", "")), excerpt, str(data.get("call_id", ""))
         )
-        if config.mailer is not None and is_new:
-            email_managers(who, item, str(data.get("question", ""))[:500], excerpt[-2000:])
-        return JSONResponse({"id": item}, status_code=HTTPStatus.CREATED)
+        email = "duplicate"
+        if is_new:
+            email = email_managers(who, item, str(data.get("question", ""))[:500], excerpt[-2000:])
+        return JSONResponse({"id": item, "email": email}, status_code=HTTPStatus.CREATED)
 
-    def email_managers(who: Principal, item: str, question: str, excerpt: str) -> None:
-        """One email per new question to the company's managers, in the background (R2)."""
-        mailer = config.mailer
+    def email_managers(who: Principal, item: str, question: str, excerpt: str) -> str:
+        """One email per new question to the company's managers, in the background (R2). Says
+        what happened: "queued", "no_mailbox" (nothing can be sent) or "no_recipients"."""
+        if not platform_mailer.ready():
+            config.log("escalation email (no platform mailbox)")
+            return "no_mailbox"
         template = (seed.prompts.get("escalation_email") or {}).get("body", "")
         to = store.escalation_recipients(who.company)
-        if mailer is None or not template or not to:
-            return
+        if not template or not to:
+            return "no_recipients"
         origin = config.public_origin or "http://localhost:8788"
         message = render_escalation(
             str(template),
@@ -2198,16 +2188,12 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             outbox.enqueue(
                 "platform_mail",
                 idempotency_key=f"esc-{item}-{address}",
-                payload={
-                    "to": address,
-                    "subject": message.subject,
-                    "text": message.text,
-                    "via": "mailer",
-                },
+                payload={"to": address, "subject": message.subject, "text": message.text},
                 company_id=who.company,
                 now=config.clock(),
             )
         outbox_kick()
+        return "queued"
 
     @app_route
     async def escalations_get(_request: Request, who: Principal) -> Response:
@@ -2571,8 +2557,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         store.change_password(who, str(data.get("current", "")), str(data.get("new", "")))
         return JSONResponse({"ok": True})
 
-    async def send_invite(email: str, name: str, token: str) -> None:
-        """ZC-10: the first admin's invite, from AGN's platform mailbox (D-065 fallback)."""
+    async def send_invite(email: str, name: str, token: str) -> Literal["sent", "no_mailbox"]:
+        """ZC-10: the first admin's invite, from AGN's platform mailbox: the DB platform SMTP
+        scope first, then email.json (D-089, D-147). "no_mailbox" when neither exists."""
         origin = config.public_origin or "http://localhost:8788"
         link = f"{origin}/reset-password#token={token}"  # a fragment: never in server logs
         text = (
@@ -2580,13 +2567,14 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             f"Choose your password here (the link works once, for 7 days):\n{link}\n\n"
             "Then sign in with this email address. If you did not sign up, ignore this email."
         )
-        if config.mailer is None:
+        if not platform_mailer.ready():
             config.log("signup invite: no platform mailbox is set up")
-            return
-        await config.mailer.send(
+            return "no_mailbox"
+        await platform_mailer.send(
             EmailMessage(to=email, subject="Your AGN Sales Shield trial", text=text),
             idempotency_key=f"invite-{token[:12]}",
         )
+        return "sent"
 
     # --- Round 3 (owner): GitHub issues, CRM secret, sender, bug-report review ------------------
     async def o_github_get(_r: Request, _who: Principal) -> Response:
@@ -3053,7 +3041,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             body=body,
             ip_of=ip_of,
             origin=config.public_origin or "http://localhost:8788",
-            mailer=config.mailer,
+            mailer=platform_mailer.resolve,
         ),
         *intelligence_routes.make_routes(
             intel=intel,
@@ -3149,6 +3137,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             bad_secret_limit=lambda key: hook_secret_limit.blocked(key),
             bad_secret_record=lambda key: hook_secret_limit.record(key),
             send_invite=send_invite,
+            mailbox_ready=mailbox_ready,
             log=config.log,
             zoho_call=bootstrap_zoho_call,
         ),
