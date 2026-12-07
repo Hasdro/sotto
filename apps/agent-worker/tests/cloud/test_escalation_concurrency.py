@@ -209,6 +209,7 @@ def test_calendar_fetch_failure_is_logged_by_type_and_returns_nothing(
             api_domain="https://www.zohoapis.com",
             client_scope="org",
         )
+        store.set_company_feature(who, "morning_brief", True)
         coach = CoachStore(store)
         coach.set_morning_brief_prefs(who, enabled=True, timezone_offset_min=0)
         assert app.scheduler is not None

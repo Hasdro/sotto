@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from starlette.testclient import TestClient
 
-from sotto_worker.adapters.coach.fake import FakeTTSAdapter
+from sotto_worker.adapters.coach.fake import FakeCoachLLMAdapter, FakeTTSAdapter
 from sotto_worker.adapters.factory import key_env as route_key_env
 from sotto_worker.adapters.llm.fake import FakeLLM
 from sotto_worker.clock import RealClock
@@ -103,10 +103,11 @@ def test_coach_http_d036_owner_gating_isolation_rbac_csrf_and_cascade(
     assert bad_type.status_code == 400
 
     # 3. voice_coach starts off_by_platform (invisible in admin/features, blocked on voice routes)
+    #    morning_brief starts off_by_org (D-152) until admin explicitly enables it
     feats_a = owner.get("/api/v1/features", headers=a_agent1["auth"]).json()["features"]
     assert feats_a["voice_coach"]["state"] == "off_by_platform"
     assert feats_a["prep_coach"]["state"] == "available"
-    assert feats_a["morning_brief"]["state"] == "available"
+    assert feats_a["morning_brief"]["state"] == "off_by_org"
     comp_feats = {
         f["id"]
         for f in owner.get("/api/v1/company/features", headers=a_admin["auth"]).json()["features"]
@@ -320,7 +321,27 @@ def test_coach_http_d036_owner_gating_isolation_rbac_csrf_and_cascade(
         == 404
     )
 
-    # 8. Morning brief respects opt-out and feature gate
+    # 8. Morning brief is off_by_org by default (D-152); once enabled by admin, respects opt-out
+    mb_default = owner.get("/api/v1/coach/morning-brief", headers=a_agent1["auth"])
+    assert mb_default.status_code == 403
+    assert mb_default.json()["feature"] == "morning_brief"
+    assert mb_default.json()["state"] == "off_by_org"
+    assert (
+        owner.put(
+            "/api/v1/coach/morning-brief/prefs",
+            json={"enabled": False, "timezone_offset_min": 240},
+            headers=a_agent1["auth"],
+        ).status_code
+        == 403
+    )
+    assert (
+        owner.put(
+            "/api/v1/company/features/morning_brief",
+            json={"enabled": True},
+            headers=a_admin["auth"],
+        ).status_code
+        == 200
+    )
     assert (
         owner.put(
             "/api/v1/coach/morning-brief/prefs",
@@ -357,12 +378,22 @@ def test_coach_jobs_skip_owner_respect_feature_and_dispatch_reminders(
     p_a = Principal(admin_a, cid_a, "admin", None, "admin@alpha.test", "Ada")
     coach = CoachStore(store, clock=lambda: now)
 
+    meeting_calls = 0
+
     async def boom_meetings(*_args: Any) -> list[dict[str, Any]]:
+        nonlocal meeting_calls
+        meeting_calls += 1
         raise RuntimeError("zoho down")
 
-    # Owner with company_id=None must NOT crash morning_brief_job; Zoho falls back cleanly
+    # D-152: default-off morning_brief performs zero meeting fetches and delivers 0 briefs
+    assert asyncio.run(morning_brief_job(coach, fetch_meetings=boom_meetings, now=now)) == 0
+    assert meeting_calls == 0
+
+    # Once org enables morning_brief, owner with company_id=None must NOT crash; Zoho falls back
+    store.set_company_feature(p_a, "morning_brief", True)
     delivered = asyncio.run(morning_brief_job(coach, fetch_meetings=boom_meetings, now=now))
     assert delivered == 1
+    assert meeting_calls == 1
 
     # Enqueue review at T0 and sweep reminder after 25 h -> sent once & marked reminded
     coach.enqueue_review(p_a, "call-rem", 120, now=now)
@@ -528,7 +559,15 @@ def test_coach_prep_chat_generate_brief_and_owner_validation(
     assert any(r["id"] == rid and r["status"] == "cancelled" for r in closed)
     assert owner.put("/api/v1/coach/settings", json={}, headers=admin["auth"]).status_code == 400
 
-    # Morning brief GET generates on demand with LLM
+    # Morning brief GET is blocked by default (D-152) and generates on demand once org enables it
+    mb_blocked = owner.get("/api/v1/coach/morning-brief", headers=admin["auth"])
+    assert mb_blocked.status_code == 403
+    assert (
+        owner.put(
+            "/api/v1/company/features/morning_brief", json={"enabled": True}, headers=admin["auth"]
+        ).status_code
+        == 200
+    )
     mb = owner.get("/api/v1/coach/morning-brief", headers=admin["auth"])
     assert mb.status_code == 200, mb.text
     assert mb.json()["brief"]["mode"] == "voice"
@@ -798,3 +837,64 @@ def test_review_complete_validates_transcript_shape_and_bounds(
     assert saved.status_code == 200
     assert len(saved.json()["transcript"]) == 1000
     assert len(saved.json()["transcript"][1]["content"]) == 4000
+
+
+def test_morning_brief_off_by_default_zero_llm_and_zero_db_calls(
+    owner: TestClient, store: CloudStore, seed: Seed, sign_up: SignUp
+) -> None:
+    """D-152: default-off morning_brief runs zero LLM calls and writes zero DB rows."""
+    admin = sign_up("Quiet Co", "admin@quiet.test")
+    cid = str(admin["company"]["id"])
+    now = _ts(2026, 12, 7, 9, 0)
+    coach = CoachStore(store, clock=lambda: now)
+
+    llm = FakeCoachLLMAdapter(replies=["Should never be called"])
+    meeting_calls = 0
+
+    async def counting_meetings(*_args: Any) -> list[dict[str, Any]]:
+        nonlocal meeting_calls
+        meeting_calls += 1
+        return [{"title": "Demo", "start": "10:00"}]
+
+    # 1. Direct job invocation with an LLM adapter: 0 delivered, 0 LLM calls, 0 fetches, 0 DB rows.
+    delivered = asyncio.run(
+        morning_brief_job(
+            coach,
+            fetch_meetings=counting_meetings,
+            prompts=seed.prompts,
+            llm=llm,
+            now=now,
+        )
+    )
+    assert delivered == 0
+    assert llm.requests == []
+    assert meeting_calls == 0
+    assert (
+        store._q("SELECT count(*) AS n FROM coach_morning_briefs WHERE company_id=?", (cid,))[0][
+            "n"
+        ]
+        == 0
+    )
+
+    # 2. Scheduler job registered by create_cloud_app: 0 DB brief rows created.
+    sched: Any = getattr(owner.app, "scheduler", None)
+    assert sched is not None
+    asyncio.run(sched.jobs["coach_morning_brief"].run(now))
+    assert (
+        store._q("SELECT count(*) AS n FROM coach_morning_briefs WHERE company_id=?", (cid,))[0][
+            "n"
+        ]
+        == 0
+    )
+
+    # 3. HTTP route rejects with 403 off_by_org and writes 0 brief rows.
+    r = owner.get("/api/v1/coach/morning-brief", headers=admin["auth"])
+    assert r.status_code == 403
+    assert r.json()["feature"] == "morning_brief"
+    assert r.json()["state"] == "off_by_org"
+    assert (
+        store._q("SELECT count(*) AS n FROM coach_morning_briefs WHERE company_id=?", (cid,))[0][
+            "n"
+        ]
+        == 0
+    )

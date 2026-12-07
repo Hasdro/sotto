@@ -13,6 +13,7 @@ import { allDeviceCalls, type DeviceCall } from "../../lib/deviceHistory";
 import { formatWhen } from "../../lib/format";
 import type { Locale, StringKey } from "../../lib/i18n";
 import { useI18n } from "../../lib/locale";
+import { useCloud } from "../../lib/useCloud";
 import { rowTitle } from "../history/title";
 import {
   type CoachReviewItem,
@@ -57,7 +58,9 @@ export function ReviewQueueCard({ questions = [] }: { questions?: readonly Needs
 function ReviewQueueInner({ questions }: { questions: readonly NeedsQuestion[] }) {
   const tc = useCoachText();
   const { t, locale } = useI18n();
-  const briefFeature = useFeature("morning_brief");
+  const cloud = useCloud();
+  const briefEnabled =
+    cloud.status === "signed_in" && cloud.me?.features?.morning_brief?.state === "available";
   const reviewFeature = useFeature("call_review");
   const voiceFeature = useFeature("voice_coach");
   const reviewsAllowed = reviewFeature.state === "available" || voiceFeature.state === "available";
@@ -76,7 +79,7 @@ function ReviewQueueInner({ questions }: { questions: readonly NeedsQuestion[] }
         // Offline or unauthenticated — keep current list.
       }
     }
-    if (briefFeature.state === "available") {
+    if (briefEnabled) {
       try {
         const mb = await getMorningBrief();
         setBrief(mb.brief);
@@ -84,14 +87,17 @@ function ReviewQueueInner({ questions }: { questions: readonly NeedsQuestion[] }
       } catch {
         // Ignore if server unreachable.
       }
+    } else {
+      setBrief(null);
+      setBriefPrefs(null);
     }
-  }, [briefFeature.state, reviewsAllowed]);
+  }, [briefEnabled, reviewsAllowed]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  if (!reviewsAllowed && briefFeature.state !== "available" && questions.length === 0) return null;
+  if (!reviewsAllowed && !briefEnabled && questions.length === 0) return null;
 
   async function handleSnooze(id: string, preset: "1h" | "tomorrow_morning" | "custom") {
     try {
@@ -141,7 +147,7 @@ function ReviewQueueInner({ questions }: { questions: readonly NeedsQuestion[] }
 
   return (
     <Stack gap="md" testID="coach-home-cards">
-      {briefFeature.state === "available" && briefPrefs ? (
+      {briefEnabled && briefPrefs ? (
         <Panel sunken testID="morning-brief-card">
           <Stack gap="xs">
             <View style={styles.headerRow}>

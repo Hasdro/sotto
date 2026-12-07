@@ -204,6 +204,9 @@ describe("Needs you rows (UX2-10)", () => {
     expect(row).toHaveTextContent(/Layla Haddad/);
     expect(row).toHaveTextContent(/3 Dec, 10:00/);
     expect(JSON.stringify(screen.toJSON())).not.toContain(CALL_ID);
+    expect(screen.queryByTestId("morning-brief-card")).toBeNull();
+    expect(screen.queryByTestId("morning-brief-toggle")).toBeNull();
+    expect(mockApi).not.toHaveBeenCalledWith("/api/v1/coach/morning-brief");
   });
 
   it("a call not on this device reads 'Call review' with its date, never the id", async () => {

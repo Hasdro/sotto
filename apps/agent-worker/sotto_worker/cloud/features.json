@@ -224,7 +224,8 @@
       "roles": ["admin", "manager", "agent"],
       "requires": [],
       "depends": [],
-      "built": true
+      "built": true,
+      "default": "off"
     },
     {
       "id": "company_intelligence",

@@ -866,3 +866,10 @@ Review backlog, November 2026 (`docs/reviews/backlog-2026-11.md`). D-042…D-058
 - **D-063 (Legal/consent `DRAFT` copy):** Keep explicit `DRAFT` markers on consent/legal pages until pre-public legal sign-off (must be replaced before onboarding external customer orgs).
 - **O-27 (Farm agent 6 model name):** Keep `"Gemini 4 Hydrogen (XHigh)"` unchanged on the farm machine and defer confirming the exact `Neon (XHigh)` CLI model string until the next multi-agent farm run.
 - **`SS-101` & `replay:live` / golden calls (`P0.5`, `P2.8`):** Keep `SS-101` enforced; run `python -m sotto_worker.cloud benchmark` on `us3` on demand whenever assigning a new live-stage model, and keep deterministic `pnpm replay --all` (`p95 <= 1500 ms`, `R4 = 0`) as the release gate until recorded pilot calls exist.
+
+## D-152 — Disable Morning Briefs by default (7 Dec 2026)
+2026-12-07 · accepted · feature-catalog default change (revises Round 4 V5 default-on rollout)
+- **Decision:** Set `"default": "off"` on `"morning_brief"` in `apps/agent-worker/sotto_worker/cloud/features.json` (matching `"voice_coach"` directly above it), keeping existing `coach_morning_brief_prefs`/`coach_morning_briefs` tables and `require_feature(who, "morning_brief")` routes intact. With `morning_brief` off by default (`off_by_org`), the hourly `coach_morning_brief` scheduler (`morning_brief_job`) performs zero meeting fetches, zero LLM calls, and zero DB brief writes unless an organization explicitly enables `morning_brief`, and `ReviewQueueCard` only fetches or renders the Morning Brief card/toggle when signed in with `features.morning_brief.state === "available"`.
+- **Why:** Morning Briefs are not needed for current pilot users, add visual noise to Quiet Home, and should not run background generation or surface toggles unless an organization explicitly opts in.
+- **Rejected:** Deleting the Morning Brief schema, routes, and client components outright (harder to re-enable later and unnecessary when the existing D-028/D-036 feature-flag layer cleanly gates both backend jobs/routes and client surfaces).
+

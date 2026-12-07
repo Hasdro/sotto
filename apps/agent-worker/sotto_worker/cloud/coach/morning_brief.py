@@ -1,5 +1,7 @@
-"""Daily 08:00 local morning brief generator and scheduler job (V5).
+"""Daily 08:00 local morning brief generator and scheduler job (V5, D-152).
 
+- Feature-gated off by default (`morning_brief` has `"default": "off"` in `features.json`);
+  runs only for organizations that explicitly enable `morning_brief`.
 - Runs at 08:00 local time per user (using their saved timezone offset).
 - Text by default; voice mode enabled ONLY when voice_coach is active and under cap.
 - Users can turn it off via `set_morning_brief_prefs(enabled=False)`.
