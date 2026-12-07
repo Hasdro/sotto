@@ -240,16 +240,24 @@ function NavPanel({ onClose }: { onClose?: () => void }) {
               // Link asChild needs a plain style object (a style function is dropped on web).
               style={StyleSheet.flatten([
                 styles.sideItem,
-                // Quiet Paper Glass (D-041): the current page is a gray fill, never a colour.
-                active ? { backgroundColor: color.surfaceSunken } : null,
+                // D-156 (amends D-041): a clear "you are here": the calm signal tint, its ink on
+                // label and icon, and a 3 px primary indicator on the reading-start edge.
+                active
+                  ? {
+                      backgroundColor: color.signalFill,
+                      borderStartWidth: 3,
+                      borderStartColor: color.primary,
+                    }
+                  : null,
               ])}
             >
               <View style={styles.navIcon}>
-                <Icon name={item.icon} size={18} color={color.text} />
+                <Icon name={item.icon} size={18} color={active ? color.onSignalFill : color.text} />
               </View>
               <Text
                 variant="body"
                 weight={active ? "medium" : "regular"}
+                color={active ? color.onSignalFill : color.text}
                 style={styles.grow}
                 numberOfLines={1}
               >

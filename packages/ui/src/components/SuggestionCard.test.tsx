@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 import { UIProvider } from "../theme.tsx";
 import { themes } from "../tokens.ts";
 import { noticeFor, SuggestionCard, type SuggestionCardStrings } from "./SuggestionCard.tsx";
@@ -190,7 +191,7 @@ describe("SuggestionCard reading order (UX-11, UX-12)", () => {
       (c) => c.props?.testID,
     );
 
-  it("hero header is the icon only: the type and source are not printed above the sentence", async () => {
+  it("hero header is the labelled kind badge only: glyph and type word, no source above the sentence (D-156)", async () => {
     await render(
       <SuggestionCard
         type="answer"
@@ -201,9 +202,11 @@ describe("SuggestionCard reading order (UX-11, UX-12)", () => {
         testID="c"
       />,
     );
+    const badge = screen.getByTestId("c-badge", { includeHiddenElements: true });
+    expect(badge).toHaveTextContent(/Answer/);
+    expect(screen.queryByText("AI answer", { includeHiddenElements: true })).toBeNull();
+    // The badge is decoration for sighted readers; screen readers get the type once, in the label.
     expect(screen.queryByText("Answer")).toBeNull();
-    expect(screen.queryByText("AI answer")).toBeNull();
-    // Still named for screen readers.
     expect(screen.getByTestId("c").props.accessibilityLabel).toMatch(/^Answer\. /);
   });
 
@@ -241,7 +244,7 @@ describe("SuggestionCard reading order (UX-11, UX-12)", () => {
     expect(order("c")).toEqual(["c-meta", "c-text", "c-source"]);
   });
 
-  it("compact: background-tone fill so earlier cards recede (UX-13)", async () => {
+  it("compact: the kind's tinted fill, crisp border and 4 px accent stripe (D-156)", async () => {
     await render(
       <SuggestionCard
         type="answer"
@@ -253,9 +256,34 @@ describe("SuggestionCard reading order (UX-11, UX-12)", () => {
         testID="c"
       />,
     );
-    expect(screen.getByTestId("c")).toHaveStyle({ backgroundColor: themes.light.color.background });
+    const card = themes.light.card.answer;
+    expect(screen.getByTestId("c")).toHaveStyle({
+      backgroundColor: card.fill,
+      borderColor: card.border,
+      borderWidth: 1,
+      borderStartWidth: 4,
+      borderStartColor: card.accent,
+    });
     expect(screen.getByText("Not in playbook — check first")).toBeOnTheScreen();
     expect(screen.queryByText("Answer")).toBeNull();
+  });
+
+  it("compact quiet card recedes through its muted ink, not a different hue (UX-13)", async () => {
+    await render(
+      <SuggestionCard
+        type="question"
+        source="playbook"
+        text="Older line"
+        done
+        quiet
+        variant="compact"
+        strings={strings}
+        testID="c"
+      />,
+    );
+    expect(screen.getByText("Older line")).toHaveStyle({
+      color: themes.light.card.question.muted,
+    });
   });
 
   it("compact holding card keeps its dashed edge (UX-14)", async () => {
@@ -274,6 +302,61 @@ describe("SuggestionCard reading order (UX-11, UX-12)", () => {
       borderStyle: "dashed",
       borderColor: themes.light.card.holding.accent,
     });
+  });
+});
+
+describe("SuggestionCard kind colours (D-156)", () => {
+  it.each(["light", "dark"] as const)(
+    "%s hero: every kind has its tinted fill, crisp border, 6 px accent stripe and accent badge",
+    async (scheme) => {
+      for (const type of ["answer", "question", "objection", "signal", "warning"] as const) {
+        const view = await render(
+          <UIProvider scheme={scheme}>
+            <SuggestionCard
+              type={type}
+              source="playbook"
+              text="x"
+              done
+              strings={{ ...strings, type: `kind-${type}` }}
+              testID="c"
+            />
+          </UIProvider>,
+        );
+        const c = themes[scheme].card[type];
+        expect(screen.getByTestId("c")).toHaveStyle({
+          backgroundColor: c.fill,
+          borderColor: c.border,
+          borderWidth: 1,
+          borderStartWidth: 6,
+          borderStartColor: c.accent,
+        });
+        expect(screen.getByTestId("c-badge", { includeHiddenElements: true })).toHaveStyle({
+          backgroundColor: c.accent,
+        });
+        expect(screen.getByText(`kind-${type}`, { includeHiddenElements: true })).toHaveStyle({
+          color: c.onAccent,
+        });
+        expect(screen.getByTestId("c-text")).toHaveStyle({ color: c.text });
+        await view.unmount();
+      }
+    },
+  );
+
+  it("hero holding keeps its dashed neutral outline and no stripe", async () => {
+    await render(
+      <SuggestionCard
+        type="holding"
+        source="holding"
+        text="One moment."
+        done
+        strings={strings}
+        testID="c"
+      />,
+    );
+    const s = StyleSheet.flatten(screen.getByTestId("c").props.style);
+    expect(s.borderStyle).toBe("dashed");
+    expect(s.borderStartWidth).toBeUndefined();
+    expect(s.backgroundColor).toBe(themes.light.card.holding.fill);
   });
 });
 

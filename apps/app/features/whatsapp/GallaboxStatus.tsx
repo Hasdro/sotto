@@ -27,7 +27,7 @@ export function GallaboxStatus() {
           <Badge
             testID="gallabox-state"
             dot
-            tone={configured ? "answer" : "neutral"}
+            tone={configured ? "success" : "neutral"}
             label={t(configured ? "integrations.gallabox.connected" : "integrations.gallabox.none")}
           />
         </Stack>

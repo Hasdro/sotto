@@ -10,19 +10,28 @@ export function SourceChip({ source, compact = false }: { source: CallSource; co
   const meta = SOURCE_META[source];
   // The name is localised: "Practice" showed in English on the Arabic call header (T-091).
   const name = sourceName(source, locale);
+  const practice = source === "practice";
   return (
     <View
       testID={`source-${source}`}
       accessibilityLabel={name}
       style={[
         styles.chip,
-        { backgroundColor: color.surfaceSunken, borderColor: color.border },
+        // D-156: a practice call is informational (info family); real sources stay neutral.
+        practice
+          ? { backgroundColor: color.infoFill, borderColor: color.infoBorder }
+          : { backgroundColor: color.surfaceSunken, borderColor: color.border },
         compact ? styles.compact : null,
       ]}
     >
-      <Icon name={meta.icon} size={16} color={color.textMuted} />
+      <Icon name={meta.icon} size={16} color={practice ? color.onInfoFill : color.textMuted} />
       {compact ? null : (
-        <Text variant="label" weight="medium" numberOfLines={1}>
+        <Text
+          variant="label"
+          weight="medium"
+          numberOfLines={1}
+          color={practice ? color.onInfoFill : color.text}
+        >
           {name}
         </Text>
       )}

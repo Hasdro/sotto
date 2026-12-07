@@ -157,7 +157,8 @@ LINE_RULES = [
         "app-raw-colour",
         "colours come from packages/ui tokens, not literals in the app",
         lambda rel: in_app(rel) and _suffix(rel) in TS and not is_test(rel),
-        re.compile(r"""['"`]#[0-9a-fA-F]{3,8}['"`]"""),
+        # A hex literal, or a token with an alpha suffix glued on (`${color.scrim}66`, D-156).
+        re.compile(r"""['"`]#[0-9a-fA-F]{3,8}['"`]|\$\{[A-Za-z_.]+\}[0-9a-fA-F]{2}`"""),
     ),
 ]
 

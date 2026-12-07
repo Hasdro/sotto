@@ -36,7 +36,7 @@ describe("Quiet Paper Glass primitives (D-041)", () => {
     });
   });
 
-  it("the hero card is a bubble: accent fill, one tail corner, no voice bar", async () => {
+  it("the hero card is a bubble: tinted kind fill, one tail corner, a 6 px accent stripe (D-156)", async () => {
     await ui(
       <SuggestionCard
         type="answer"
@@ -49,10 +49,13 @@ describe("Quiet Paper Glass primitives (D-041)", () => {
     );
     const s = StyleSheet.flatten(screen.getByTestId("c").props.style);
     expect(s.backgroundColor).toBe(themes.light.card.answer.heroFill);
-    expect(s.backgroundColor).toBe(themes.light.color.primary);
+    expect(s.backgroundColor).toBe(themes.light.card.answer.fill);
     expect(s.borderRadius).toBe(radius.xl);
     expect(s.borderBottomStartRadius).toBe(radius.sm);
-    expect(s.borderStartWidth ?? 0).toBe(0);
+    expect(s.borderWidth).toBe(1);
+    expect(s.borderColor).toBe(themes.light.card.answer.border);
+    expect(s.borderStartWidth).toBe(6);
+    expect(s.borderStartColor).toBe(themes.light.card.answer.accent);
   });
 
   it("NavRow marks the current page for assistive tech and keeps a 44 pt target", async () => {
@@ -60,7 +63,13 @@ describe("Quiet Paper Glass primitives (D-041)", () => {
     await ui(<NavRow label="Calls" icon="call" current onPress={onPress} testID="n" />);
     const row = screen.getByTestId("n");
     expect(row.props["aria-current"]).toBe("page");
-    expect(row).toHaveStyle({ backgroundColor: themes.light.color.surfaceSunken });
+    // D-156: the calm signal tint plus a 3 px primary indicator on the reading-start edge.
+    expect(row).toHaveStyle({
+      backgroundColor: themes.light.color.signalFill,
+      borderStartWidth: 3,
+      borderStartColor: themes.light.color.primary,
+    });
+    expect(screen.getByText("Calls")).toHaveStyle({ color: themes.light.color.onSignalFill });
     expect(StyleSheet.flatten(row.props.style).minHeight).toBeGreaterThanOrEqual(minTouchTarget);
     await fireEvent.press(row);
     expect(onPress).toHaveBeenCalledTimes(1);

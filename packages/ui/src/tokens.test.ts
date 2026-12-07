@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { CARD_KINDS, contrastRatio, type Hex, type Theme, themes } from "./tokens.ts";
 
 const keys = (o: object) => Object.keys(o).sort();
+const STATUS = ["success", "caution", "danger", "info"] as const;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 type ColorKey = keyof Theme["color"];
 
 /** Every text-on-fill pair the UI renders (DESIGN.md §3). Text needs 4.5:1 (WCAG 1.4.3). */
@@ -135,14 +137,16 @@ describe("design tokens", () => {
     });
 
     it.each(CARD_KINDS)(
-      "%s hero card stands apart from the page (≥ 3:1, or a pale holding card with its dashed accent outline)",
+      "%s hero card stands apart from the page (D-156: its crisp border and accent stripe ≥ 3:1; holding: its dashed accent outline)",
       (type) => {
         const card = t.card[type];
         if (type === "holding") {
           expect(contrastRatio(card.accent, card.heroFill)).toBeGreaterThanOrEqual(3);
+          expect(contrastRatio(card.accent, t.color.background)).toBeGreaterThanOrEqual(3);
           return;
         }
-        expect(contrastRatio(card.heroFill, t.color.background)).toBeGreaterThanOrEqual(3);
+        expect(contrastRatio(card.border, t.color.background)).toBeGreaterThanOrEqual(3);
+        expect(contrastRatio(card.accent, t.color.background)).toBeGreaterThanOrEqual(3);
       },
     );
 
@@ -178,20 +182,106 @@ describe("design tokens", () => {
         contrastRatio(t.color.textMuted, t.color.background),
       );
     });
+  });
 
-    it("compact cards and badges are neutral: one fill for every type, colour only in the accent", () => {
-      const fills = new Set(CARD_KINDS.map((k) => t.card[k].fill));
-      expect(fills.size).toBe(1);
-      const accents = new Set(CARD_KINDS.map((k) => t.card[k].accent));
-      expect(accents.size).toBe(CARD_KINDS.length);
+  describe.each(["light", "dark"] as const)("%s semantic colours (D-156)", (name) => {
+    const t = themes[name];
+    const colors = t.color as Record<string, Hex>;
+    /** A colour token by its (computed) name; fails loudly if the token is missing. */
+    const c = (key: string): Hex => {
+      const v = colors[key];
+      if (!v) throw new Error(`missing colour token ${key}`);
+      return v;
+    };
+
+    it.each(STATUS)("%s: solid text ≥ 4.5 on background, surface, surfaceSunken", (s) => {
+      for (const bg of ["background", "surface", "surfaceSunken"]) {
+        expect(contrastRatio(c(s), c(bg))).toBeGreaterThanOrEqual(4.5);
+      }
     });
 
-    it("the hero card uses the accent family, warning red, holding neutral (one accent rule)", () => {
-      for (const k of ["answer", "question", "objection", "signal"] as const) {
-        expect(t.card[k].heroFill).toBe(t.card.answer.heroFill);
+    it.each(STATUS)("%s: on-fill text ≥ 4.5, solid chip label ≥ 4.5, dot on fill ≥ 3", (s) => {
+      expect(contrastRatio(c(`on${cap(s)}Fill`), c(`${s}Fill`))).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(c(`on${cap(s)}`), c(s))).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(c(s), c(`${s}Fill`))).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(c("text"), c(`${s}Fill`))).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it.each(STATUS)("%s: border ≥ 3 on background, surface and its own fill", (s) => {
+      for (const bg of ["background", "surface", `${s}Fill`]) {
+        expect(contrastRatio(c(`${s}Border`), c(bg))).toBeGreaterThanOrEqual(3);
       }
-      expect(t.card.warning.heroFill).not.toBe(t.card.answer.heroFill);
-      expect(t.card.holding.heroFill).not.toBe(t.card.answer.heroFill);
+    });
+
+    it("the status families are four distinct hues", () => {
+      expect(new Set(STATUS.map((s) => c(s))).size).toBe(STATUS.length);
+      expect(new Set(STATUS.map((s) => c(`${s}Fill`))).size).toBe(STATUS.length);
+    });
+
+    it("positive and negative are aliases of success and danger", () => {
+      expect(t.color.positive).toBe(t.color.success);
+      expect(t.color.negative).toBe(t.color.danger);
+    });
+
+    it.each(CARD_KINDS)("%s card: badge label on accent ≥ 4.5; stripe on fill ≥ 3", (k) => {
+      const card = t.card[k];
+      expect(contrastRatio(card.onAccent, card.accent)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(card.accent, card.fill)).toBeGreaterThanOrEqual(3);
+    });
+
+    it.each(CARD_KINDS)("%s card: border ≥ 3 on background, surface and its fill", (k) => {
+      const card = t.card[k];
+      for (const bg of [t.color.background, t.color.surface, card.fill]) {
+        expect(contrastRatio(card.border, bg)).toBeGreaterThanOrEqual(3);
+      }
+    });
+
+    it("every card kind has its own fill and its own accent (intent at a glance)", () => {
+      expect(new Set(CARD_KINDS.map((k) => t.card[k].fill)).size).toBe(CARD_KINDS.length);
+      expect(new Set(CARD_KINDS.map((k) => t.card[k].accent)).size).toBe(CARD_KINDS.length);
+    });
+
+    it("hero = tinted fill with ink text (no solid-accent hero)", () => {
+      for (const k of CARD_KINDS) {
+        expect(t.card[k].heroFill).toBe(t.card[k].fill);
+        expect(t.card[k].heroText).toBe(t.card[k].text);
+        expect(t.card[k].heroMuted).toBe(t.card[k].muted);
+        expect(contrastRatio(t.card[k].heroText, t.card[k].heroFill)).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    it("live tip card: sentence on signalFill ≥ 4.5, signal stripe ≥ 3, badge label ≥ 4.5", () => {
+      expect(contrastRatio(t.color.onSignalFill, t.color.signalFill)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(t.color.signal, t.color.signalFill)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(t.color.onPrimary, t.color.signal)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it("nav active: label on signalFill ≥ 4.5, indicator (primary) ≥ 3 on background and signalFill", () => {
+      expect(contrastRatio(t.color.onSignalFill, t.color.signalFill)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(t.color.primary, t.color.background)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(t.color.primary, t.color.signalFill)).toBeGreaterThanOrEqual(3);
+    });
+
+    it("chat bubbles: user on signalFill, assistant on surfaceRaised ≥ 4.5", () => {
+      expect(contrastRatio(t.color.onSignalFill, t.color.signalFill)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(t.color.text, t.color.surfaceRaised)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(t.color.textMuted, t.color.surfaceRaised)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it("progress fills ≥ 3 on their track (border)", () => {
+      expect(contrastRatio(t.color.success, t.color.border)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(t.color.primary, t.color.border)).toBeGreaterThanOrEqual(3);
+    });
+
+    it("score bars (success / caution / danger) ≥ 3 on their track (surfaceSunken)", () => {
+      for (const s of ["success", "caution", "danger"] as const) {
+        expect(contrastRatio(t.color[s], t.color.surfaceSunken)).toBeGreaterThanOrEqual(3);
+      }
+    });
+
+    it("risk callout: text on cautionFill ≥ 4.5, cautionBorder stripe ≥ 3", () => {
+      expect(contrastRatio(t.color.text, t.color.cautionFill)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(t.color.cautionBorder, t.color.cautionFill)).toBeGreaterThanOrEqual(3);
     });
   });
 

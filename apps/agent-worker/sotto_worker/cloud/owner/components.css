@@ -521,11 +521,18 @@ a {
 .ss-dot--signal {
   background: var(--ss-signal);
 }
-.ss-dot--positive {
-  background: var(--ss-positive);
+.ss-dot--positive,
+.ss-dot--success {
+  background: var(--ss-success);
+}
+.ss-dot--caution {
+  background: var(--ss-caution);
 }
 .ss-dot--danger {
   background: var(--ss-danger);
+}
+.ss-dot--info {
+  background: var(--ss-info);
 }
 .ss-dot--notice {
   background: var(--ss-notice-border);
@@ -536,11 +543,47 @@ a {
   gap: 6px;
   font-weight: var(--ss-weight-medium);
 }
-.ss-status--positive {
-  color: var(--ss-positive);
+.ss-status--positive,
+.ss-status--success {
+  color: var(--ss-success);
+}
+.ss-status--caution {
+  color: var(--ss-caution);
 }
 .ss-status--danger {
   color: var(--ss-danger);
+}
+.ss-status--info {
+  color: var(--ss-info);
+}
+/* Status badges (D-156): soft fill, on-fill text, solid dot. */
+.ss-badge--success {
+  background: var(--ss-success-fill);
+  color: var(--ss-on-success-fill);
+}
+.ss-badge--success .ss-dot {
+  background: var(--ss-success);
+}
+.ss-badge--caution {
+  background: var(--ss-caution-fill);
+  color: var(--ss-on-caution-fill);
+}
+.ss-badge--caution .ss-dot {
+  background: var(--ss-caution);
+}
+.ss-badge--danger {
+  background: var(--ss-danger-fill);
+  color: var(--ss-on-danger-fill);
+}
+.ss-badge--danger .ss-dot {
+  background: var(--ss-danger);
+}
+.ss-badge--info {
+  background: var(--ss-info-fill);
+  color: var(--ss-on-info-fill);
+}
+.ss-badge--info .ss-dot {
+  background: var(--ss-info);
 }
 .ss-notice {
   border: 1px solid var(--ss-notice-border);
@@ -602,13 +645,23 @@ dialog.ss-sheet::backdrop {
   animation: ss-pulse 1.6s var(--ss-ease-standard) infinite;
 }
 
-/* ---------- Suggestion card (landing demo; the app uses the RN component) ---------- */
+/* ---------- Suggestion card (landing demo; the app uses the RN component) ----------
+   D-156: each kind has a tinted fill, a 1px crisp border, a 6px reading-start accent stripe and a
+   labelled kind badge (accent pill, on-accent label). Default kind: answer. */
 .ss-suggestion {
+  --ss-k-fill: var(--ss-card-answer-fill);
+  --ss-k-text: var(--ss-card-answer-text);
+  --ss-k-muted: var(--ss-card-answer-muted);
+  --ss-k-border: var(--ss-card-answer-border);
+  --ss-k-accent: var(--ss-card-answer-accent);
+  --ss-k-on-accent: var(--ss-card-answer-on-accent);
   border-radius: var(--ss-radius-xl);
   border-end-start-radius: var(--ss-radius-tail);
   padding: var(--ss-space-xl);
-  background: var(--ss-card-answer-hero-fill);
-  color: var(--ss-card-answer-hero-text);
+  background: var(--ss-k-fill);
+  color: var(--ss-k-text);
+  border: 1px solid var(--ss-k-border);
+  border-inline-start: 6px solid var(--ss-k-accent);
   font-size: var(--ss-text-card);
   line-height: var(--ss-leading-card);
   font-weight: var(--ss-weight-medium);
@@ -616,17 +669,62 @@ dialog.ss-sheet::backdrop {
 .ss-suggestion__meta {
   font-size: var(--ss-text-label);
   line-height: var(--ss-leading-label);
-  color: var(--ss-card-answer-hero-muted);
+  color: var(--ss-k-muted);
+}
+.ss-suggestion__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--ss-radius-pill);
+  background: var(--ss-k-accent);
+  color: var(--ss-k-on-accent);
+  font-size: var(--ss-text-label);
+  line-height: var(--ss-leading-label);
+  font-weight: var(--ss-weight-semibold);
+}
+.ss-suggestion--question {
+  --ss-k-fill: var(--ss-card-question-fill);
+  --ss-k-text: var(--ss-card-question-text);
+  --ss-k-muted: var(--ss-card-question-muted);
+  --ss-k-border: var(--ss-card-question-border);
+  --ss-k-accent: var(--ss-card-question-accent);
+  --ss-k-on-accent: var(--ss-card-question-on-accent);
+}
+.ss-suggestion--objection {
+  --ss-k-fill: var(--ss-card-objection-fill);
+  --ss-k-text: var(--ss-card-objection-text);
+  --ss-k-muted: var(--ss-card-objection-muted);
+  --ss-k-border: var(--ss-card-objection-border);
+  --ss-k-accent: var(--ss-card-objection-accent);
+  --ss-k-on-accent: var(--ss-card-objection-on-accent);
+}
+.ss-suggestion--signal {
+  --ss-k-fill: var(--ss-card-signal-fill);
+  --ss-k-text: var(--ss-card-signal-text);
+  --ss-k-muted: var(--ss-card-signal-muted);
+  --ss-k-border: var(--ss-card-signal-border);
+  --ss-k-accent: var(--ss-card-signal-accent);
+  --ss-k-on-accent: var(--ss-card-signal-on-accent);
 }
 .ss-suggestion--warning {
-  background: var(--ss-card-warning-hero-fill);
-  color: var(--ss-card-warning-hero-text);
+  --ss-k-fill: var(--ss-card-warning-fill);
+  --ss-k-text: var(--ss-card-warning-text);
+  --ss-k-muted: var(--ss-card-warning-muted);
+  --ss-k-border: var(--ss-card-warning-border);
+  --ss-k-accent: var(--ss-card-warning-accent);
+  --ss-k-on-accent: var(--ss-card-warning-on-accent);
 }
 .ss-suggestion--holding {
-  background: var(--ss-card-holding-hero-fill);
-  color: var(--ss-card-holding-hero-text);
-  outline: 2px dashed var(--ss-card-holding-accent);
-  outline-offset: -2px;
+  --ss-k-fill: var(--ss-card-holding-fill);
+  --ss-k-text: var(--ss-card-holding-text);
+  --ss-k-muted: var(--ss-card-holding-muted);
+  --ss-k-border: var(--ss-card-holding-border);
+  --ss-k-accent: var(--ss-card-holding-accent);
+  --ss-k-on-accent: var(--ss-card-holding-on-accent);
+}
+.ss-suggestion--holding {
+  border: 2px dashed var(--ss-card-holding-accent);
 }
 
 @keyframes ss-fade-in {

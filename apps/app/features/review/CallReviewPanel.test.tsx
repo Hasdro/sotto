@@ -1,7 +1,7 @@
 /** UX-27, INT-07: the review leads with the tip and the mascot's mood, bands the chance to close,
  * labels risk signals AI-estimated, and keeps the scores under Details. */
 import type { CallReview } from "@sotto/engine";
-import { UIProvider } from "@sotto/ui";
+import { themes, UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 import { type DeviceEntry, saveDeviceCall, setDeviceReview } from "../../lib/deviceHistory";
@@ -90,6 +90,42 @@ describe("CallReviewPanel", () => {
     const risks = screen.getByTestId("review-risks");
     expect(risks).toHaveTextContent(/Deal-risk signals.*AI-estimated/);
     expect(risks).toHaveTextContent(/No budget yet · “we have not set a budget”/);
+  });
+
+  it.each([
+    [80, "successFill"],
+    [50, "cautionFill"],
+    [30, "dangerFill"],
+  ] as const)(
+    "score %i: the chance badge uses the %s status family, not a card colour (D-156)",
+    async (score, fill) => {
+      withReview(`rc${score}`, review(score));
+      await wrap(<CallReviewPanel callId={`rc${score}`} />);
+      expect(screen.getByTestId("review-chance-badge")).toHaveStyle({
+        backgroundColor: themes.light.color[fill],
+      });
+    },
+  );
+
+  it.each([
+    ["positive", "successFill"],
+    ["negative", "dangerFill"],
+  ] as const)("mood %s uses %s (D-156)", async (sentiment, fill) => {
+    withReview(`rm-${sentiment}`, review(60, { sentiment }));
+    await wrap(<CallReviewPanel callId={`rm-${sentiment}`} />);
+    expect(screen.getByTestId("review-mood")).toHaveStyle({
+      backgroundColor: themes.light.color[fill],
+    });
+  });
+
+  it("risk callout: cautionFill with a 4 px cautionBorder start stripe (D-156)", async () => {
+    withReview("rrc", review(40, { risks: [{ reason: "No budget yet", quote: "" }] }));
+    await wrap(<CallReviewPanel callId="rrc" />);
+    expect(screen.getByTestId("review-risks")).toHaveStyle({
+      backgroundColor: themes.light.color.cautionFill,
+      borderStartColor: themes.light.color.cautionBorder,
+      borderStartWidth: 4,
+    });
   });
 
   it("renders in Arabic", async () => {

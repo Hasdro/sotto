@@ -3,8 +3,14 @@ import { useTheme } from "../theme.tsx";
 import { type CardKind, type Hex, radius, size, space } from "../tokens.ts";
 import { Text } from "./Text.tsx";
 
-/** Card-type tones reuse the card palettes, so "approximate" (objection amber) reads as caution. */
-export type BadgeTone = CardKind | "neutral" | "primary" | "notice";
+/** Status tones say good / caution / bad / info (D-156). */
+export type StatusTone = "success" | "caution" | "danger" | "info";
+
+/**
+ * Status tones (`success`, `caution`, `danger`, `info`) carry state; card-kind tones are only for
+ * naming a card kind (they reuse the card palettes: tinted fill, ink text, accent dot).
+ */
+export type BadgeTone = CardKind | StatusTone | "neutral" | "primary" | "notice";
 
 export type BadgeProps = {
   label: string;
@@ -30,6 +36,22 @@ export function Badge({ label, tone = "neutral", dot = false, wrap = false, test
       text: theme.color.noticeText,
       dot: theme.color.noticeBorder,
     },
+    success: {
+      fill: theme.color.successFill,
+      text: theme.color.onSuccessFill,
+      dot: theme.color.success,
+    },
+    caution: {
+      fill: theme.color.cautionFill,
+      text: theme.color.onCautionFill,
+      dot: theme.color.caution,
+    },
+    danger: {
+      fill: theme.color.dangerFill,
+      text: theme.color.onDangerFill,
+      dot: theme.color.danger,
+    },
+    info: { fill: theme.color.infoFill, text: theme.color.onInfoFill, dot: theme.color.info },
     answer: { ...pick(theme.card.answer) },
     question: { ...pick(theme.card.question) },
     signal: { ...pick(theme.card.signal) },

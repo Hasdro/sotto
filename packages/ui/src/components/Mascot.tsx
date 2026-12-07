@@ -101,17 +101,17 @@ export function Mascot({
 
   const tint: Record<MascotState, Hex> = {
     idle: color.primary,
-    listening: card.answer.accent,
-    thinking: card.question.accent,
-    suggesting: color.positive,
+    listening: color.success,
+    thinking: color.info,
+    suggesting: color.success,
     reviewing: card.signal.accent,
     offline: color.borderStrong,
   };
   const moodTint: Record<MascotMood, Hex> = {
-    excellent: color.positive,
+    excellent: color.success,
     good: color.primary,
-    mixed: card.objection.accent,
-    needsWork: card.warning.accent,
+    mixed: color.caution,
+    needsWork: color.danger,
     noResult: color.borderStrong,
   };
   const body = mood ? moodTint[mood] : tint[state];
@@ -388,7 +388,7 @@ export function Mascot({
               height: s * 0.16,
               top: s * 0.12,
               right: s * 0.12,
-              backgroundColor: color.positive,
+              backgroundColor: color.success,
             },
           ]}
         />

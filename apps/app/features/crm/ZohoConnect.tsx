@@ -44,7 +44,7 @@ export function ZohoConnect({ zoho, compact = false }: { zoho: ZohoConn; compact
           </Stack>
         ) : null}
         <Stack direction="row" gap="sm" align="center" wrap>
-          <Badge label={t("crm.connected")} tone="answer" dot />
+          <Badge label={t("crm.connected")} tone="success" dot />
           {s.connected_at ? (
             <Text variant="label" tone="muted">
               {t("crm.connectedSince", {

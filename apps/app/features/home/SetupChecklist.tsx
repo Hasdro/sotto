@@ -78,6 +78,7 @@ function Checklist({ facts, style }: { facts: SetupFacts; style?: StyleProp<View
   const { color } = useTheme();
   const { pending, total } = setupFor(facts);
   if (pending.length === 0) return null;
+  const done = total - pending.length;
   return (
     <View
       testID="home-setup"
@@ -89,13 +90,33 @@ function Checklist({ facts, style }: { facts: SetupFacts; style?: StyleProp<View
           {t("setup.title")}
         </Text>
         <Text variant="label" tone="muted">
-          {t("setup.progress", { done: total - pending.length, total })}
+          {t("setup.progress", { done, total })}
         </Text>
         <Button
           variant="ghost"
           label={th("guide.title")}
           onPress={() => router.push(facts.role === "admin" ? "/admin/setup" : "/setup")}
           testID="setup-open-guide"
+        />
+      </View>
+      {/* D-156: progress on a `border` track; `primary` while partial, `success` when complete.
+          Decorative: the "done of total" line above carries the same fact in words. */}
+      <View
+        testID="setup-progress"
+        importantForAccessibility="no-hide-descendants"
+        accessibilityElementsHidden
+        aria-hidden
+        style={[styles.track, { backgroundColor: color.border }]}
+      >
+        <View
+          testID="setup-progress-fill"
+          style={[
+            styles.fill,
+            {
+              width: `${total > 0 ? Math.round((done / total) * 100) : 0}%`,
+              backgroundColor: done >= total ? color.success : color.primary,
+            },
+          ]}
         />
       </View>
       {pending.map((step) => (
@@ -136,4 +157,6 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: "row", alignItems: "center", gap: space.sm },
   grow: { flex: 1, minWidth: 0 },
+  track: { height: 6, borderRadius: radius.pill, overflow: "hidden" },
+  fill: { height: "100%", borderRadius: radius.pill },
 });

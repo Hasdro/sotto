@@ -131,13 +131,25 @@ export function NavRow({
       onBlur={focus.onBlur}
       style={(state) => [
         styles.nav,
-        current || isHovered(state) ? { backgroundColor: color.surfaceSunken } : null,
+        // D-156: the current page is the calm signal tint with a 3 px primary start indicator.
+        current
+          ? {
+              backgroundColor: color.signalFill,
+              borderStartWidth: 3,
+              borderStartColor: color.primary,
+            }
+          : isHovered(state)
+            ? { backgroundColor: color.surfaceSunken }
+            : null,
         focus.ring,
       ]}
     >
-      {icon ? <Icon name={icon} size={18} color={color.text} /> : null}
+      {icon ? (
+        <Icon name={icon} size={18} color={current ? color.onSignalFill : color.text} />
+      ) : null}
       <Text
         variant="body"
+        color={current ? color.onSignalFill : color.text}
         weight={current ? "medium" : "regular"}
         numberOfLines={1}
         style={styles.grow}

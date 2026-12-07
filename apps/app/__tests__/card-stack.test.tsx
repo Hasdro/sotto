@@ -31,8 +31,8 @@ describe("earlier cards", () => {
         </UIProvider>
       </LocaleProvider>,
     );
-    // Dimmed by colour (muted text token, AA contrast), not by opacity (T-050).
-    expect(screen.getByText("Older.")).toHaveStyle({ color: themes.light.color.textMuted });
+    // Dimmed by colour (the card kind's muted ink, AA on its tint), not by opacity (T-050, D-156).
+    expect(screen.getByText("Older.")).toHaveStyle({ color: themes.light.card.answer.muted });
     await fireEvent(screen.getByTestId("earlier-a"), "hoverIn");
     await act(async () => {
       jest.advanceTimersByTime(300);
@@ -152,10 +152,14 @@ describe("earlier list (UX-13, UX-14)", () => {
     expect(screen.getByTestId("earlier-a")).toBeOnTheScreen();
   });
 
-  it("earlier cards use the background tone, not the white surface", async () => {
+  it("earlier cards keep their kind's tint, border and 4 px stripe, not the white surface (D-156)", async () => {
     await stack([card("b", "B."), card("a", "A.")]);
+    const c = themes.light.card.answer;
     expect(screen.getByTestId("earlier-a-card")).toHaveStyle({
-      backgroundColor: themes.light.color.background,
+      backgroundColor: c.fill,
+      borderColor: c.border,
+      borderStartColor: c.accent,
+      borderStartWidth: 4,
     });
   });
 

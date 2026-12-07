@@ -120,15 +120,16 @@ export function CallReviewPanel({
   );
 }
 
+/** D-156: outcomes use the status families, never card-kind colours. */
 const CHANCE_TONE: Record<"high" | "medium" | "low", BadgeTone> = {
-  high: "answer", // success family until Job 5 adds semantic tokens
-  medium: "objection", // caution (amber)
-  low: "warning", // danger
+  high: "success", // Likely
+  medium: "caution", // Unclear
+  low: "danger", // Unlikely
 };
 const MOOD_TONE: Record<CallReview["sentiment"], BadgeTone> = {
-  positive: "answer",
+  positive: "success",
   neutral: "neutral",
-  negative: "warning",
+  negative: "danger",
 };
 
 function Review({
@@ -146,9 +147,8 @@ function Review({
 }) {
   const { t } = useI18n();
   const rt = useReviewText();
-  const { card, color } = useTheme();
-  const tone = (v: number): Hex =>
-    v >= 7 ? card.answer.accent : v >= 4 ? card.objection.accent : card.warning.accent;
+  const { color } = useTheme();
+  const tone = (v: number): Hex => (v >= 7 ? color.success : v >= 4 ? color.caution : color.danger);
   const resultMood = moodFor(review.success, review.sentiment);
   const band = chanceBand(review.success);
   const lines = (callId ? (deviceCall(callId)?.transcript ?? []) : []).flatMap((e, i) =>
@@ -186,14 +186,14 @@ function Review({
               style={[
                 styles.risks,
                 {
-                  backgroundColor: card.objection.fill,
-                  borderStartColor: card.objection.accent,
+                  backgroundColor: color.cautionFill,
+                  borderStartColor: color.cautionBorder,
                 },
               ]}
               testID="review-risks"
             >
               <View style={styles.row}>
-                <Text variant="label" weight="semibold" color={card.objection.text}>
+                <Text variant="label" weight="semibold" color={color.text}>
                   {rt("rv.risks")}
                 </Text>
                 <View style={[styles.tag, { borderColor: color.border }]}>
@@ -204,8 +204,8 @@ function Review({
               </View>
               {shownRisks.map((r) => (
                 <View key={r.reason} style={styles.point}>
-                  <View style={[styles.dot, { backgroundColor: card.warning.accent }]} />
-                  <Text variant="label" style={styles.flex} color={card.objection.text}>
+                  <View style={[styles.dot, { backgroundColor: color.caution }]} />
+                  <Text variant="label" style={styles.flex} color={color.text}>
                     {riskText(r)}
                   </Text>
                 </View>
@@ -231,7 +231,12 @@ function Review({
                 n: review.success,
               })}
             >
-              <Badge tone={CHANCE_TONE[band]} dot label={rt(`rv.chance.${band}`)} />
+              <Badge
+                tone={CHANCE_TONE[band]}
+                dot
+                label={rt(`rv.chance.${band}`)}
+                testID="review-chance-badge"
+              />
             </View>
             <Text
               variant="label"
@@ -276,7 +281,7 @@ function Review({
             <View style={styles.gap} testID="review-risks-rest">
               {moreRisks.map((r) => (
                 <View key={r.reason} style={styles.point}>
-                  <View style={[styles.dot, { backgroundColor: card.warning.accent }]} />
+                  <View style={[styles.dot, { backgroundColor: color.caution }]} />
                   <Text variant="label" style={styles.flex}>
                     {riskText(r)}
                   </Text>
@@ -327,16 +332,8 @@ function Review({
             </View>
           ) : null}
           <View style={styles.lists}>
-            <Points
-              title={t("review.strengths")}
-              items={review.strengths}
-              dot={card.answer.accent}
-            />
-            <Points
-              title={t("review.improve")}
-              items={review.improve}
-              dot={card.objection.accent}
-            />
+            <Points title={t("review.strengths")} items={review.strengths} dot={color.success} />
+            <Points title={t("review.improve")} items={review.improve} dot={color.caution} />
           </View>
           <Text variant="label" tone="muted">
             {t("review.disclaimer")}

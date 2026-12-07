@@ -42,11 +42,21 @@ export function ChatBubble({
       style={[
         styles.bubble,
         mine
-          ? [styles.mine, { backgroundColor: color.primary }]
-          : [styles.theirs, { backgroundColor: color.bubble }],
+          ? [styles.mine, { backgroundColor: color.signalFill }]
+          : [
+              styles.theirs,
+              {
+                // D-156: assistant replies sit on the raised surface (white in light, one step up
+                // in dark) with a hairline, so they never compete with the live suggestion card;
+                // the user's own lines take the calm signal tint.
+                backgroundColor: color.surfaceRaised,
+                borderColor: color.border,
+                borderWidth: 1,
+              },
+            ],
       ]}
     >
-      <Text variant="secondary" tone={mine ? "onPrimary" : "default"}>
+      <Text variant="secondary" color={mine ? color.onSignalFill : color.text}>
         {children}
       </Text>
       {actions ? <View style={styles.actions}>{actions}</View> : null}

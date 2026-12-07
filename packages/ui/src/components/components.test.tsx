@@ -92,6 +92,25 @@ describe("Badge", () => {
     expect(screen.getByText("Live AI")).toBeOnTheScreen();
     expect(screen.getByTestId("b")).toHaveStyle({ backgroundColor: themes.dark.card.answer.fill });
   });
+
+  it.each(["success", "caution", "danger", "info"] as const)(
+    "status tone %s uses its own fill and on-fill text in light and dark (D-156)",
+    async (tone) => {
+      for (const scheme of ["light", "dark"] as const) {
+        const view = await render(
+          <UIProvider scheme={scheme}>
+            <Badge label={`s-${tone}`} tone={tone} dot testID="b" />
+          </UIProvider>,
+        );
+        const c = themes[scheme].color;
+        const fill = c[`${tone}Fill`];
+        const on = c[`on${tone.charAt(0).toUpperCase()}${tone.slice(1)}Fill` as keyof typeof c];
+        expect(screen.getByTestId("b")).toHaveStyle({ backgroundColor: fill });
+        expect(screen.getByText(`s-${tone}`)).toHaveStyle({ color: on });
+        await view.unmount();
+      }
+    },
+  );
 });
 
 describe("TranscriptLine", () => {

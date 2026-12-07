@@ -27,6 +27,9 @@ export type TextTone =
   | "onDanger"
   | "positive"
   | "negative"
+  | "success"
+  | "caution"
+  | "info"
   | "notice"
   | "onInverse";
 
@@ -41,6 +44,9 @@ const toneColor = (theme: Theme, tone: TextTone): Hex => {
     onDanger: c.onDanger,
     positive: c.positive,
     negative: c.negative,
+    success: c.success,
+    caution: c.caution,
+    info: c.info,
     notice: c.noticeText,
     onInverse: c.onInverseSurface,
   };
