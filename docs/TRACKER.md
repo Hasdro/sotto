@@ -416,6 +416,7 @@ Things only the owner can do, so the agent never waits silently.
 
 - 2026-12-04 — Client UX round 2 implemented on `ux/round2` (UX2-01…17, D-142–D-144), PR to `main` opened; nothing deployed or published.
 - 2026-12-05 — `ws` override fixed the dependency audit (also failing on `main`); PR #6 merged to `main` (`49ac75c`) on the owner's go. 0.7.2 bumped, built (DMG + EXE) and installed on the Mac; `launch.mac.mjs` PASS. On the owner's go: DB backup, `deploy/push.sh`, `publish-landing.sh --apply` (`downloads.json` 0.7.2, SHA-256 match), GitHub Release `v0.7.2`.
+- 2026-12-07 — Flaky `test_the_next_call_uses_the_managers_own_answers` fixed (test only, `claude/quirky-bun-687130`, PR to `main`): the start-up warm-up thread could finish last, so the test read a runtime built before the POST; it now asks in a real call and checks the card (50/50 runs). Follow-up, not fixed: `--fake` swaps only the `suggest` model, so with a Groq key set `call_state` still calls Groq.
 
 - 2026-12-04 — Client UX round 2 spec: verified the owner's six requests in code and the installed 0.7.1 app (mini window root cause: crash-recovery state taken by the mini window; Context panel opens on the opposite side; Admin tour reopens on every tab because the screen boundary is keyed on the path). Wrote the audit, implementation prompt, tracker and verifier. No app code changed.
 
