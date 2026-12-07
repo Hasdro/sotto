@@ -57,7 +57,7 @@
       filtered.push({ ...c, agents });
     }
     if (countEl) {
-      countEl.textContent = `${shown} of ${total} ${total === 1 ? "agent" : "agents"} in ${filtered.length} of ${companies.length} ${companies.length === 1 ? "company" : "companies"}`;
+      countEl.textContent = `${shown} of ${total} ${plural(total, "agent")} in ${filtered.length} of ${companies.length} ${plural(companies.length, "company", "companies")}`;
     }
     if (!filtered.length) {
       listEl.appendChild(h("p", { class: "ss-muted" }, "No matching companies or agents."));
@@ -99,7 +99,7 @@
       const data = await api("/api/owner/memory");
       companies = Array.isArray(data.companies) ? data.companies : [];
       if (statusEl) {
-        statusEl.textContent = `Showing ${companies.length} ${companies.length === 1 ? "company" : "companies"} (read-only).`;
+        statusEl.textContent = `Showing ${companies.length} ${plural(companies.length, "company", "companies")} (read-only).`;
       }
       render();
     } catch (err) {

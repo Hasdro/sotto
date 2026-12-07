@@ -1,5 +1,5 @@
 // Owner console, platform views (T-079): providers and keys, model routing, prompt studio,
-// health board, Zoho clients and the sign-up queue. Uses $, h, api and toast from shared.js and table, fmtDate and
+// health board, Zoho clients and the sign-up queue. Uses $, h, api and toast from shared.js and table and
 // fmtWhen from owner.js (both loaded first). Plain JS, strict CSP: no inline code.
 
 const btn = (label, onclick, cls = "ghost", extra = {}) =>
@@ -89,7 +89,7 @@ function renderProviders(data) {
         h(
           "td",
           {},
-          p.key_set ? status(true, `Saved ${fmtDate(p.updated_at)}`) : h("span", {}, "Not set"),
+          p.key_set ? status(true, `Saved ${fmtTime(p.updated_at)}`) : h("span", {}, "Not set"),
           p.retiring
             ? h(
                 "small",
@@ -225,13 +225,13 @@ async function loadRouting() {
 }
 function benchText(b) {
   if (!b) return "Never benchmarked — R1 not verified";
-  return `${b.ok ? "Meets R1" : "Misses R1"} · p50 ${b.p50_ms ?? "—"} · p95 ${b.p95_ms ?? "—"} ms · ${fmtDate(b.at)}`;
+  return `${b.ok ? "Meets R1" : "Misses R1"} · p50 ${b.p50_ms ?? "—"} · p95 ${b.p95_ms ?? "—"} ms · ${fmtTime(b.at)}`;
 }
 function keySourceBadge(ks) {
   if (!ks) return null;
   if (ks.source === "missing")
     return h("span", { class: "status bad" }, ks.label || "No key — will fail");
-  const when = ks.updated_at ? ` · saved ${fmtDate(ks.updated_at)}` : "";
+  const when = ks.updated_at ? ` · saved ${fmtTime(ks.updated_at)}` : "";
   return h("span", { class: "status ok" }, `${ks.label}${when}`);
 }
 function renderRouting(data) {
@@ -251,7 +251,7 @@ function renderRouting(data) {
                 h(
                   "span",
                   { class: "status warn" },
-                  `${unbenchmarked.length} live stage(s) have never been benchmarked against R1 (1,500 ms)`,
+                  `${unbenchmarked.length} live ${plural(unbenchmarked.length, "stage")} ${plural(unbenchmarked.length, "has", "have")} never been benchmarked against R1 (1,500 ms)`,
                 ),
                 h(
                   "span",
@@ -909,7 +909,7 @@ async function loadHealth() {
 function renderHealth(data) {
   const r = data.rule;
   $("#healthRule").textContent =
-    `Auto-demotion: ${r.threshold} failures from at least ${r.min_companies} companies within ${r.window_min} min demote a vendor for ${r.demote_min} min. Manual demotion lasts ${r.manual_demote_min || 30} min.`;
+    `Auto-demotion: ${r.threshold} ${plural(r.threshold, "failure")} from at least ${r.min_companies} ${plural(r.min_companies, "company", "companies")} within ${r.window_min} min demote a vendor for ${r.demote_min} min. Manual demotion lasts ${r.manual_demote_min || 30} min.`;
   $("#health tbody").replaceChildren(
     ...data.providers.map((p) =>
       h(
@@ -920,10 +920,7 @@ function renderHealth(data) {
           "td",
           {},
           p.demoted
-            ? status(
-                false,
-                `Demoted until ${new Date(p.until).toLocaleTimeString()}${p.manual ? " (by you)" : ""}`,
-              )
+            ? status(false, `Demoted until ${fmtTime(p.until)}${p.manual ? " (by you)" : ""}`)
             : status(true, "Primary as set"),
           p.reason && p.demoted ? h("small", { class: "kill-note" }, ` ${p.reason}`) : null,
         ),
@@ -1003,7 +1000,7 @@ const emptyWithAction = (text, actionLabel, focusId) =>
   );
 function renderZohoClients(z) {
   $("#zohoMain").textContent = z.platform.configured
-    ? `Client ID ends ${z.platform.client_id_ends ?? "…"} · main data centre ${z.platform.dc ?? "—"} · saved ${fmtDate(z.platform.updated_at)}`
+    ? `Client ID ends ${z.platform.client_id_ends ?? "…"} · main data centre ${z.platform.dc ?? "—"} · saved ${fmtTime(z.platform.updated_at)}`
     : "No main client yet (Account › Zoho OAuth client).";
   $("#dcList").replaceChildren(
     z.dc_clients.length
@@ -1012,7 +1009,7 @@ function renderZohoClients(z) {
           z.dc_clients.map((c) => [
             c.dc,
             `ends ${c.client_id_ends}`,
-            fmtDate(c.updated_at),
+            fmtTime(c.updated_at),
             btn(
               "Remove",
               async () => {
@@ -1049,7 +1046,7 @@ function renderZohoClients(z) {
             o.company,
             o.dc,
             `ends ${o.client_id_ends}`,
-            fmtDate(o.updated_at),
+            fmtTime(o.updated_at),
             btn(
               "Remove",
               async () => {
@@ -1142,7 +1139,7 @@ async function loadSignups() {
     ? ""
     : "Make a webhook secret first: without one the webhook refuses every sign-up.";
   $("#hookState").textContent = data.secret_set_at
-    ? `Secret set ${fmtDate(data.secret_set_at)}. It is shown only once; make a new one if it is lost.`
+    ? `Secret set ${fmtTime(data.secret_set_at)}. It is shown only once; make a new one if it is lost.`
     : "No secret yet: the webhook refuses every sign-up until you make one.";
   const refEl = $("#hookRefused");
   if (refEl) {
@@ -1168,7 +1165,7 @@ async function loadSignups() {
               s.status === "trial" || s.status === "active"
                 ? status(
                     true,
-                    s.status === "trial" ? `Trial to ${fmtDate(s.trial_ends_at)}` : "Active",
+                    s.status === "trial" ? `Trial to ${fmtTime(s.trial_ends_at)}` : "Active",
                   )
                 : status(false, s.status === "deleted" ? "Deleted" : "Suspended"),
             ),

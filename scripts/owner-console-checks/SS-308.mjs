@@ -235,9 +235,7 @@ export async function run({ ctx, page, assert }) {
   });
   assert(before, "explanation comes before the button");
   assert(
-    /^Create 4 missing field\(s\) on Deals/.test(
-      await page.locator("#agn button.primary").innerText(),
-    ),
+    /^Create 4 missing fields on Deals/.test(await page.locator("#agn button.primary").innerText()),
     "button still names the count",
   );
 

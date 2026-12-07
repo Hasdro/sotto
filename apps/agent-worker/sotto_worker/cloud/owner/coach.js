@@ -10,7 +10,6 @@
     cap_reached: "cap reached — coach paused until next month",
   };
   const statusText = (reason) => STATUS_TEXT[reason] || String(reason || "");
-  const plural = (n, one, many) => (n === 1 ? one : many);
 
   async function coachRequest(path, opts = {}) {
     const res = await fetch(path, {
