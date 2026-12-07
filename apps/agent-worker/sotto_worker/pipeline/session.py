@@ -51,6 +51,10 @@ LATE_ANSWER_UNTIL_MS = 5000  # an answer by then replaces the holding line; othe
 ANSWER_HARD_LIMIT_MS = 8000  # a streaming answer is closed by then, whatever the provider does
 CONTEXT_WINDOW_MS = 60_000
 RECENT_CARDS_WINDOW = 3
+# A short customer statement this close before a customer sentence is sent to the AI prompt and
+# manager escalations, while playbook matching stays on the current sentence alone (RED-01, D-148).
+LEAD_IN_GAP_MS = 4000
+LEAD_IN_MAX_CHARS = 300
 SUGGEST_VERDICT_KEYS = ("skip", "say", "tip", "warning", "no_safe_answer")
 LANGUAGE_NAME = {"en": "English", "ar": "Arabic"}
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -251,6 +255,7 @@ class _PendingTurnHandle:
 class _Turn:
     turn_id: str
     event: TranscriptEvent
+    prompt_text: str
     kind: TurnKind
     t0_ms: int
     stt_final_ms: int
@@ -444,6 +449,7 @@ class CallSession:
             return None  # the agent's own voice coming back on the SIP leg (R4, F-18)
         if event.speaker == "agent" and not self.company.agent_context:
             return None
+        previous = self._events[-1] if self._events else None
         self._events.append(event)
         if len(self._events) > 500:
             del self._events[:-500]
@@ -484,9 +490,20 @@ class CallSession:
         ):
             prev.aborted = True
             prev.task.cancel()
+        lead_in = (
+            previous.text.strip()
+            if previous is not None
+            and previous.speaker == "customer"
+            and event.speaker == "customer"
+            and (classify(previous) or "statement") == "statement"
+            and len(previous.text) <= LEAD_IN_MAX_CHARS
+            and event.start_ms - previous.end_ms <= LEAD_IN_GAP_MS
+            else ""
+        )
         turn = _Turn(
             turn_id=self.new_id(),
             event=event,
+            prompt_text=(f"{lead_in} {event.text.strip()}" if lead_in else event.text),
             kind=kind,
             t0_ms=t0_ms,
             stt_final_ms=max(now_ms - t0_ms, 0),
@@ -716,7 +733,7 @@ class CallSession:
         await writer.delta(text, done=True)
 
     async def _escalate(self, turn: _Turn) -> None:
-        key = question_hash(turn.event.text)
+        key = question_hash(turn.prompt_text)
         if key in self._escalated:
             return
         self._escalated.add(key)
@@ -724,7 +741,7 @@ class CallSession:
             Escalation(
                 call_id=self.call_id,
                 company_id=self.company.company_id,
-                question=turn.event.text,
+                question=turn.prompt_text,
                 question_hash=key,
                 language=turn.language,
                 transcript_excerpt=self._context(turn.event.end_ms),
@@ -808,7 +825,7 @@ class CallSession:
             "call.recent_cards": _clean(self._recent_cards_text()),
             "transcript.last_60s": _clean(self._context(turn.event.end_ms)),
             "turn.kind": turn.kind,
-            "turn.text": _clean(turn.event.text),
+            "turn.text": _clean(turn.prompt_text),
             "card.language": LANGUAGE_NAME.get(turn.language, turn.language),
         }
         ctx = PromptContext(company_id=self.company.company_id)

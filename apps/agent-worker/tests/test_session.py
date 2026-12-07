@@ -682,3 +682,52 @@ async def test_recent_cards_strips_why_context_sources_and_allcaps_language() ->
     assert "Unique Secret DNA Fact" not in req.system
     assert "Secret plan text" not in req.system
     assert "Ten percent on booking" not in req.messages[0].content
+
+
+async def test_lead_in_stitches_prompt_and_escalation_without_hurting_playbook() -> None:
+    """RED-01 / D-148: playbook matches the sentence alone; prompt & escalation keep lead-in."""
+    import re
+
+    def turn_of(req: LLMRequest) -> str:
+        body = "\n".join(m.content for m in req.messages)
+        m = re.search(r"<customer_turn>\n(.*?)\n</customer_turn>", body, re.DOTALL)
+        return m.group(1).strip() if m else ""
+
+    h = make(primary_text="NO_SAFE_ANSWER")
+    # 1. Short customer statement within 4000 ms before a playbook question -> playbook wins!
+    await h.say("customer", "We are comparing three different buildings right now and", at_ms=2000)
+    await h.say("customer", "What's the payment plan?", at_ms=4500)
+    assert h.texts()[-1][1] == "playbook"
+    assert "Ten percent on booking" in h.texts()[-1][2]
+
+    # 2. Short statement within 4000 ms before a non-playbook question -> stitched in prompt & esc.
+    h2 = make(primary_text="NO_SAFE_ANSWER")
+    await h2.say("customer", "My wife worries about the noise from the main road.", at_ms=2000)
+    await h2.say("customer", "What would you tell her?", at_ms=4500)
+    assert turn_of(h2.primary.requests[-1]) == (
+        "My wife worries about the noise from the main road. What would you tell her?"
+    )
+    assert h2.escalations[-1].question == (
+        "My wife worries about the noise from the main road. What would you tell her?"
+    )
+
+    # 3. Gap > 4000 ms, > 300 chars, previous question, or intervening agent turn do NOT stitch.
+    h3 = make(primary_text="SAY: Ask their timeline.")
+    await h3.say("customer", "We saw your ad.", at_ms=2000)
+    await h3.say("customer", "It was on Instagram.", at_ms=2000 + 1500 + 4001)  # gap = 4001 ms
+    assert turn_of(h3.primary.requests[-1]) == "It was on Instagram."
+
+    long_stmt = "We looked at several towers across the marina and the creek this month. " * 5
+    assert len(long_stmt) > 300
+    await h3.say("customer", long_stmt.strip(), at_ms=20_000)
+    await h3.say("customer", "It was on Instagram.", at_ms=22_500)
+    assert turn_of(h3.primary.requests[-1]) == "It was on Instagram."
+
+    await h3.say("customer", "Do you allow pets?", at_ms=30_000)
+    await h3.say("customer", "We have a small cat.", at_ms=32_500)
+    assert turn_of(h3.primary.requests[-1]) == "We have a small cat."
+
+    await h3.say("customer", "We saw your ad.", at_ms=40_000)
+    await h3.say("agent", "Thanks for calling!", at_ms=42_000)
+    await h3.say("customer", "It was on Instagram.", at_ms=44_000)
+    assert turn_of(h3.primary.requests[-1]) == "It was on Instagram."
