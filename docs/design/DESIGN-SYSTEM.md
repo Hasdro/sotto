@@ -198,6 +198,14 @@ Canvas background. ≥ 900 px: 248 px sidebar (nav rows, wordmark top, account/p
 ### 5.5 Owner console (HTML, `cloud/owner/`)
 `<link>` `tokens.css` + `components.css` (serve them from the server, or copy at build). `.ss-shell` with `.ss-rail` or `.ss-sidebar`, `.ss-page--wide`, `.ss-page-title`, `.ss-table`, `.ss-stat` rows for platform numbers, `.ss-badge` plan states, `dialog.ss-sheet.ss-glass` for edits, `.ss-toast.ss-glass` confirmations. `data-theme` on `<html>` for a manual theme switch.
 
+Shared behaviour since the owner-console round (ADM, Dec 2026; one shared file each under `cloud/owner/`, reused, never copied):
+- **Saving:** each editable section has one Save bar (`savebar.js`): a change count, Reset, and "Save changes", enabled only when something changed. No per-row Save. A control that applies at once says "Changes save automatically".
+- **Destructive actions:** one confirm dialog (`confirm.js`, `confirmAction()`) that names the target and what it affects; an irreversible delete asks for the typed name.
+- **Long lists:** the searchable selector (`selector.js`); a native `<select>` only for short fixed lists.
+- **Addresses:** a console view keeps its address as `#v-<view>`, and a reload or shared link opens that view; company sections use `#sec-*`.
+- **Loading:** a view shows a skeleton while it loads, and an error line with Retry if the load fails.
+- **Standalone pages** (setup, logs, local models, memory, voice coach) share one page shell (`shell.js`), and every page has the same Report-an-issue dialog (`report-issue.js`).
+
 ### 5.6 Zoho connect pages (HTML from `cloud/zoho/routes.py`)
 A single centred `.ss-card` (max 480) on the canvas: wordmark, `.ss-page-title` at 24 px, one-line lead, Zoho brand tile, data-centre `.ss-select`, one `.ss-btn--primary`; success/failure as `.ss-status--positive/danger` + plain text; disconnect as `.ss-btn--danger` behind a confirm.
 
