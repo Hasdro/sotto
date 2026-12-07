@@ -11,6 +11,16 @@
 <link rel="stylesheet" href="/owner/components.css">
 <link rel="stylesheet" href="/owner/owner.css">
 <script type="module" src="/owner/shared.js"></script>
+<script src="/owner/format.js" defer></script>
+<script src="/owner/confirm.js" defer></script>
+<script src="/owner/selector.js" defer></script>
+<script src="/owner/savebar.js" defer></script>
+<script src="/owner/validate.js" defer></script>
+<script src="/owner/report-issue.js" defer></script>
+<script src="/owner/datacentres.js" defer></script>
+<script src="/owner/audit-view.js" defer></script>
+<script src="/owner/plans.js" defer></script>
+<script src="/owner/labels.js" defer></script>
 <script src="/owner/owner.js" defer></script>
 <script src="/owner/platform.js" defer></script>
 </head>
@@ -58,6 +68,7 @@
       <a class="ghost" href="/owner/local-models.html">Local models</a>
       <a class="ghost" href="/owner/memory">Style memory</a>
       <a class="ghost" href="/owner/coach.html">Voice coach</a>
+      <a class="ghost" href="/owner/glossary.html">Glossary</a>
       <button type="button" id="tourBtn" class="ghost">Take the tour</button>
       <button type="button" id="logout" class="ghost">Sign out</button>
     </div>
@@ -70,7 +81,9 @@
       <div class="kpis" id="kpis"></div>
       <p id="kpiStamp" class="note kpi-stamp"></p>
       <div class="grid2">
-        <div class="panel"><h2>Calls per day <small>last 30 days</small></h2><div id="chart" class="chart"></div></div>
+        <div class="panel"><h2>Calls per day <small>last 30 days</small></h2><div id="chart" class="chart"></div>
+          <button type="button" id="chartToggle" class="ghost" aria-expanded="false" aria-controls="chartTable">Show data table</button>
+          <div id="chartTable" class="table-wrap" hidden></div></div>
         <div class="panel"><h2>Companies by status</h2><div id="statusBars" class="bars"></div>
           <h2 class="mt">Devices by platform</h2><div id="platformBars" class="bars"></div></div>
       </div>
@@ -105,6 +118,7 @@
       </div>
       <div class="panel">
         <h2>Entitlements <small>pick one company to toggle its features; new companies get every feature</small></h2>
+        <p id="entitlementNote" class="note">Changes save automatically: each tick or untick applies to the chosen company straight away.</p>
         <div class="toolbar">
           <label for="matrixCompany">Company</label><select id="matrixCompany"></select>
           <label class="ss-search search-pill"><input id="matrixSearch" type="search" placeholder="Filter features" aria-label="Filter features"></label>
@@ -119,7 +133,7 @@
       <section class="table-wrap" tabindex="0" aria-label="Providers table"><table id="providers">
         <thead><tr><th scope="col">Provider</th><th scope="col">Key</th><th scope="col">Last test</th><th scope="col">New key</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
         <tbody></tbody></table></section></div>
-      <div class="panel"><h2>Bring your own <small>companies that may use their own keys, models and prompts (default off)</small></h2><div id="byoList"></div></div>
+      <div class="panel"><h2>Bring your own <small>companies that may use their own keys, models and prompts (off for new companies; on only where switched on here)</small></h2><div id="byoList"></div></div>
     </section>
 
     <section id="v-routing" class="view" hidden>
@@ -135,7 +149,7 @@
       <header class="page-head"><h1 class="ss-page-title">Routing job</h1><p class="ss-lead ss-muted">Weekly: benchmarks candidate models per live stage on the golden calls, stages the fastest one that meets R1 as a canary on AGN's demo org, then promotes it to everyone or rolls it back on a worse p95 or quality (D-067).</p></header>
       <div class="panel" id="routingJobState" aria-live="polite"></div>
       <div class="panel"><h2>Settings <small>benchmark job budget only — separate from per-company AI spend caps in Spend</small></h2>
-        <label for="routingCap">Weekly benchmark budget cap (US dollars/month), <code>routing.monthly_cap_usd</code></label><input id="routingCap" type="number" min="1" step="1" inputmode="decimal" placeholder="Not set">
+        <label for="routingCap">Weekly benchmark budget cap (US dollars/month) <span class="raw-key">routing.monthly_cap_usd</span></label><input id="routingCap" type="number" min="1" step="1" inputmode="decimal" placeholder="Not set">
         <label for="routingDemo">Demo org for canaries</label><select id="routingDemo"></select>
         <p><button type="button" class="primary" id="routingJobSave">Save</button> <button type="button" class="ghost" id="routingCapClear">Clear cap</button> <button type="button" class="ghost" id="routingToSpend">Company spend caps</button></p>
       </div>
@@ -147,11 +161,13 @@
 
     <section id="v-spend" class="view" hidden>
       <header class="page-head"><h1 class="ss-page-title">Spend</h1><p class="ss-lead ss-muted">Estimated AI and speech-to-text spend on AGN's keys this month, from the calls each company's apps report and the seed price table (D-060, D-061).</p></header>
-      <div class="panel" id="spendPolicy"><p class="note">At 80% an alert is sent (calls continue). At 100% AGN platform keys are withheld until you raise the cap or the month ends (BYO keys are unaffected).</p></div>
+      <div class="panel" id="spendPolicy"><p class="note">At 80% an alert is sent (calls continue). At 100% AGN platform keys are withheld until you raise the cap or the month ends (BYO keys are unaffected).</p>
+        <p class="note" id="spendScope"></p>
+        <p class="note" id="spendCapNote"></p></div>
       <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Spend table"><table id="spend">
-        <thead><tr><th scope="col">Company</th><th scope="col">This month (estimate)</th><th scope="col">Cap</th><th scope="col">State</th><th scope="col">New cap (USD)</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody></tbody></table></section></div>
+        <thead><tr><th scope="col">Company</th><th scope="col">This month (estimate) <small>Platform keys only</small></th><th scope="col">Company monthly spend cap</th><th scope="col">State</th><th scope="col">New cap (USD)</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody></tbody><tfoot></tfoot></table></section></div>
       <p class="ss-muted" id="spendNote"></p>
     </section>
 
@@ -162,13 +178,14 @@
         <span id="promptActiveBadge" class="status ok">Default (seed)</span>
         <span class="spacer"></span>
       </div>
+      <p id="promptAbout" class="note"></p>
       <form id="promptForm" class="panel">
         <h2>Editor</h2>
         <p id="promptVars" class="note"></p>
         <p id="promptPlatVars" class="note"></p>
         <label for="promptScope">Level</label>
         <select id="promptScope"><option value="platform">Platform (every company)</option><option value="company">One company</option></select>
-        <label for="promptCompany">Company</label><select id="promptCompany"></select>
+        <label for="promptCompany">Company</label><div id="promptCompanyHost"></div>
         <div id="promptCompanyModeWrap" hidden>
           <label for="promptCompanyMode">Company mode</label>
           <div class="row">
@@ -241,12 +258,12 @@
     </section>
 
     <section id="v-zoho" class="view" hidden>
-      <header class="page-head"><h1 class="ss-page-title">Zoho clients</h1><p class="ss-lead ss-muted">One AGN client for every company (D-064). With multi-DC on in the Zoho API console the client ID stays the same and each data centre has its own secret. The server picks by the data centre Zoho reports.</p></header>
+      <header class="page-head"><h1 class="ss-page-title">Zoho clients</h1><p class="ss-lead ss-muted">One AGN client for every company. Multi-DC means the same client ID works in every Zoho data centre (region), each with its own secret; the server picks the secret by the region Zoho reports for the company.</p></header>
       <div class="panel"><h2>Main client <small>set in Account</small></h2><p id="zohoMain" class="note">Loading…</p></div>
       <form id="dcForm" class="panel narrow">
         <h2>Data-centre secret</h2>
         <label for="dcDc">Data centre</label>
-        <select id="dcDc"><option value="eu">zoho.eu</option><option value="in">zoho.in</option><option value="au">zoho.com.au</option><option value="jp">zoho.jp</option><option value="ca">zohocloud.ca</option><option value="cn">zoho.com.cn</option><option value="sa">zoho.sa</option><option value="uk">zoho.uk</option><option value="us">zoho.com (US)</option></select>
+        <select id="dcDc" data-dc-picker></select>
         <label for="dcId">Client ID</label><input id="dcId" autocomplete="off" spellcheck="false" required>
         <label for="dcSecret">Client secret</label><input id="dcSecret" type="password" autocomplete="off" required>
         <button type="submit" class="primary">Save</button>
@@ -255,9 +272,9 @@
       <div class="panel"><h2>Per data centre</h2><div id="dcList"></div></div>
       <form id="ovrForm" class="panel narrow">
         <h2>Company override <small>only for a company that must use its own Zoho app</small></h2>
-        <label for="ovrCompany">Company</label><select id="ovrCompany"></select>
+        <label for="ovrCompany">Company</label><div id="ovrCompanyHost"></div>
         <label for="ovrDc">Data centre</label>
-        <select id="ovrDc"><option value="us">zoho.com (US)</option><option value="eu">zoho.eu</option><option value="in">zoho.in</option><option value="au">zoho.com.au</option><option value="jp">zoho.jp</option><option value="ca">zohocloud.ca</option><option value="cn">zoho.com.cn</option><option value="sa">zoho.sa</option><option value="uk">zoho.uk</option></select>
+        <select id="ovrDc" data-dc-picker></select>
         <label for="ovrId">Client ID</label><input id="ovrId" autocomplete="off" spellcheck="false" required>
         <label for="ovrSecret">Client secret</label><input id="ovrSecret" type="password" autocomplete="off" required>
         <button type="submit" class="primary">Save override</button>
@@ -267,7 +284,7 @@
     </section>
 
     <section id="v-signups" class="view" hidden>
-      <header class="page-head"><h1 class="ss-page-title">Sign-up queue</h1><p class="ss-lead ss-muted">Companies created by the Zoho Forms sign-up (D-068): a 14-day trial and an invite to the first admin. Calls use AGN's providers once you approve the company.</p></header>
+      <header class="page-head"><h1 class="ss-page-title">Sign-up queue</h1><p class="ss-lead ss-muted">Companies created by the Zoho Forms sign-up: a 14-day trial and an invite to the first admin. Calls use AGN's providers once you approve the company.</p></header>
       <div class="panel"><h2>Webhook secret</h2><p id="hookState" class="note">Loading…</p>
         <p id="hookRefused" class="note" hidden></p>
         <ol class="note">
@@ -275,7 +292,17 @@
           <li>Send JSON fields <code>company</code>, <code>name</code>, <code>email</code>, <code>phone</code>.</li>
           <li>Add custom header <code>X-AGN-Signup-Secret</code> with the secret generated below.</li>
         </ol>
-        <div class="row"><button type="button" id="hookRotate" class="primary">New secret</button> <button type="button" id="hookTest" class="ghost">Send test sign-up</button></div></div>
+        <section id="hookSecretArea" class="hook-secret" aria-labelledby="hookSecretTitle" hidden>
+          <h3 id="hookSecretTitle">New webhook secret</h3>
+          <p class="note">Shown once. Copy all three into Zoho Forms now; the old secret has stopped working.</p>
+          <dl>
+            <dt>POST URL</dt><dd><code id="hookSecretUrl"></code><button type="button" id="hookCopyUrl">Copy URL</button></dd>
+            <dt>Header name</dt><dd><code id="hookSecretHeader"></code><button type="button" id="hookCopyHeader">Copy name</button></dd>
+            <dt>Header value</dt><dd><code id="hookSecretValue"></code><button type="button" id="hookCopyValue">Copy value</button></dd>
+          </dl>
+          <div class="row"><button type="button" id="hookSecretDone" class="primary">I have copied it</button></div>
+        </section>
+        <div class="row"><button type="button" id="hookRotate">New secret</button> <button type="button" id="hookTest" class="ghost" disabled>Send test sign-up</button></div></div>
       <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Sign-ups table"><table id="signups">
         <thead><tr><th scope="col">When</th><th scope="col">Company</th><th scope="col">Admin</th><th scope="col">Status</th><th scope="col">Invite</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
@@ -303,8 +330,8 @@
       <div class="toolbar">
         <label class="ss-search search-pill"><input id="auditSearch" type="search" placeholder="Search actor, action, detail" aria-label="Search audit log"></label>
         <select id="auditCompany" aria-label="Filter by company"><option value="">All companies</option></select>
-        <input id="auditAction" type="text" placeholder="Action prefix (e.g. owner.)" aria-label="Filter by action">
-        <label><input id="auditHideNoise" type="checkbox" checked> Hide key delivery &amp; Zoho reads</label>
+        <select id="auditAction" aria-label="Filter by action"><option value="">All actions</option></select>
+        <label><input id="auditHideNoise" type="checkbox" checked> <span id="auditHideLabel">Hide key deliveries &amp; Zoho reads (keys.delivered, zoho.read, zoho.read.*)</span></label>
       </div>
       <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Audit log table"><table id="audit">
@@ -313,9 +340,10 @@
     </section>
 
     <section id="v-account" class="view" hidden>
-      <header class="page-head"><h1 class="ss-page-title">Account</h1><p class="ss-lead ss-muted">Your password and the platform defaults for Zoho and email.</p></header>
+      <header class="page-head"><h1 class="ss-page-title">Account</h1><p class="ss-lead ss-muted">Four separate vaults: your password, the platform Zoho client, the platform email (SMTP) mailbox and the GitHub issues connection.</p></header>
       <form id="pwForm" class="panel narrow">
         <h2>Change your password</h2>
+        <p class="note vault-info">Saves: a new password for your owner sign-in. Other devices stay signed in until you sign out.</p>
         <label for="pwCur">Current password</label><input id="pwCur" type="password" autocomplete="current-password" required>
         <label for="pwNew">New password (10+ characters)</label><input id="pwNew" type="password" autocomplete="new-password" minlength="10" required>
         <button type="submit" class="primary">Change password</button>
@@ -323,44 +351,41 @@
       </form>
       <form id="zohoForm" class="panel narrow">
         <h2>Zoho OAuth client <small>the platform default; an organisation may add its own</small></h2>
+        <p class="note vault-info">Saves: the client ID, client secret and data centre (write-only). Removing it: companies without their own Zoho client must reconnect once a new one is saved.</p>
         <p id="zohoState" class="note">Loading…</p>
-        <label for="zohoId">Client ID</label><input id="zohoId" autocomplete="off" spellcheck="false" required>
-        <label for="zohoSecret">Client secret</label><input id="zohoSecret" type="password" autocomplete="off" required>
+        <label for="zohoId">Client ID <span id="zohoIdChip" class="saved-chip" hidden></span></label><input id="zohoId" autocomplete="off" spellcheck="false" required>
+        <label for="zohoSecret">Client secret <span id="zohoSecretChip" class="saved-chip" hidden></span></label><input id="zohoSecret" type="password" autocomplete="off" required>
         <label for="zohoDc">Data centre</label>
-        <select id="zohoDc">
-          <option value="us" selected>zoho.com (US)</option><option value="eu">zoho.eu</option>
-          <option value="in">zoho.in</option><option value="au">zoho.com.au</option>
-          <option value="jp">zoho.jp</option><option value="ca">zohocloud.ca</option>
-          <option value="cn">zoho.com.cn</option><option value="sa">zoho.sa</option>
-          <option value="uk">zoho.uk</option>
-        </select>
+        <select id="zohoDc" data-dc-picker></select>
         <button type="submit" class="primary">Save client</button>
-        <button type="button" id="zohoRemove" class="ghost">Remove</button>
+        <button type="button" id="zohoRemove" class="ghost">Remove Zoho client</button>
         <p id="zohoMsg" class="note" role="status"></p>
       </form>
       <form id="smtpForm" class="panel narrow">
         <h2>Email (SMTP) <small>the platform fallback; an organisation's own mailbox wins</small></h2>
+        <p class="note vault-info">Saves: the SMTP server, port, username, password (write-only) and sender. Removing it: platform invites and one-time codes stop, and so does email for companies without their own mailbox.</p>
         <p id="smtpState" class="note">Loading…</p>
         <label for="smtpHost">SMTP server</label><input id="smtpHost" autocomplete="off" spellcheck="false" placeholder="smtp.hostinger.com" required>
         <label for="smtpPort">Port</label>
         <select id="smtpPort"><option value="465" selected>465 · SSL</option><option value="587">587 · STARTTLS</option></select>
-        <label for="smtpUser">Username</label><input id="smtpUser" autocomplete="off" spellcheck="false" required>
-        <label for="smtpPass">Password <small>empty keeps the saved one</small></label><input id="smtpPass" type="password" autocomplete="new-password">
+        <label for="smtpUser">Username <span id="smtpUserChip" class="saved-chip" hidden></span></label><input id="smtpUser" autocomplete="off" spellcheck="false" required>
+        <label for="smtpPass">Password <small>empty keeps the saved one</small> <span id="smtpPassChip" class="saved-chip" hidden></span></label><input id="smtpPass" type="password" autocomplete="new-password">
         <label for="smtpFromName">From name</label><input id="smtpFromName" autocomplete="off" required>
         <label for="smtpFrom">From address</label><input id="smtpFrom" type="email" autocomplete="off" required>
         <button type="submit" class="primary">Save mailbox</button>
         <button type="button" id="smtpTest" class="ghost">Send test email</button>
-        <button type="button" id="smtpRemove" class="ghost">Remove</button>
+        <button type="button" id="smtpRemove" class="ghost">Remove SMTP mailbox</button>
         <p id="smtpMsg" class="note" role="status"></p>
       </form>
       <form id="githubForm" class="panel narrow">
         <h2>GitHub issues <small>one repo for issue reports from this console and the apps</small></h2>
+        <p class="note vault-info">Saves: the issues repository and its token (write-only). Removing it: issue reporting and bug-report submission to GitHub stop. Call logs go to a different repository, set on the Call logs page.</p>
         <p id="githubState" class="note">Loading…</p>
-        <label for="githubRepo">Repository</label><input id="githubRepo" autocomplete="off" spellcheck="false" placeholder="owner/repo" required>
-        <label for="githubToken">Token <small>empty keeps the saved one</small></label><input id="githubToken" type="password" autocomplete="new-password">
+        <label for="githubRepo">Issues repository <small>for issue reports</small></label><input id="githubRepo" autocomplete="off" spellcheck="false" placeholder="owner/repo" required>
+        <label for="githubToken">Token <small>empty keeps the saved one</small> <span id="githubTokenChip" class="saved-chip" hidden></span></label><input id="githubToken" type="password" autocomplete="new-password">
         <button type="submit" class="primary">Save</button>
         <button type="button" id="githubTest" class="ghost">Test</button>
-        <button type="button" id="githubRemove" class="ghost">Remove</button>
+        <button type="button" id="githubRemove" class="ghost">Remove GitHub connection</button>
         <p id="githubMsg" class="note" role="status"></p>
       </form>
     </section>
@@ -374,7 +399,7 @@
     <label for="nAdmin">Admin name</label><input id="nAdmin" required maxlength="120">
     <label for="nEmail">Admin email</label><input id="nEmail" type="email" required>
     <label for="nPlan">Plan</label>
-    <select id="nPlan"><option value="trial">Trial (14 days, 3 seats, 300 min)</option><option value="starter">Starter (3 seats, 2,000 min)</option><option value="growth">Growth (10 seats, 5,000 min)</option><option value="team">Team (20 seats, 10,000 min)</option><option value="custom">Custom (50 seats, 50,000 min)</option><option value="scale">Scale (100 seats, 20,000 min)</option></select>
+    <select id="nPlan"></select>
     <label for="nCap">Monthly AI spend cap (USD, optional)</label><input id="nCap" type="number" min="1" step="1" inputmode="decimal" placeholder="Optional guardrail, e.g. 50">
     <div class="row"><button type="button" id="nCancel" class="ghost">Cancel</button><button type="submit" class="primary">Create</button></div>
     <p id="nMsg" class="error" role="alert"></p>
@@ -383,6 +408,7 @@
 
 <dialog id="confirmDialog" class="ss-sheet ss-glass" aria-labelledby="confirmTitle">
   <form method="dialog">
+    <button type="button" id="confirmClose" class="ghost ss-confirm-close" aria-label="Close">×</button>
     <h2 id="confirmTitle">Confirm action</h2>
     <p id="confirmBody"></p>
     <p id="confirmBlast" class="note"></p>
@@ -394,24 +420,11 @@
   </form>
 </dialog>
 
-<dialog id="issueDialog" class="ss-sheet ss-glass" aria-labelledby="issueTitle">
-  <h2 id="issueTitle">Report an issue</h2>
-  <p class="note">The report lands as an issue in the GitHub repo set in Account › GitHub issues.</p>
-  <label for="issueAddr">Page</label>
-  <input id="issueAddr" readonly spellcheck="false">
-  <label for="issueTitleInput">Summary</label>
-  <input id="issueTitleInput" maxlength="140" placeholder="One line: what is wrong">
-  <label for="issueDesc">What happened</label>
-  <textarea id="issueDesc" rows="4" placeholder="What you saw, and what you expected"></textarea>
-  <label for="issueShot">Screenshot (optional)</label>
-  <input id="issueShot" type="file" accept="image/*">
-  <p id="issueShotState" class="note" role="status"></p>
-  <div class="row"><button type="button" id="issueCancel" class="ghost">Cancel</button><button type="button" id="issueSubmit" class="primary">Send to GitHub</button></div>
-  <p id="issueMsg" class="note" role="status"></p>
-</dialog>
-
 <dialog id="tourDialog" class="ss-sheet ss-glass" aria-labelledby="tourTitle">
-  <h2 id="tourTitle">Take the tour</h2>
+  <div class="tour-head">
+    <h2 id="tourTitle">Take the tour</h2>
+    <button type="button" id="tourClose" class="ghost" aria-label="Close the tour">&times;</button>
+  </div>
   <p id="tourBody"></p>
   <div class="tour-foot">
     <div class="tour-dots" id="tourDots"></div>
@@ -421,7 +434,6 @@
       <button type="button" id="tourNext" class="primary">Next</button>
     </div>
   </div>
-  <label class="tour-never"><input type="checkbox" id="tourNever"> Do not show this again</label>
 </dialog>
 
 <dialog id="secretDialog" class="ss-sheet ss-glass" aria-labelledby="sTitle">

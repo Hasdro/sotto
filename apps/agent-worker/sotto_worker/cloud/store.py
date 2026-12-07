@@ -927,6 +927,23 @@ class CloudStore:
     ) -> list[dict[str, Any]]:
         return self.repos.companies.company_audit(who, limit, include_system=include_system)
 
+    AUDIT_NOISE_ACTIONS = CompaniesRepository.AUDIT_NOISE_ACTIONS
+
+    def owner_audit_actions(self) -> list[str]:
+        return self.repos.companies.owner_audit_actions()
+
+    def owner_audit_hidden_count(
+        self,
+        *,
+        company_id: str | None = None,
+        q: str = "",
+        action: str = "",
+        exact: bool = False,
+    ) -> int:
+        return self.repos.companies.owner_audit_hidden_count(
+            company_id=company_id, q=q, action=action, exact=exact
+        )
+
     def owner_audit(
         self,
         company_id: str | None = None,
@@ -935,10 +952,17 @@ class CloudStore:
         offset: int = 0,
         q: str = "",
         action: str = "",
+        exact: bool = False,
         hide_noise: bool = False,
     ) -> list[dict[str, Any]]:
         return self.repos.companies.owner_audit(
-            company_id, limit, offset=offset, q=q, action=action, hide_noise=hide_noise
+            company_id,
+            limit,
+            offset=offset,
+            q=q,
+            action=action,
+            exact=exact,
+            hide_noise=hide_noise,
         )
 
     def owner_audit_count(
@@ -947,10 +971,11 @@ class CloudStore:
         company_id: str | None = None,
         q: str = "",
         action: str = "",
+        exact: bool = False,
         hide_noise: bool = False,
     ) -> int:
         return self.repos.companies.owner_audit_count(
-            company_id=company_id, q=q, action=action, hide_noise=hide_noise
+            company_id=company_id, q=q, action=action, exact=exact, hide_noise=hide_noise
         )
 
     def _zoho_client_blob(self, client_id: str, client_secret: str) -> str:

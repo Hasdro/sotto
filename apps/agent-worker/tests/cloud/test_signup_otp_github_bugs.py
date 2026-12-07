@@ -575,6 +575,27 @@ def test_bug_report_lifecycle(
     assert mine[0]["github_issue_url"].endswith("/issues/7")
 
 
+def test_submitted_issue_carries_reported_from_exactly_once(
+    mclient: TestClient, owner_client: TestClient, gh_calls: list[httpx.Request]
+) -> None:
+    """SS-205: issue_body does not add the source line and issue_markdown adds it once, so the
+    body GitHub receives (mock transport, no real call) has it exactly once."""
+    auth = signup_user(mclient)
+    report_id = report_bug(mclient, auth, page_url="https://app.test/home#settings").json()["id"]
+    owner_client.put(
+        "/api/owner/github",
+        json={"repo": "agn-it/test-reports", "token": "ghp_test-token-value"},
+        headers=JSON_ORIGIN,
+    )
+    r = owner_client.post(
+        f"/api/owner/bug-reports/{report_id}/submit", json={}, headers=JSON_ORIGIN
+    )
+    assert r.status_code == 200, r.text
+    payload = gh_calls[0].content.decode()
+    assert payload.count("Reported from:") == 1
+    assert "Reported from: https://app.test/home#settings" in payload
+
+
 def test_bug_report_validation(mclient: TestClient) -> None:
     auth = signup_user(mclient)
     r = mclient.post("/api/v1/bug-reports", json={"title": "", "description": "y"}, headers=auth)

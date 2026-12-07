@@ -130,6 +130,7 @@ OWNER_CSP = (
     "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
     "frame-ancestors 'none'; form-action 'self'"
 )
+OWNER_PAGE_ALIASES = {"memory": "memory.html"}
 COMMON_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -2526,6 +2527,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         q = qp.get("q") or ""
         action = qp.get("action") or ""
         hide_noise = qp.get("hide_noise") == "1"
+        exact = qp.get("exact") == "1"
         try:
             limit = max(1, min(int(qp.get("limit", "50")), 200))
             offset = max(0, int(qp.get("offset", "0")))
@@ -2537,18 +2539,27 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             offset=offset,
             q=q,
             action=action,
+            exact=exact,
             hide_noise=hide_noise,
         )
         total = store.owner_audit_count(
             company_id=company_id,
             q=q,
             action=action,
+            exact=exact,
             hide_noise=hide_noise,
+        )
+        hidden = store.owner_audit_hidden_count(
+            company_id=company_id, q=q, action=action, exact=exact
         )
         return JSONResponse(
             {
                 "items": items,
                 "total": total,
+                "hidden": hidden,
+                "total_all": total if not hide_noise else total + hidden,
+                "actions": store.owner_audit_actions(),
+                "hidden_actions": list(store.AUDIT_NOISE_ACTIONS),
                 "limit": limit,
                 "offset": offset,
                 "has_more": offset + len(items) < total,
@@ -2787,18 +2798,34 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if not owner_host_ok(request):
             return PlainTextResponse("not found\n", status_code=404)
         name = request.path_params.get("file") or "index.html"
+        name = OWNER_PAGE_ALIASES.get(name, name)  # /owner/memory keeps its extensionless URL
         if name not in {
             "index.html",
             "company.html",
+            "audit-view.js",
             "company.js",
+            "plans.js",
+            "confirm.js",
+            "format.js",
+            "datacentres.js",
+            "selector.js",
+            "override.js",
+            "savebar.js",
+            "validate.js",
             "logs.html",
             "logs.js",
             "local-models.html",
             "local-models.js",
             "coach.html",
             "coach.js",
+            "memory.html",
+            "memory.js",
             "setup.html",
             "setup.js",
+            "glossary.html",
+            "labels.js",
+            "shell.js",
+            "report-issue.js",
             "shared.js",
             "owner.js",
             "platform.js",
@@ -3051,12 +3078,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             body=body,
             ip_of=ip_of,
         ),
-        *owner_memory.make_routes(
-            memory=memory,
-            owner_route=owner_route,
-            owner_host_ok=owner_host_ok,
-            csp=OWNER_CSP,
-        ),
+        *owner_memory.make_routes(memory=memory, owner_route=owner_route),
         *coach_routes.make_routes(
             coach=coach,
             app_route=app_route,
@@ -3075,8 +3097,6 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             owner_route=owner_route,
             body=body,
             ip_of=ip_of,
-            owner_host_ok=owner_host_ok,
-            csp=OWNER_CSP,
         ),
         *zoho_routes.make_routes(
             store=store,

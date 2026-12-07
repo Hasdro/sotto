@@ -11,16 +11,16 @@
   <link rel="stylesheet" href="/owner/components.css">
   <link rel="stylesheet" href="/owner/owner.css">
   <script type="module" src="/owner/shared.js"></script>
+  <script src="/owner/format.js" defer></script>
+  <script src="/owner/shell.js" defer></script>
+  <script src="/owner/selector.js" defer></script>
+  <script src="/owner/override.js" defer></script>
   <script src="/owner/logs.js" defer></script>
 </head>
 <body>
 <div class="shell ss-shell">
   <main class="ss-main"><div class="ss-page ss-page--wide">
-    <p><a href="/owner">← Owner console</a></p>
-    <header class="page-head">
-      <h1 class="ss-page-title">Call logs to GitHub</h1>
-      <p class="ss-lead ss-muted">Automatic redacted call diagnostics posted to your private logs repository (default off, audit-logged).</p>
-    </header>
+    <div id="owner-shell" data-title="Call logs to GitHub" data-lead="Automatic redacted call diagnostics posted to your private logs repository (default off, audit-logged)."></div>
     <section class="panel narrow" aria-labelledby="repo-heading">
       <h2 id="repo-heading">Private logs repository</h2>
       <p class="note">What this does: sets the private GitHub repo and token used for automatic call-log issues. Recommended default: dedicated private repo (e.g. Hasdro/sales-shield-logs).</p>
@@ -36,24 +36,13 @@
     <section class="panel" aria-labelledby="company-heading">
       <h2 id="company-heading">Per-company switches</h2>
       <p class="note">Users inherit their company switch unless overridden below. Every change is audit-logged.</p>
-      <div id="logs-company-list"></div>
+      <p class="note">Changes save automatically when you tick or untick a box.</p>
+      <p class="note">Call logs - redacted call diagnostics posted to the private repository above.</p>
+      <div id="logs-company-list" data-shell-skel></div>
     </section>
     <section class="panel narrow" aria-labelledby="override-heading">
-      <h2 id="override-heading">Per-user override (D-095)</h2>
-      <form id="logs-user-form">
-        <label for="logsUserCompany">Company</label>
-        <select id="logsUserCompany" name="company_id"></select>
-        <label for="logsUserId">User ID</label>
-        <input id="logsUserId" name="user_id" placeholder="user-id" autocomplete="off" spellcheck="false" required>
-        <label for="logsUserMode">Override</label>
-        <select id="logsUserMode" name="mode">
-          <option value="inherit">Inherit company</option>
-          <option value="on">Force on</option>
-          <option value="off">Force off</option>
-        </select>
-        <p><button type="submit" class="primary">Save user override</button></p>
-      </form>
-      <div id="logs-user-list"></div>
+      <h2 id="override-heading">Per-user override</h2>
+      <div id="logs-user-override"></div>
     </section>
   </div></main>
 </div>

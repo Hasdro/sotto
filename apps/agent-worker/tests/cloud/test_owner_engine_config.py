@@ -9,6 +9,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sotto_worker.cloud.bundle import Seed
+from sotto_worker.cloud.owner import platform
 from sotto_worker.cloud.store import CloudStore
 from tests.cloud.byo import own_key
 from tests.cloud.conftest import ORIGIN, SignUp
@@ -50,6 +51,16 @@ def test_decoupled_company_routing_uses_agn_key_unless_byo_has_own_key(
     owner.put("/api/owner/keys/GEMINI_API_KEY", json={"value": PLAT_GEMINI}, headers=H)
 
     # Setting a per-company route must NOT turn BYO on; bundle uses the company route + AGN key.
+    platform.record_benchmark(
+        store,
+        provider_id="gemini",
+        model="gemini-2.5-flash",
+        stage="suggest",
+        p50_ms=300,
+        p95_ms=800,
+        samples=40,
+        source="replay-live",
+    )
     r = owner.put(
         f"/api/owner/companies/{cid}/routes/suggest",
         json={"provider": "gemini", "model": "gemini-2.5-flash"},

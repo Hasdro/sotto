@@ -11,15 +11,43 @@ from sotto_worker.cloud.app import FONT_DIR, OWNER_CSP
 
 OWNER_DIR = FONT_DIR.parent
 SHARED_TAG = '<script type="module" src="/owner/shared.js"></script>'
-# page -> its classic scripts that use the shared helpers
+# page -> every other script it loads, in document order: the shared classic scripts (format,
+# confirm, selector, savebar, validate, report-issue, datacentres, audit-view, plans, labels,
+# shell, override) and the page scripts. All of them use the shared helpers, so shared.js comes
+# first.
 PAGES = {
-    "index.html": ["owner.js", "platform.js"],
-    "company.html": ["company.js"],
-    "logs.html": ["logs.js"],
-    "local-models.html": ["local-models.js"],
-    "coach.html": ["coach.js"],
-    "setup.html": ["setup.js"],
-    "memory.html": ["memory.js"],
+    "index.html": [
+        "format.js",
+        "confirm.js",
+        "selector.js",
+        "savebar.js",
+        "validate.js",
+        "report-issue.js",
+        "datacentres.js",
+        "audit-view.js",
+        "plans.js",
+        "labels.js",
+        "owner.js",
+        "platform.js",
+    ],
+    "company.html": [
+        "format.js",
+        "confirm.js",
+        "selector.js",
+        "savebar.js",
+        "validate.js",
+        "report-issue.js",
+        "audit-view.js",
+        "plans.js",
+        "labels.js",
+        "company.js",
+    ],
+    "logs.html": ["format.js", "shell.js", "selector.js", "override.js", "logs.js"],
+    "local-models.html": ["format.js", "shell.js", "selector.js", "override.js", "local-models.js"],
+    "coach.html": ["format.js", "shell.js", "savebar.js", "coach.js"],
+    "setup.html": ["format.js", "shell.js", "setup.js"],
+    "memory.html": ["format.js", "shell.js", "memory.js"],
+    "glossary.html": ["format.js", "shell.js"],
 }
 PAGE_SCRIPTS = sorted({s for scripts in PAGES.values() for s in scripts})
 
@@ -54,6 +82,9 @@ def test_every_owner_page_loads_shared_js_before_its_other_scripts(page: str) ->
     shared_at = html.index(SHARED_TAG)
     for script in PAGES[page]:
         assert html.index(f'src="/owner/{script}"') > shared_at
+    # PAGES is the page's real script list: nothing loads before shared.js unchecked.
+    loaded = re.findall(r'<script\b[^>]*\bsrc="/owner/([^"]+)"', html)
+    assert loaded == ["shared.js", *PAGES[page]]
 
 
 @pytest.mark.parametrize("script", PAGE_SCRIPTS)

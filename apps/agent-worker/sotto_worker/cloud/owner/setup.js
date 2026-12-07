@@ -2,6 +2,30 @@
 (() => {
   const root = document.getElementById("owner-setup-steps");
 
+  function skeleton(withText) {
+    return h(
+      "div",
+      {
+        class: "skel",
+        role: withText ? "status" : null,
+        "aria-busy": withText ? "true" : null,
+        "aria-hidden": withText ? null : "true",
+      },
+      withText ? h("span", { class: "skel-text" }, "Loading…") : null,
+      h("span", { class: "skel-line" }),
+      h("span", { class: "skel-line skel-line--short" }),
+    );
+  }
+
+  function errorState(message, onRetry) {
+    return h(
+      "div",
+      { class: "skel-error", role: "alert" },
+      h("p", { class: "error" }, message),
+      h("button", { type: "button", class: "ghost", onclick: onRetry }, "Retry"),
+    );
+  }
+
   function safeHref(href) {
     const raw = String(href || "");
     return raw.startsWith("/") ? raw : "/owner";
@@ -24,21 +48,32 @@
           },
           "Test it",
         );
-        const fixLink = s.ok
-          ? null
-          : h("a", { class: "button primary", href: safeHref(s.fix_href) }, "Fix it");
+        const fixLink =
+          s.ok || !s.fix_href
+            ? null
+            : h("a", { class: "button primary", href: safeHref(s.fix_href) }, "Fix it");
         return h(
           "section",
           { class: "panel" },
-          h("div", { class: "row" }, h("strong", {}, s.title), h("span", {}, statusText)),
+          h(
+            "div",
+            { class: "setup-head" },
+            h("strong", {}, s.title),
+            h("span", { class: "setup-status" }, statusText),
+          ),
           h("p", {}, s.what_it_does),
           h("p", { class: "note" }, `Recommended default: ${s.recommended_default}`),
-          h("div", { class: "row" }, testBtn, fixLink),
+          h("div", { class: "row setup-actions" }, testBtn, fixLink),
         );
       });
       root.replaceChildren(...cards);
     } catch {
-      root.textContent = "Could not load setup steps.";
+      root.replaceChildren(
+        errorState("Could not load setup steps.", () => {
+          root.replaceChildren(skeleton(true));
+          void load(verifiedId);
+        }),
+      );
     }
   }
 

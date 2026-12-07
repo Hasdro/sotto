@@ -200,6 +200,42 @@ input[type="checkbox"] {
   color: var(--ss-text-muted);
   min-block-size: 1.2em;
 }
+/* SS-401: a setting, prompt or feature reads as its registry name, then its one-line description,
+   then the raw key as 12 px grey subtext. */
+.label-name,
+.label-desc,
+.raw-key {
+  display: block;
+}
+.label-desc,
+.raw-key {
+  color: var(--ss-text-muted);
+  font-weight: var(--ss-weight-regular);
+}
+.label-desc {
+  font-size: var(--ss-text-label);
+  line-height: var(--ss-leading-label);
+}
+.raw-key {
+  font-size: var(--ss-text-timestamp);
+  line-height: var(--ss-leading-timestamp);
+  overflow-wrap: anywhere;
+}
+/* The selected prompt's description and key sit straight under the picker (the view's gap). */
+#promptAbout {
+  margin: 0;
+}
+/* A decision or requirement code linked to its glossary entry: a 24 px target whose padding
+   is taken back by negative margins, so the words around it keep their spacing and line height. */
+.code-link {
+  display: inline-block;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding-inline: 4px;
+  margin: -4px;
+  line-height: 24px;
+  text-align: center;
+}
 
 /* ---------- Shell: 248 px sidebar on the canvas (DS §4.9) ---------- */
 .side {
@@ -715,6 +751,17 @@ dialog.ss-sheet.ss-glass {
     0 0 0 1px var(--ss-glass-ring),
     var(--ss-glass-shadow-elevated);
 }
+/* The modal dialog is already positioned, so the × anchors to it. */
+.ss-confirm-close {
+  position: absolute;
+  top: var(--ss-space-sm);
+  inset-inline-end: var(--ss-space-sm);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: var(--ss-text-title);
+  line-height: 1;
+}
 dialog h2 {
   margin: 0 0 var(--ss-space-sm);
   font-size: var(--ss-text-title);
@@ -735,6 +782,34 @@ dialog p {
   user-select: all;
   margin-top: var(--ss-space-md);
   word-break: break-all;
+}
+.hook-secret {
+  margin-block: var(--ss-space-md);
+  padding: var(--ss-space-md) var(--ss-space-lg);
+  background: var(--ss-surface-sunken);
+  border-radius: var(--ss-radius-lg);
+}
+.hook-secret dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--ss-space-sm) var(--ss-space-md);
+  align-items: center;
+  margin: var(--ss-space-md) 0;
+}
+.hook-secret dt {
+  color: var(--ss-text-muted);
+}
+.hook-secret dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ss-space-sm);
+  margin: 0;
+}
+.hook-secret code {
+  font-family: var(--ss-font-mono);
+  word-break: break-all;
+  user-select: all;
 }
 .empty {
   color: var(--ss-text-muted);
@@ -1108,13 +1183,11 @@ ul.plain li label {
 .tour-dot.on {
   background: var(--ss-primary);
 }
-.tour-never {
+.tour-head {
   display: flex;
-  align-items: center;
-  gap: var(--ss-space-sm);
-  margin: var(--ss-space-md) 0 0;
-  color: var(--ss-text-muted);
-  font-size: var(--ss-text-label);
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ss-space-md);
 }
 .tour-foot {
   display: flex;
@@ -1207,6 +1280,35 @@ ul.plain li label {
 .company-subnav a:hover {
   background: var(--ss-bubble);
 }
+.company-subnav a[aria-current] {
+  background: var(--ss-primary);
+  color: var(--ss-on-primary);
+}
+.company-sections > section {
+  scroll-margin-block-start: 7rem;
+}
+.setup-steps {
+  margin-block: var(--ss-space-sm);
+  padding-inline-start: var(--ss-space-lg);
+}
+.setup-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ss-space-md);
+  flex-wrap: wrap;
+}
+.setup-status {
+  text-align: end;
+}
+.row.setup-actions {
+  justify-content: flex-start;
+}
+.tpl-unmapped {
+  margin: 0;
+  padding-inline-start: var(--ss-space-lg);
+  overflow-wrap: anywhere;
+}
 .company-sections {
   display: grid;
   gap: var(--ss-space-lg);
@@ -1261,4 +1363,312 @@ ul.plain li label {
 }
 .engine-audit-recent {
   margin-block-start: var(--ss-space-lg);
+}
+
+/* Loading and load-failure states (SS-108). One pattern for every page and view:
+ * static .skel markup sits inside the content container and is replaced by the page's
+ * own render; a failed fetch swaps it for .skel-error with a Retry button. */
+.skel {
+  display: grid;
+  gap: var(--ss-space-sm);
+  padding-block: var(--ss-space-sm);
+}
+.skel-text {
+  color: var(--ss-text-muted);
+  font-size: var(--ss-text-secondary);
+}
+.skel-line,
+.skel-block {
+  display: block;
+  background: var(--ss-surface-sunken);
+  border-radius: var(--ss-radius-lg);
+  animation: skel-pulse 1.4s ease-in-out infinite;
+}
+.skel-line {
+  block-size: var(--ss-space-lg);
+  inline-size: 100%;
+}
+.skel-line--short {
+  inline-size: 60%;
+}
+.skel-block {
+  block-size: calc(var(--ss-space-xl) * 3);
+}
+@keyframes skel-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel-line,
+  .skel-block {
+    animation: none;
+  }
+}
+.skel-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ss-space-md);
+  padding-block: var(--ss-space-sm);
+}
+.skel-error .error {
+  margin: 0;
+}
+
+/* Section Save bar (SS-106): one Save/Reset per section, enabled only when dirty. */
+.savebar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--ss-space-sm);
+  margin-block-start: var(--ss-space-lg);
+  padding-block-start: var(--ss-space-md);
+  border-block-start: 1px solid var(--ss-border);
+}
+.savebar-count {
+  margin-inline-end: auto;
+  color: var(--ss-text-muted);
+}
+.savebar.dirty .savebar-count {
+  color: var(--ss-text);
+  font-weight: var(--ss-weight-semibold);
+}
+
+/* Disabled-until-valid actions (SS-107): names the field that keeps the button off. */
+.field-hint {
+  margin-inline-start: var(--ss-space-sm);
+  color: var(--ss-text-muted);
+  font-size: var(--ss-text-label);
+}
+.field-hint:empty {
+  display: none;
+}
+
+/* Shared searchable selector (SS-203). The list is fixed-positioned by selector.js so table
+   wrappers do not clip it. */
+.ss-select {
+  position: relative;
+  inline-size: 100%;
+}
+.ss-select-list {
+  position: fixed;
+  z-index: 50;
+  max-block-size: 16rem;
+  max-inline-size: min(28rem, 92vw);
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--ss-space-xs);
+  list-style: none;
+  border: 1px solid var(--ss-border-strong);
+  border-radius: var(--ss-radius-lg);
+  background: var(--ss-surface);
+  box-shadow: var(--ss-glass-shadow);
+}
+.ss-select-list[hidden] {
+  display: none;
+}
+.ss-select-list li {
+  display: flex;
+  flex-direction: column;
+  padding: var(--ss-space-sm) var(--ss-space-md);
+  border-radius: var(--ss-radius-md, 6px);
+  cursor: pointer;
+}
+.ss-select-list li.is-active {
+  background: var(--ss-primary);
+  color: var(--ss-on-primary);
+}
+.ss-select-list li.is-active .ss-select-desc {
+  color: inherit;
+}
+.ss-select-list li.ss-select-empty {
+  cursor: default;
+  color: var(--ss-text-muted);
+}
+.ss-select-desc {
+  font-size: var(--ss-text-label);
+  color: var(--ss-text-muted);
+  overflow-wrap: anywhere;
+}
+.pick-cell .ss-select {
+  min-inline-size: 14rem;
+}
+.override-row {
+  align-items: center;
+  justify-content: space-between;
+}
+.override-who {
+  flex: 1 1 14rem;
+}
+
+/* Audit log: masked IP address, click to reveal */
+.ip-mask {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
+/* SS-301: severity labels and one button style per severity. */
+.sev {
+  font-variant-numeric: tabular-nums;
+}
+button.sev-p1 {
+  border-color: var(--ss-notice-border);
+}
+button.sev-p2 {
+  border-style: dashed;
+}
+
+/* SS-307: "Saved" chips beside write-only fields; the vault description under each heading. */
+.saved-chip {
+  display: inline-block;
+  margin-inline-start: var(--ss-space-xs);
+  padding: 0 var(--ss-space-sm);
+  border-radius: var(--ss-radius-lg);
+  background: var(--ss-surface-sunken);
+  color: var(--ss-text-muted);
+  font-size: var(--ss-text-label);
+}
+.saved-chip[hidden] {
+  display: none;
+}
+
+/* ---------- SS-404: responsive pass (768 and 390 px) ----------------------------------------
+ * Usable, not redesigned: 24 px minimum targets, wrapping long button labels, aligned header strips. */
+input[type="checkbox"],
+input[type="radio"] {
+  inline-size: 24px;
+  block-size: 24px;
+}
+label:has(input[type="checkbox"], input[type="radio"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--ss-space-sm);
+  min-block-size: 28px;
+}
+summary {
+  min-block-size: 24px;
+  padding-block: 3px;
+  cursor: pointer;
+}
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--ss-space-md);
+}
+.who #whoEmail {
+  flex-basis: 100%;
+}
+.who a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 28px;
+  white-space: nowrap;
+}
+@media (min-width: 900px) {
+  /* "Take the tour" (SS-103 note): at 1280x900 the footer fits without scrolling the sidebar.
+     The section list gives way (scrolls) before the footer does. */
+  .side {
+    gap: var(--ss-space-md);
+    overflow: hidden;
+  }
+  .tabs {
+    flex: 0 1 auto;
+    min-block-size: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .tabs button {
+    min-block-size: 34px;
+  }
+  .who {
+    flex: none;
+  }
+}
+@media (max-width: 899px) {
+  /* The links and the two buttons form one strip that scrolls like the section tabs. */
+  .who {
+    order: 4;
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    min-inline-size: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .who > * {
+    flex: none;
+  }
+  #matrix tbody th,
+  #matrix thead th:first-child {
+    inline-size: 11rem;
+    min-inline-size: 11rem;
+    max-inline-size: 11rem;
+    white-space: normal;
+  }
+}
+/* Call logs and Local models: the header strip (SS-312) and each row share one grid. */
+#logs-company-list .row,
+#logs-company-list .col-head,
+#local-models-list .row,
+#local-models-list .col-head {
+  display: grid;
+  align-items: center;
+  justify-content: stretch;
+  column-gap: var(--ss-space-md);
+}
+#logs-company-list .row,
+#logs-company-list .col-head {
+  grid-template-columns: minmax(0, 1fr) 120px;
+}
+#local-models-list .row,
+#local-models-list .col-head {
+  grid-template-columns: minmax(0, 1fr) 90px 90px 190px;
+}
+#logs-company-list .col-head,
+#local-models-list .col-head {
+  margin-top: 0;
+}
+@media (max-width: 520px) {
+  /* The pinned name column stays under half of the table box, so the checkboxes stay reachable. */
+  #matrix tbody th,
+  #matrix thead th:first-child {
+    inline-size: 7.5rem;
+    min-inline-size: 7.5rem;
+    max-inline-size: 7.5rem;
+  }
+  /* The header would take a fifth of a 844 px screen: let it scroll away with the page. */
+  .side {
+    position: static;
+  }
+  /* Each cell carries its own label here, so the strip goes and the row wraps. */
+  #logs-company-list .col-head,
+  #local-models-list .col-head {
+    display: none;
+  }
+  #logs-company-list .row,
+  #local-models-list .row {
+    display: flex;
+    justify-content: flex-start;
+    column-gap: var(--ss-space-lg);
+  }
+  #logs-company-list .row > :first-child,
+  #local-models-list .row > :first-child {
+    flex-basis: 100%;
+  }
+  .ss-main button {
+    max-inline-size: 100%;
+    white-space: normal;
+    text-align: center;
+  }
 }

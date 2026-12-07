@@ -20,6 +20,20 @@ H = {"origin": ORIGIN}
 GROQ = "gsk_" + "p" * 30
 
 
+def _passing(store: CloudStore, provider: str, model: str, stage: str = "suggest") -> None:
+    """A fresh passing benchmark: the R1 gate only lets such a model onto a live stage."""
+    platform.record_benchmark(
+        store,
+        provider_id=provider,
+        model=model,
+        stage=stage,
+        p50_ms=300,
+        p95_ms=800,
+        samples=40,
+        source="replay-live",
+    )
+
+
 @pytest.fixture
 def tested(store: CloudStore, seed: Seed) -> TestClient:
     async def tester(_provider: str, _url: str, key: str) -> list[str]:
@@ -68,7 +82,7 @@ def test_platform_key_add_test_replace_remove_and_never_returned(
     assert r.json()["result"] == {"ok": True, "detail": "3 models available"}
     assert _provider(r.json(), "groq")["test"]["ok"] is True
     r = o.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ + "bad"}, headers=H)
-    assert _provider(r.json(), "groq")["test"] is None  # a replaced key needs a new test
+    assert _provider(r.json(), "groq")["test"]["ok"] is False  # saving re-tests the new key
     r = o.post("/api/owner/keys/GROQ_API_KEY/test", json={}, headers=H)
     assert r.json()["result"]["ok"] is False
     everything = r.text + o.get("/api/owner/providers").text + o.get("/api/owner/audit").text
@@ -136,6 +150,7 @@ def test_byo_on_company_key_wins_and_the_vendor_sets_the_route(
     ).json() == {"enabled": True}
     own = "gsk_" + "o" * 30
     own_key(store, s, "GROQ_API_KEY", own)
+    _passing(store, "gemini", "gemini-2.5-flash")
     r = own_route(owner, s, "suggest", "gemini", "gemini-2.5-flash")
     assert r.status_code == 200, r.text
     assert GROQ not in r.text
@@ -163,6 +178,7 @@ def test_platform_routing_per_stage_with_benchmark_guard_and_rollback(
     owner: TestClient, store: CloudStore, sign_up: SignUp
 ) -> None:
     s = sign_up()
+    _passing(store, "gemini", "gemini-2.5-flash")
     r = owner.put(
         "/api/owner/routes/suggest",
         json={"provider": "gemini", "model": "gemini-2.5-flash"},
@@ -171,7 +187,7 @@ def test_platform_routing_per_stage_with_benchmark_guard_and_rollback(
     assert r.status_code == 200, r.text
     stage = next(x for x in r.json()["stages"] if x["id"] == "suggest")
     assert stage["source"] == "platform"
-    assert stage["benchmark"] is None
+    assert stage["benchmark"]["ok"] is True  # the gate needs a fresh pass (SS-101)
     b = owner.get("/api/v1/bundle", headers=s["auth"]).json()
     assert b["stages"]["suggest"]["api_key_env"] == "GEMINI_API_KEY"  # next call, no deploy
     # A model whose last benchmark missed R1 is refused on a live stage (R6).
@@ -289,6 +305,7 @@ def test_deepseek_selectable_with_host_bound_key(
     assert all(m["enabled"] for m in deepseek["models"])
     assert "deepseek-chat" not in [m["id"] for m in deepseek["models"]]  # retired 2026-07-24
     owner.put("/api/owner/keys/DEEPSEEK_API_KEY", json={"value": "sk-ds-" + "d" * 20}, headers=H)
+    _passing(store, "deepseek", "deepseek-flash")
     r = owner.put(
         "/api/owner/routes/suggest",
         json={"provider": "deepseek", "model": "deepseek-flash"},
@@ -367,7 +384,7 @@ def test_custom_provider_crud_starts_with_zero_models(owner: TestClient, sign_up
 
 
 def test_custom_route_needs_an_enabled_model_and_flags_it_when_disabled(
-    owner: TestClient, sign_up: SignUp
+    owner: TestClient, store: CloudStore, sign_up: SignUp
 ) -> None:
     s = sign_up()
     cid = s["company"]["id"]
@@ -396,6 +413,7 @@ def test_custom_route_needs_an_enabled_model_and_flags_it_when_disabled(
     )
     assert r.status_code == 400
     assert r.json()["code"] == "model_unavailable"
+    _passing(store, pid, "acme-large")
     # An enabled one can — without activating BYO (D-140).
     r = owner.put(
         f"/api/owner/companies/{cid}/routes/suggest",
@@ -461,6 +479,7 @@ def test_custom_route_reaches_the_bundle_from_the_db(
         json={"id": "acme-large"},
         headers=H,
     )
+    _passing(store, pid, "acme-large")
     r = owner.put(
         f"/api/owner/companies/{cid}/routes/suggest",
         json={"provider": pid, "model": "acme-large"},
@@ -507,7 +526,9 @@ def test_custom_route_reaches_the_bundle_from_the_db(
     assert store.keys_for_call(who, {"ENDPOINT_CUSTOMACMELLM_KEY"}) == {}
 
 
-def test_delete_custom_provider_resets_its_routes(owner: TestClient, sign_up: SignUp) -> None:
+def test_delete_custom_provider_resets_its_routes(
+    owner: TestClient, store: CloudStore, sign_up: SignUp
+) -> None:
     s = sign_up()
     cid = s["company"]["id"]
     p = _custom(owner, cid)
@@ -517,6 +538,7 @@ def test_delete_custom_provider_resets_its_routes(owner: TestClient, sign_up: Si
         json={"id": "acme-large"},
         headers=H,
     )
+    _passing(store, pid, "acme-large")
     r = owner.put(
         f"/api/owner/companies/{cid}/routes/suggest",
         json={"provider": pid, "model": "acme-large"},
@@ -547,7 +569,9 @@ def test_providers_list_honours_company_id_param(owner: TestClient, sign_up: Sig
     assert owner.get("/api/owner/providers?company_id=nope", headers=H).status_code == 404
 
 
-def test_seed_model_toggle_disables_it_everywhere(owner: TestClient, sign_up: SignUp) -> None:
+def test_seed_model_toggle_disables_it_everywhere(
+    owner: TestClient, store: CloudStore, sign_up: SignUp
+) -> None:
     """Follow-up 2 (D-081): a per-model Enabled toggle for a seed provider, immediate,
     no Save. A disabled model leaves providers_out, cannot be set on a stage, and a
     stored route using it is flagged unavailable (never silently swapped). Re-enabling
@@ -555,6 +579,7 @@ def test_seed_model_toggle_disables_it_everywhere(owner: TestClient, sign_up: Si
     s = sign_up()
     cid = s["company"]["id"]
     pid, model, other = "groq", "openai/gpt-oss-20b", "openai/gpt-oss-120b"
+    _passing(store, pid, model)
     r = owner.put(
         f"/api/owner/companies/{cid}/routes/suggest",
         json={"provider": pid, "model": model},
@@ -606,3 +631,46 @@ def test_seed_model_toggle_disables_it_everywhere(owner: TestClient, sign_up: Si
         ).status_code
         == 404
     )
+
+
+def test_saving_a_key_tests_it_and_a_failed_test_keeps_the_key(
+    tested: TestClient, store: CloudStore
+) -> None:
+    o = _owner(tested, store)
+    r = o.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ}, headers=H)
+    assert r.json()["result"] == {"ok": True, "detail": "3 models available"}
+    groq = _provider(r.json(), "groq")
+    assert groq["test"]["ok"] is True
+    assert groq["test"]["method"] == "Listed 3 models"
+    assert groq["test"]["verified"] is True
+    assert groq["test"]["at"] > 0
+    r = o.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ + "bad"}, headers=H)
+    assert r.json()["result"]["ok"] is False
+    groq = _provider(r.json(), "groq")
+    assert groq["key_set"] is True  # save and test are separate: a failed test never un-saves
+    assert groq["test"]["ok"] is False
+    assert groq["test"]["method"] is None
+    assert GROQ not in r.text
+
+
+def test_token_vendor_reports_its_method_and_deepgram_is_not_verified(
+    tested: TestClient, store: CloudStore
+) -> None:
+    o = _owner(tested, store)
+    r = o.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": "a" * 32}, headers=H)
+    aai = _provider(r.json(), "assemblyai")
+    assert aai["test"]["method"] == "Vendor issued a streaming token"
+    assert aai["test"]["verified"] is True
+    r = o.put("/api/owner/keys/DEEPGRAM_API_KEY", json={"value": "d" * 32}, headers=H)
+    dg = _provider(r.json(), "deepgram")
+    assert dg["key_set"] is True
+    assert dg["test"]["verified"] is False
+    assert dg["test"]["method"] == "This vendor has no test \u2014 key saved, not verified"
+
+
+def test_providers_state_the_rotate_retirement_window(
+    tested: TestClient, store: CloudStore
+) -> None:
+    o = _owner(tested, store)
+    body = o.get("/api/owner/providers").json()
+    assert body["rotate_window_min"] == platform.ROTATE_WINDOW_MS // 60_000

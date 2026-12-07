@@ -1,0 +1,89 @@
+# Owner console — remaining technical debt (SS-501)
+
+What is still open after the owner-console round (phases 0–4 and SS-501, base `int/adm`
+`2231dbc`). Every item names where it is recorded. "Prompt" means
+`ADMIN_PANEL_IMPLEMENTATION_AGENT_PROMPT.md`; report files are in `docs/owner-console/`.
+Nothing here was fixed by SS-501: each item needs its own task or an owner answer.
+
+## 1. Owner decisions (Q1–Q3, still open)
+
+| Item | Where recorded |
+|---|---|
+| **Q1** — the `team` and `custom` plans are offered but have no Zoho billing path and no price. They stay visible and nothing was invented. | Prompt §3 "Do not decide"; `phase-3-report.md` › Notes (SS-308); `owner/plans.js` comment |
+| **Q2** — a live stage needs a passing benchmark at most **14 days** old. The number is an assumption (two missed weekly routing-job runs). | Prompt §3; `owner/platform.py` `BENCHMARK_MAX_AGE_DAYS`; `phase-1-report.md` › Notes (SS-101) |
+| **Q3** — audit-log IP addresses are masked by default, with a reveal per row. The owner may want the opposite default. | Prompt §3; `phase-2-report.md` › Results (SS-206 row); `owner/audit-view.js` `maskIp` |
+
+## 2. Checks before deploying (need production data)
+
+| Item | Where recorded |
+|---|---|
+| SS-101: check the age of the production benchmarks. Without a passing benchmark from the last 14 days, a live-stage assignment is now refused. | `phase-0-report.md` › Open risk for later phases; `phase-1-report.md` › Notes; `ss-001-state.md` › 3, item 9 |
+| SS-204: the data-centre list now defaults to US (was EU). Check Zoho clients › Per data centre for a secret saved under `eu` by the old default; do not move it silently. | `phase-2-report.md` › Notes (SS-204) |
+
+## 3. Defects filed, not fixed
+
+| Item | Where recorded |
+|---|---|
+| Setup "Test it" tests nothing: it re-reads `GET /api/owner/setup` and adds "(verified)", even to a failing card (now `owner/setup.js:41`, `:47`). | `verification-u2-u3-u5-u6.md` › U5, defect 1; `phase-4-report.md` › Notes (SS-405) |
+| Setup's Local models card can never fail: `"ok": True` (`owner/setup.py:58`). | same, defect 2 |
+| Setup's Providers card passes on any one key (`owner/setup.py:30`) while its text says "Primary + backup LLM and STT connected". | same, defect 3 |
+| Prompt studio: Test and Publish reload the editor, so text not yet saved as a draft is lost. | `phase-3-report.md` › Notes (SS-304) |
+| A section save that covers several rows stops at the first failure and does not roll back the rows already saved. | `phase-1-report.md` › Notes (SS-106) |
+
+## 4. P2 layout items not reached (SS-404)
+
+| Item | Where recorded |
+|---|---|
+| Features matrix at 390 px: the feature name runs into its description. Needs an HTML change (a block element or line break before `span.meta`). | `responsive-checklist.md` › Known issues and › Needs HTML; `phase-4-report.md` › Notes |
+| Local models page title wraps to three lines at 768 px. | `responsive-checklist.md` › Known issues |
+| The section strip and footer strip scroll sideways at 899 px and below with no overflow cue. | same |
+| Wide tables (Companies, Features, Audit, Health, Spend, company devices and calls) scroll inside their own box at 390 px. | same |
+| Long button labels that wrap at 390 px stay pill-shaped. | same |
+
+## 5. Labels and formats not covered
+
+| Item | Where recorded |
+|---|---|
+| Route and routing-job audit details still start with the raw stage id (stages are not in the label registry). | `phase-4-report.md` › Notes (SS-401) |
+| Decision and requirement codes inside toasts are not links. | same |
+| Models keep their catalogue names (R6 keeps model names in `seed/models`). Kept on purpose. | same |
+| Chart day labels, the seed price date ("checked 2026-11-14") and schedule text ("Daily 08:00") keep their own formats; they are not timestamps. Kept on purpose. | `phase-4-report.md` › Notes (SS-402) |
+
+## 6. Known limits kept on purpose (recorded so nobody files them again)
+
+| Item | Where recorded |
+|---|---|
+| The tour's "done" flag is per browser profile (`localStorage`); a reset profile plays the tour once more. The prompt asked for this note in the phase report; it was missing there. | Prompt SS-103 › Risks; `docs/DECISIONS.md` D-091 › Later |
+| Engine rows keep a per-row "Reset to default": it is the only way to drop one override. | `phase-1-report.md` › Notes (SS-106) |
+| The Sign in button is not bound to form validation, so browser autofill keeps working. | `phase-1-report.md` › Notes (SS-107) |
+| The Account view has no view-level error state; its three loaders show their own errors. | `phase-1-report.md` › Notes (SS-108b) |
+| Saving a provider key calls the vendor once (the key test). Deepgram and ElevenLabs have no test address and show "Not verified". | `phase-2-report.md` › Notes (SS-207) |
+| Recent calls shows the latest 50 calls. `CALLS_SHOWN` in `owner/company.js` must change with the `LIMIT 50` query (now `cloud/repositories/companies.py:881`). | `phase-2-report.md` › Notes (SS-201) |
+| The audit Hide toggle does not hide `zoho.fields.read`; its label says exactly what it hides. | `phase-2-report.md` › Notes (SS-206) |
+| The five standalone pages answer 200 without the owner cookie; the data APIs they call enforce it. | `phase-2-report.md` › Notes (SS-208) |
+| The server sends only red/amber for the attention queue; the P0/P1/P2 mapping is client-side in `owner.js`. | `phase-3-report.md` › Notes (SS-301) |
+| There is no Learned-instructions owner page, so Memory names its creation path in plain text, not as a link. | `phase-3-report.md` › Notes (SS-309) |
+| The Setup call-logs card's Fix link opens the standalone `/owner/logs.html`, not a console view. | `phase-3-report.md` › Notes (SS-311) |
+| Zoho clients: the multi-DC note and empty states only explain; per-DC secrets and overrides save exactly as before. | `phase-3-report.md` › Notes (SS-306) |
+
+## 7. Open verification items
+
+| Item | Where recorded |
+|---|---|
+| U3: the app's fallback from the main speech-to-text stage to `stt_backup` was not exercised (client code, out of scope). | `verification-u2-u3-u5-u6.md` › U3, Caveat |
+| U1: duplicate subtitles could not be reproduced. If seen again, capture a screenshot with the viewport width. | `verification-u2-u3-u5-u6.md` › U1 |
+
+## 8. Found during SS-501 (reported, not fixed: each needs its own task)
+
+| Item | Where recorded |
+|---|---|
+| **Sign-up Approve reports an invite that was never sent.** `send_invite` (`cloud/app.py:2574-2589`) uses only the file mailer (`config.mailer`, `email.json`). With none it logs and returns, so Approve answers `invite: "sent"` and the queue shows "Invite sent". It also skips the database platform mailbox that D-089 makes the main sender; the password-reset email (`app.py:1010-1038`) tries that mailbox first. Seen in the SS-501 run (scratch server, no mailer: "invite: sent"). Before relying on sign-up invites in production, check that `email.json` exists there. | this file; SS-501 run log |
+| **Company page issue address can be wrong.** `pageAddress()` (`owner/company.js:288-291`) adds the `#sec-*` of the last summary tile clicked (`currentTile`). Tiles stopped opening `#tileDialog`, so `currentTile` is never cleared, and section links never set it: the address can lack the section or name one the owner already left. The unused `#tileDialog` markup (`company.html:79-82`), its handlers (`company.js:279-284`) and the comments at `company.js:18` and `:76` are left from D-092's dialogs. Found by reading the code; not run in a browser. | this file |
+
+## 9. What the SS-501 walkthrough cannot prove
+
+| Item | Where recorded |
+|---|---|
+| WhatsApp number and templates: on save the server re-reads Gallabox (`cloud/gallabox/routes.py` `o_channel`, `o_allow`), so the walkthrough uses a stand-in and checks only what the page sends. Saving is covered by `tests/cloud/test_gallabox_templates.py::test_two_numbers_are_picked_by_ref` and `::test_allow_list_saves_the_admins_mapping`. | `scripts/owner-console-checks/SS-501.mjs` |
+| Bug report "Submit to GitHub": the server files the issue itself, so the browser call is intercepted and the report stays New in the walkthrough. The change to Submitted is covered by `tests/cloud/test_signup_otp_github_bugs.py::test_bug_report_lifecycle`. | same |
+| Spec step (1), the full worker suite, typecheck and lint, is run by the orchestrator at the phase gate, not by this task. | Prompt SS-501 › Required changes (1); this task's brief |

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
+from sotto_worker.cloud.owner import platform
 from sotto_worker.cloud.passwords import hash_password, verify_password
 from sotto_worker.cloud.store import DAY_MS, CloudStore, plan_state
 from sotto_worker.server.vault import Vault
@@ -334,9 +335,19 @@ def test_escalation_answer_added_to_playbook_reaches_the_bundle(
 
 
 def test_routes_are_validated_against_the_catalog(
-    client: TestClient, sign_up: SignUp, owner: TestClient
+    client: TestClient, sign_up: SignUp, owner: TestClient, store: CloudStore
 ) -> None:
     s = sign_up()
+    platform.record_benchmark(
+        store,
+        provider_id="gemini",
+        model="gemini-2.5-flash",
+        stage="suggest",
+        p50_ms=300,
+        p95_ms=800,
+        samples=40,
+        source="replay-live",
+    )
     ok = own_route(owner, s, "suggest", "gemini", "gemini-2.5-flash")
     assert ok.status_code == 200
     stage = client.get("/api/v1/bundle", headers=s["auth"]).json()["stages"]["suggest"]

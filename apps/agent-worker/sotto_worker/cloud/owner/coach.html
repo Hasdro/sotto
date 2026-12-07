@@ -1,45 +1,48 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Voice Coach — Owner Console</title>
-    <link rel="stylesheet" href="/owner/tokens.css" />
-    <link rel="stylesheet" href="/owner/components.css" />
-    <link rel="stylesheet" href="/owner/owner.css" />
-  </head>
-  <body>
-    <main class="page">
-      <p><a href="/owner">← Owner console</a></p>
-      <header class="head">
-        <h1>Voice Coach</h1>
-        <p class="muted">
-          Configure coach models (<code>coach_stt</code>, <code>coach_llm</code>, <code>coach_tts</code>),
-          enable per company, and set monthly USD caps (estimated at <strong>$0.04/min</strong> across STT, LLM, and TTS).
-          Companies without a cap do not see the voice coach.
-        </p>
-      </header>
-      <section class="card">
-        <h2>Company caps &amp; enablement</h2>
-        <div id="coach-status" class="muted" role="status">Loading…</div>
-        <table class="table" id="coach-table">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Voice Coach — Owner Console</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/owner/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/owner/tokens.css">
+  <link rel="stylesheet" href="/owner/fonts.css">
+  <link rel="stylesheet" href="/owner/components.css">
+  <link rel="stylesheet" href="/owner/owner.css">
+  <script type="module" src="/owner/shared.js"></script>
+  <script src="/owner/format.js" defer></script>
+  <script src="/owner/shell.js" defer></script>
+  <script src="/owner/savebar.js" defer></script>
+  <script src="/owner/coach.js" defer></script>
+</head>
+<body>
+<div class="shell ss-shell">
+  <main class="ss-main"><div class="ss-page ss-page--wide">
+    <div id="owner-shell" data-title="Voice Coach" data-lead="Choose which companies get the voice coach and set each monthly USD cap (estimated at $0.04/min across speech-to-text, language model and text-to-speech). Companies without a cap do not see the voice coach."></div>
+    <section class="panel" aria-labelledby="coach-heading">
+      <h2 id="coach-heading">Company caps &amp; enablement</h2>
+      <div id="coach-status" class="ss-muted" role="status">Loading…</div>
+      <section class="table-wrap" aria-label="Voice coach companies table">
+        <table id="coach-table">
           <thead>
             <tr>
-              <th>Company</th>
-              <th>Stages ready</th>
-              <th>Enabled</th>
-              <th>Monthly cap (USD)</th>
-              <th>Est. minutes</th>
-              <th>Month spend</th>
-              <th>Status</th>
-              <th></th>
+              <th scope="col">Company</th>
+              <th scope="col">Stages ready</th>
+              <th scope="col">Enabled</th>
+              <th scope="col">Monthly cap (USD)</th>
+              <th scope="col">Est. minutes</th>
+              <th scope="col">Voice coach spend this month</th>
+              <th scope="col">Status</th>
             </tr>
           </thead>
-          <tbody id="coach-rows"></tbody>
+          <tbody id="coach-rows"><tr><td colspan="7" data-shell-skel></td></tr></tbody>
         </table>
       </section>
-    </main>
-    <script type="module" src="/owner/shared.js"></script>
-    <script src="/owner/coach.js" defer></script>
-  </body>
+      <div id="coach-bar"></div>
+      <p id="coach-legend" class="ss-muted"></p>
+    </section>
+  </div></main>
+</div>
+</body>
 </html>

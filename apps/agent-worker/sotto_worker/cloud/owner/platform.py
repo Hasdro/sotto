@@ -271,16 +271,35 @@ def pending_signup(store: CloudStore, company_id: str) -> bool:
     return store.repos.keys.pending_signup(company_id)
 
 
-def approve_signup(store: CloudStore, owner: Principal, signup_id: str, *, ip: str) -> None:
+def approve_signup(
+    store: CloudStore, owner: Principal, signup_id: str, *, ip: str
+) -> tuple[str, str, str, str] | None:
+    """Stamp approved_at. Returns (company_id, user_id, email, name) of the first admin when no
+    invite went out yet (invited_at is NULL), else None."""
     _owner(owner)
-    rows = store._q("SELECT company_id FROM signups WHERE id = ?", (signup_id,))
+    rows = store._q(
+        "SELECT company_id, email, name, invited_at FROM signups WHERE id = ?", (signup_id,)
+    )
     if not rows or rows[0]["company_id"] is None:
         raise CloudError("not_found", "no such sign-up")
+    company_id = str(rows[0]["company_id"])
     with store._tx() as db:
         db.execute("UPDATE signups SET approved_at = ? WHERE id = ?", (now_ms(), signup_id))
-        store.audit(
-            db, "owner.signup.approved", "", company_id=rows[0]["company_id"], actor=owner, ip=ip
-        )
+        store.audit(db, "owner.signup.approved", "", company_id=company_id, actor=owner, ip=ip)
+    if rows[0]["invited_at"] is not None:
+        return None
+    admin = store._q(
+        "SELECT id FROM users WHERE company_id = ? AND email = ?", (company_id, rows[0]["email"])
+    )
+    if not admin:
+        return None
+    return company_id, str(admin[0]["id"]), str(rows[0]["email"]), str(rows[0]["name"])
+
+
+def clear_signup_invite(store: CloudStore, company_id: str) -> None:
+    """A send that failed leaves no invite on record, so the next Approve tries again."""
+    with store._tx() as db:
+        db.execute("UPDATE signups SET invited_at = NULL WHERE company_id = ?", (company_id,))
 
 
 # --- platform keys -------------------------------------------------------------------------------
@@ -407,6 +426,36 @@ def benchmark(store: CloudStore, provider_id: str, model: str, stage: str) -> di
     }
 
 
+# A live stage needs a passing benchmark no older than this. Assumption (engineering audit Q2):
+# two missed weekly routing-job runs; the owner may change it.
+BENCHMARK_MAX_AGE_DAYS = 14
+
+
+def require_fresh_benchmark(store: CloudStore, stage: str, provider_id: str, model: str) -> None:
+    """The R1 gate for a NEW assignment: a live stage needs a passing benchmark from the last
+    BENCHMARK_MAX_AGE_DAYS days. Other stages are not gated. Existing routes are not re-checked."""
+    if stage not in LIVE_STAGES:
+        return
+    bench = benchmark(store, provider_id, model, stage)
+    if bench is not None and not bench["ok"]:
+        raise CloudError(
+            "benchmark_failed",
+            f"its last benchmark missed R1 (p95 {bench['p95_ms']} ms); benchmark it again first",
+        )
+    if bench is None:
+        raise CloudError(
+            "benchmark_failed",
+            f"stage {stage}: no passing benchmark for this model; benchmark it first",
+        )
+    age_days = (now_ms() - bench["at"]) // 86_400_000
+    if age_days > BENCHMARK_MAX_AGE_DAYS:
+        raise CloudError(
+            "benchmark_failed",
+            f"stage {stage}: benchmark is {age_days} days old (limit {BENCHMARK_MAX_AGE_DAYS});"
+            " benchmark it again first",
+        )
+
+
 def record_benchmark(
     store: CloudStore,
     *,
@@ -501,12 +550,7 @@ def write_route(
     owner (set_route) and the routing job (actor None, ZC-05) both come through here."""
     model = model.strip()
     check_route(seed, stage, provider_id, model, catalog=platform_catalog(store, seed))
-    bench = benchmark(store, provider_id, model, stage)
-    if stage in LIVE_STAGES and bench is not None and not bench["ok"]:
-        raise CloudError(
-            "benchmark_failed",
-            f"its last benchmark missed R1 (p95 {bench['p95_ms']} ms); benchmark it again first",
-        )
+    require_fresh_benchmark(store, stage, provider_id, model)
     t = now_ms()
     with store._tx() as db:
         prev_row = db.execute(
@@ -703,12 +747,7 @@ def set_company_route(
     store.company_row(company_id)
     catalog = company_catalog(store, seed, company_id)
     check_route(seed, stage, provider_id, model, catalog=catalog)
-    bench = benchmark(store, provider_id, model, stage)
-    if stage in LIVE_STAGES and bench is not None and not bench["ok"]:
-        raise CloudError(
-            "benchmark_failed",
-            f"its last benchmark missed R1 (p95 {bench['p95_ms']} ms); benchmark it again first",
-        )
+    require_fresh_benchmark(store, stage, provider_id, model)
     with store._tx() as db:
         prev_row = db.execute(
             "SELECT provider_id, model FROM company_routes WHERE company_id = ? AND stage = ?",

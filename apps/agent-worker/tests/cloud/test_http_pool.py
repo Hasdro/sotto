@@ -12,11 +12,19 @@ from starlette.testclient import TestClient
 from sotto_worker.cloud import github as github_mod
 from sotto_worker.cloud.app import CloudConfig, create_cloud_app, list_models, mint_stt_token
 from sotto_worker.cloud.bundle import Seed
+from sotto_worker.cloud.owner import platform as platform_mod
 from sotto_worker.cloud.store import CloudStore
 from tests.cloud.conftest import ORIGIN, OWNER_EMAIL, OWNER_PASSWORD
 from tests.cloud.llm_mock import TINY_BODY, stream_intake
 
 H = {"origin": ORIGIN}
+
+
+@pytest.fixture(autouse=True)
+def _real_list_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    """conftest's _no_vendor_calls fakes list_models for every cloud test; these tests drive the
+    real one through a mock transport, so no vendor is reached."""
+    monkeypatch.setattr("sotto_worker.cloud.app.list_models", list_models)
 
 
 def _sign_up_admin(client: TestClient, store: CloudStore, email: str = "admin@acme.test") -> str:
@@ -59,13 +67,15 @@ def _setup_keys_and_github(client: TestClient, store: CloudStore) -> tuple[dict[
     _login_owner(client, store)
     tok = _sign_up_admin(client, store)
     auth = {"authorization": f"Bearer {tok}"}
+    # Seeded in the store, not through PUT /api/owner/keys: saving a key there also tests it with
+    # the vendor (SS-207), and these tests count every outbound request after setup.
+    owner = _existing_owner(store)
     for env_name, val in (
         ("GROQ_API_KEY", "gsk_" + "p" * 30),
         ("ASSEMBLYAI_API_KEY", "aai-" + "q" * 20),
         ("SPEECHMATICS_API_KEY", "sm_" + "r" * 20),
     ):
-        r_key = client.put(f"/api/owner/keys/{env_name}", json={"value": val}, headers=H)
-        assert r_key.status_code == 200
+        platform_mod.set_key(store, owner, env_name, val, ip="")
     assert (
         client.put(
             "/api/owner/github",
@@ -418,9 +428,13 @@ async def test_direct_module_helpers_accept_shared_client_without_closing_it(
 
 
 def _owner_principal(store: CloudStore) -> Any:
+    store.create_owner(OWNER_EMAIL, "Owner", OWNER_PASSWORD)
+    return _existing_owner(store)
+
+
+def _existing_owner(store: CloudStore) -> Any:
     from sotto_worker.cloud.store import Principal
 
-    store.create_owner(OWNER_EMAIL, "Owner", OWNER_PASSWORD)
     row = store._q("SELECT id, company_id, email, name, role FROM users WHERE role = 'owner'")[0]
     return Principal(
         user_id=str(row["id"]),

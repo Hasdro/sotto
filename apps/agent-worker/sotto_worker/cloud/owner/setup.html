@@ -11,17 +11,15 @@
   <link rel="stylesheet" href="/owner/components.css">
   <link rel="stylesheet" href="/owner/owner.css">
   <script type="module" src="/owner/shared.js"></script>
+  <script src="/owner/format.js" defer></script>
+  <script src="/owner/shell.js" defer></script>
   <script src="/owner/setup.js" defer></script>
 </head>
 <body>
 <div class="shell ss-shell">
   <main class="ss-main"><div class="ss-page ss-page--wide">
-    <p><a href="/owner">← Owner console</a></p>
-    <header class="page-head">
-      <h1 class="ss-page-title">Platform setup guide</h1>
-      <p class="ss-lead ss-muted">Plain-language checklist for platform owners, with live status, Test it checks, and Fix it links.</p>
-    </header>
-    <div id="owner-setup-steps"></div>
+    <div id="owner-shell" data-title="Platform setup guide" data-lead="Plain-language checklist for platform owners, with live status and Test it checks. A step that needs attention gets a Fix it link."></div>
+    <div id="owner-setup-steps" data-shell-skel></div>
   </div></main>
 </div>
 </body>

@@ -1,35 +1,37 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AGN Sales Shield · Owner · Style Memory</title>
-<meta name="color-scheme" content="light dark">
-<link rel="icon" href="/owner/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/owner/tokens.css">
-<link rel="stylesheet" href="/owner/fonts.css">
-<link rel="stylesheet" href="/owner/components.css">
-<link rel="stylesheet" href="/owner/owner.css">
-<script type="module" src="/owner/shared.js"></script>
-<script src="/owner/memory.js" defer></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AGN Sales Shield · Owner · Style Memory</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/owner/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/owner/tokens.css">
+  <link rel="stylesheet" href="/owner/fonts.css">
+  <link rel="stylesheet" href="/owner/components.css">
+  <link rel="stylesheet" href="/owner/owner.css">
+  <script type="module" src="/owner/shared.js"></script>
+  <script src="/owner/format.js" defer></script>
+  <script src="/owner/shell.js" defer></script>
+  <script src="/owner/memory.js" defer></script>
 </head>
 <body>
-<main class="ss-main">
-  <div class="ss-page ss-page--wide">
-    <header class="page-head">
-      <h1 class="ss-page-title">Style memory</h1>
-      <p class="ss-lead ss-muted">Read-only view of company-wide and per-agent style rules across all companies.</p>
-    </header>
+<div class="shell ss-shell">
+  <main class="ss-main"><div class="ss-page ss-page--wide">
+    <div id="owner-shell" data-title="Style memory" data-lead="Read-only view of company-wide and per-agent style rules across all companies."></div>
     <div class="toolbar">
       <label class="ss-search search-pill">
         <input id="memorySearch" type="search" placeholder="Filter by company or agent" aria-label="Filter companies or agents">
       </label>
-      <span class="spacer"></span>
-      <a href="/owner" class="ghost">Back to Owner Console</a>
+    </div>
+    <p id="memoryCount" class="ss-muted" aria-live="polite"></p>
+    <div id="memoryHelp" class="ss-muted">
+      <p>Rules are created from rated cards: agents rate suggestion cards, and each call's ratings become proposed rules under Learned instructions in the app. There is no owner page for it, and this page cannot add or edit rules.</p>
+      <p><strong>Auto-apply</strong>: new rules take effect on the next call. <strong>Review before apply</strong>: new rules wait as pending until the company approves them. <strong>Pending</strong> is the number of proposed rules not yet approved.</p>
     </div>
     <p id="memoryStatus" class="ss-muted" aria-live="polite">Loading style memory…</p>
-    <div id="memoryList"></div>
-  </div>
-</main>
+    <div id="memoryList" data-shell-skel></div>
+  </div></main>
+</div>
 </body>
 </html>

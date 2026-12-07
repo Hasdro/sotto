@@ -1,5 +1,5 @@
 // Owner console, platform views (T-079): providers and keys, model routing, prompt studio,
-// health board, Zoho clients and the sign-up queue. Uses $, h, api and toast from shared.js and table, fmtDate and
+// health board, Zoho clients and the sign-up queue. Uses $, h, api and toast from shared.js and table and
 // fmtWhen from owner.js (both loaded first). Plain JS, strict CSP: no inline code.
 
 const btn = (label, onclick, cls = "ghost", extra = {}) =>
@@ -20,19 +20,35 @@ async function companyOptions(select, withNone = false) {
     ...(withNone ? [h("option", { value: "" }, "—")] : []),
     ...ownerCompanies.map((c) => h("option", { value: c.id }, c.name)),
   );
+  window.Validate.refreshAll();
 }
-function oneTimeSecret(title, body, value) {
-  const p = $("#secretDialog p");
-  const before = p.textContent;
-  p.textContent = body;
-  showSecret(title, value);
-  $("#secretDialog").addEventListener("close", () => (p.textContent = before), { once: true });
-}
-
 // --- providers and keys --------------------------------------------------------------------
 async function loadProviders() {
   renderProviders(await api("/api/owner/providers"));
   renderByo((await api("/api/owner/byo")).companies);
+}
+function testCell(t) {
+  const when = fmtWhen(t.at);
+  if (!t.ok)
+    return h(
+      "span",
+      {},
+      status(false, `Failed · ${t.detail}`),
+      h("small", { class: "kill-note" }, h("br"), `Tested ${when}`),
+    );
+  if (!t.verified)
+    return h(
+      "span",
+      {},
+      h("span", { class: "status" }, "Not verified"),
+      h("small", { class: "kill-note" }, h("br"), `${t.method} · ${when}`),
+    );
+  return h(
+    "span",
+    {},
+    status(true, "Works"),
+    h("small", { class: "kill-note" }, h("br"), `${t.method || t.detail} · ${when}`),
+  );
 }
 function renderProviders(data) {
   $("#providers tbody").replaceChildren(
@@ -47,15 +63,19 @@ function renderProviders(data) {
       const save = async () => {
         if (!input.value.trim()) return toast("Paste the key first");
         await run(async () => {
-          renderProviders(
-            await api(`/api/owner/keys/${p.key_env}`, {
-              method: "PUT",
-              body: { value: input.value.trim() },
-            }),
+          const r = await api(`/api/owner/keys/${p.key_env}`, {
+            method: "PUT",
+            body: { value: input.value.trim() },
+          });
+          renderProviders(r);
+          toast(
+            r.result?.ok
+              ? `${p.name} key saved and tested`
+              : `${p.name} key saved; test failed: ${r.result?.detail || "no result"}`,
           );
-        }, `${p.name} key saved`);
+        });
       };
-      return h(
+      const row = h(
         "tr",
         {},
         h(
@@ -69,7 +89,7 @@ function renderProviders(data) {
         h(
           "td",
           {},
-          p.key_set ? status(true, `Saved ${fmtDate(p.updated_at)}`) : h("span", {}, "Not set"),
+          p.key_set ? status(true, `Saved ${fmtTime(p.updated_at)}`) : h("span", {}, "Not set"),
           p.retiring
             ? h(
                 "small",
@@ -79,11 +99,7 @@ function renderProviders(data) {
               )
             : null,
         ),
-        h(
-          "td",
-          {},
-          p.test ? status(p.test.ok, `${p.test.ok ? "Works" : "Failed"} · ${p.test.detail}`) : "—",
-        ),
+        h("td", {}, p.test ? testCell(p.test) : "Not tested yet"),
         h("td", {}, input),
         h(
           "td",
@@ -92,8 +108,17 @@ function renderProviders(data) {
           p.key_set
             ? btn(
                 "Rotate",
-                () => {
+                async () => {
                   if (!input.value.trim()) return toast("Paste the next key first");
+                  if (
+                    !(await confirmAction({
+                      title: `Rotate ${p.name} key?`,
+                      body: `The old key stops working in ${data.rotate_window_min} minutes. Apps switch to the next key on their next config refresh.`,
+                      blast: "Affects: every non-BYO company using this provider.",
+                      confirmLabel: "Rotate key",
+                    }))
+                  )
+                    return;
                   return run(async () => {
                     renderProviders(
                       await api(`/api/owner/keys/${p.key_env}/rotate`, {
@@ -146,6 +171,14 @@ function renderProviders(data) {
             : null,
         ),
       );
+      window.Validate.bind({
+        buttons: [...row.querySelectorAll(".act button")].filter((b) =>
+          ["Save", "Replace", "Rotate"].includes(b.textContent),
+        ),
+        after: input,
+        rules: [{ el: input, label: `${p.name} key` }],
+      });
+      return row;
     }),
   );
 }
@@ -192,13 +225,13 @@ async function loadRouting() {
 }
 function benchText(b) {
   if (!b) return "Never benchmarked — R1 not verified";
-  return `${b.ok ? "Meets R1" : "Misses R1"} · p50 ${b.p50_ms ?? "—"} · p95 ${b.p95_ms ?? "—"} ms · ${fmtDate(b.at)}`;
+  return `${b.ok ? "Meets R1" : "Misses R1"} · p50 ${b.p50_ms ?? "—"} · p95 ${b.p95_ms ?? "—"} ms · ${fmtTime(b.at)}`;
 }
 function keySourceBadge(ks) {
   if (!ks) return null;
   if (ks.source === "missing")
     return h("span", { class: "status bad" }, ks.label || "No key — will fail");
-  const when = ks.updated_at ? ` · saved ${fmtDate(ks.updated_at)}` : "";
+  const when = ks.updated_at ? ` · saved ${fmtTime(ks.updated_at)}` : "";
   return h("span", { class: "status ok" }, `${ks.label}${when}`);
 }
 function renderRouting(data) {
@@ -218,12 +251,16 @@ function renderRouting(data) {
                 h(
                   "span",
                   { class: "status warn" },
-                  `${unbenchmarked.length} live stage(s) have never been benchmarked against R1 (1,500 ms)`,
+                  window.Labels.codeSpan(
+                    `${unbenchmarked.length} live ${plural(unbenchmarked.length, "stage")} ${plural(unbenchmarked.length, "has", "have")} never been benchmarked against R1 (1,500 ms)`,
+                  ),
                 ),
                 h(
                   "span",
                   { class: "meta" },
-                  "Enable the weekly Routing job to verify live stages meet R1.",
+                  window.Labels.codeLinks(
+                    "Enable the weekly Routing job to verify live stages meet R1.",
+                  ),
                 ),
               ),
               btn("Open Routing job", () => show("routingjob"), "primary"),
@@ -240,15 +277,20 @@ function renderRouting(data) {
         { "aria-label": `Vendor for ${s.label}` },
         vendors.map((p) => h("option", { value: p.id, selected: p.id === s.provider_id }, p.name)),
       );
-      const model = h("input", {
-        "aria-label": `Model for ${s.label}`,
+      const optionsFor = () =>
+        window.SearchSelect.modelOptions(providerList.find((p) => p.id === pick.value)?.models);
+      const modelSel = window.SearchSelect.create({
+        label: `Model for ${s.label}`,
+        options: optionsFor(),
         value: s.model || "",
-        spellcheck: "false",
-        autocomplete: "off",
+        placeholder: "Search or type a model…",
+        allowCustom: true,
       });
+      const model = modelSel.el;
+      pick.addEventListener("change", () => modelSel.setOptions(optionsFor(), true));
       const prev = s.history.length > 0;
       const liveLabel = s.live ? (s.benchmark?.ok ? " Live" : " Live (unverified)") : null;
-      return h(
+      const row = h(
         "tr",
         {},
         h(
@@ -270,10 +312,10 @@ function renderRouting(data) {
           "td",
           {},
           s.benchmark
-            ? status(s.benchmark.ok, benchText(s.benchmark))
-            : h("span", { class: "status warn" }, benchText(null)),
+            ? status(s.benchmark.ok, window.Labels.codeSpan(benchText(s.benchmark)))
+            : h("span", { class: "status warn" }, window.Labels.codeSpan(benchText(null))),
         ),
-        h("td", {}, pick, " ", model),
+        h("td", { class: "pick-cell" }, pick, " ", model),
         h(
           "td",
           { class: "act" },
@@ -297,10 +339,11 @@ function renderRouting(data) {
             "Use",
             () =>
               run(async () => {
+                modelSel.commit();
                 renderRouting(
                   await api(`/api/owner/routes/${s.id}`, {
                     method: "PUT",
-                    body: { provider: pick.value, model: model.value.trim() },
+                    body: { provider: pick.value, model: modelSel.getValue() },
                   }),
                 );
               }, `${s.label} changed; the next call uses it`),
@@ -324,6 +367,15 @@ function renderRouting(data) {
             : null,
         ),
       );
+      window.Validate.bind({
+        buttons: [...row.querySelectorAll(".act button")].filter((b) => b.textContent === "Use"),
+        after: model,
+        rules: [
+          { el: pick, label: "Vendor" },
+          { value: () => modelSel.input.value, label: "Model" },
+        ],
+      });
+      return row;
     }),
   );
 }
@@ -331,6 +383,32 @@ function renderRouting(data) {
 // --- prompt studio -------------------------------------------------------------------------
 let promptData = null;
 let previewTimer = null;
+// The company picker is the shared searchable selector (SS-203, D5); getValue() is the id.
+const promptCompanySel = window.SearchSelect.create({
+  id: "promptCompany",
+  label: "Company",
+  placeholder: "Search companies…",
+});
+$("#promptCompanyHost").append(promptCompanySel.el);
+// What the editor currently shows, and the text it loaded: switching away from edited text asks
+// first (SS-304, reusing the SS-106 dirty tracker).
+const promptShown = { key: "", scope: "platform", company: "" };
+const promptTracker = window.SaveBar.createTracker({
+  body: () => $("#promptBody").value,
+  addendum: () => $("#promptAddendum").value,
+});
+const promptDirty = () =>
+  promptTracker
+    .changed()
+    .some((k) => !$(k === "body" ? "#promptBodyWrap" : "#promptAddendumWrap").hidden);
+async function confirmDiscardDraft() {
+  if (!promptDirty()) return true;
+  return confirmAction({
+    title: "Discard your unsaved draft?",
+    body: "The text you edited is not saved as a draft yet. Switching now loses it.",
+    confirmLabel: "Discard draft",
+  });
+}
 
 function activePromptSource(promptItem, scope, companyId, companyMode = "inherit") {
   const publishedCompany =
@@ -363,18 +441,25 @@ function activePromptSource(promptItem, scope, companyId, companyMode = "inherit
   };
 }
 
+// SS-401: the picker shows each prompt's registry name; its description and raw key sit under it.
+let promptLabels = null;
 async function loadPrompts() {
-  const companyId = $("#promptScope").value === "company" ? $("#promptCompany").value : "";
+  const companyId = $("#promptScope").value === "company" ? promptCompanySel.getValue() : "";
   const url = companyId
     ? `/api/owner/prompts?company_id=${encodeURIComponent(companyId)}`
     : "/api/owner/prompts";
-  promptData = await api(url);
+  [promptData, promptLabels] = await Promise.all([api(url), window.Labels.load()]);
   const sel = $("#promptKey");
   const keep = sel.value;
-  sel.replaceChildren(...promptData.prompts.map((p) => h("option", { value: p.key }, p.key)));
+  sel.replaceChildren(
+    ...promptData.prompts.map((p) =>
+      h("option", { value: p.key }, promptLabels.promptEntry(p.key)?.name || p.key),
+    ),
+  );
   if (keep) sel.value = keep;
-  await companyOptions($("#promptCompany"), true);
-  if (companyId) $("#promptCompany").value = companyId;
+  ownerCompanies = (await api("/api/owner/companies")).companies;
+  promptCompanySel.setOptions(ownerCompanies.map((c) => ({ value: c.id, label: c.name })));
+  window.Validate.refreshAll();
   renderPrompt(true);
 }
 
@@ -382,7 +467,7 @@ async function refreshPromptPreview() {
   const key = $("#promptKey").value;
   if (!key) return;
   const scope = $("#promptScope").value;
-  const companyId = scope === "company" ? $("#promptCompany").value || null : null;
+  const companyId = scope === "company" ? promptCompanySel.getValue() || null : null;
   const mode = scope === "company" ? $("#promptCompanyMode").value : "inherit";
   const bodyPayload = {
     key,
@@ -416,14 +501,27 @@ function schedulePreviewRefresh() {
   }, 220);
 }
 
-$("#promptKey").addEventListener("change", () => renderPrompt(true));
-$("#promptScope").addEventListener("change", () => {
+$("#promptKey").addEventListener("change", async () => {
+  if (!(await confirmDiscardDraft())) {
+    $("#promptKey").value = promptShown.key;
+    return;
+  }
+  renderPrompt(true);
+});
+$("#promptScope").addEventListener("change", async () => {
+  if (!(await confirmDiscardDraft())) {
+    $("#promptScope").value = promptShown.scope;
+    return;
+  }
   loadPrompts().catch((err) => toast(err.message));
 });
-$("#promptCompany").addEventListener("change", () => {
-  if ($("#promptScope").value === "company") {
-    loadPrompts().catch((err) => toast(err.message));
+$("#promptCompany").addEventListener("change", async () => {
+  if ($("#promptScope").value !== "company") return;
+  if (!(await confirmDiscardDraft())) {
+    promptCompanySel.setValue(promptShown.company);
+    return;
   }
+  loadPrompts().catch((err) => toast(err.message));
 });
 $("#promptCompanyMode").addEventListener("change", () => {
   renderPrompt(true, true);
@@ -433,8 +531,13 @@ $("#promptAddendum").addEventListener("input", schedulePreviewRefresh);
 $("#promptPreviewBtn").addEventListener("click", () => {
   refreshPromptPreview();
 });
+window.Validate.bind({
+  buttons: $("#saveAddendumBtn"),
+  after: $("#resetAddendumBtn"),
+  rules: [{ value: () => promptCompanySel.getValue(), label: "Company" }],
+});
 $("#saveAddendumBtn").addEventListener("click", () => {
-  const companyId = $("#promptCompany").value;
+  const companyId = promptCompanySel.getValue();
   if (!companyId) return toast("Select a company first");
   run(async () => {
     await api(`/api/owner/companies/${encodeURIComponent(companyId)}/prompts/addendum`, {
@@ -449,7 +552,7 @@ $("#saveAddendumBtn").addEventListener("click", () => {
   }, "Company addendum saved");
 });
 function revertCompanyPromptToInherit() {
-  const companyId = $("#promptCompany").value;
+  const companyId = promptCompanySel.getValue();
   if (!companyId) return toast("Select a company first");
   const key = $("#promptKey").value;
   run(async () => {
@@ -471,8 +574,36 @@ $("#revertInheritBtn").addEventListener("click", revertCompanyPromptToInherit);
 
 function testText(t) {
   if (!t) return "Not tested";
-  if (t.p95_ms === undefined) return `${t.passed ? "Pass" : "Fail"} · ${t.detail}`;
+  if (t.p95_ms === undefined) {
+    const q = typeof t.quality === "number" ? ` · quality ${Math.round(t.quality * 100)}%` : "";
+    return `${t.passed ? "Pass" : "Fail"}${q} · ${t.detail}`;
+  }
   return `${t.passed ? "Pass" : "Fail"} · quality ${Math.round(t.quality * 100)}% (seed ${Math.round((t.baseline_quality ?? 0) * 100)}%) · p50 ${t.p50_ms} · p95 ${t.p95_ms} ms · synthetic`;
+}
+// Publish is always offered for a version that is not live. The server requires a passing test
+// before a first publish; until there is one the button is off and the reason sits beside it.
+function publishControls(v) {
+  if (v.status === "published") return [];
+  const publish = (label) =>
+    btn(
+      label,
+      () =>
+        run(async () => {
+          await api(`/api/owner/prompts/${v.id}/publish`, { method: "POST", body: {} });
+          await loadPrompts();
+        }, `v${v.version} is live`),
+      "primary",
+    );
+  if (v.published_at || v.test?.passed)
+    return [publish(v.published_at ? "Roll back to this" : "Publish")];
+  const reason = v.test
+    ? "Test failed — fix the prompt, then test again"
+    : "Test this version first";
+  const hint = h("span", { class: "field-hint", id: `pub-hint-${v.id}` }, reason);
+  const button = publish("Publish");
+  button.disabled = true;
+  button.setAttribute("aria-describedby", hint.id);
+  return [button, hint];
 }
 function renderPrompt(resetBody, preserveMode = false) {
   const p =
@@ -480,8 +611,8 @@ function renderPrompt(resetBody, preserveMode = false) {
   if (!p) return;
   const scope = $("#promptScope").value;
   const isCompany = scope === "company";
-  const companyId = isCompany ? $("#promptCompany").value : "";
-  $("#promptCompany").disabled = !isCompany;
+  const companyId = isCompany ? promptCompanySel.getValue() : "";
+  promptCompanySel.setDisabled(!isCompany);
   $("#promptCompanyModeWrap").hidden = !isCompany;
 
   const hasPublishedOverride =
@@ -505,11 +636,21 @@ function renderPrompt(resetBody, preserveMode = false) {
 
   const active = activePromptSource(p, scope, companyId, activeMode);
   $("#promptActiveBadge").textContent = active.label;
+  const about = promptLabels?.promptEntry(p.key);
+  $("#promptAbout").replaceChildren(
+    ...(about ? [h("span", { class: "label-desc" }, about.description)] : []),
+    h("span", { class: "raw-key" }, p.key),
+  );
   $("#promptVars").textContent = `Prompt variables: ${p.variables.join(", ") || "none"}`;
   $("#promptPlatVars").textContent = promptData.platform_variables?.length
     ? `Allowlisted platform variables: ${promptData.platform_variables.join(", ")}`
     : "";
   if (resetBody) $("#promptBody").value = active.body;
+  promptShown.key = p.key;
+  promptShown.scope = scope;
+  promptShown.company = companyId;
+  if (resetBody) promptTracker.baseline();
+  window.Validate.refreshAll();
   const name = (id) => ownerCompanies.find((c) => c.id === id)?.name || "a company";
   const rows = [
     ...[...p.versions].reverse().map((v) =>
@@ -527,7 +668,11 @@ function renderPrompt(resetBody, preserveMode = false) {
               ? "Draft"
               : "Earlier",
         ),
-        h("td", {}, v.test ? status(v.test.passed, testText(v.test)) : "Not tested"),
+        h(
+          "td",
+          {},
+          v.test ? status(v.test.passed, window.Labels.codeSpan(testText(v.test))) : "Not tested",
+        ),
         h(
           "td",
           { class: "act" },
@@ -539,17 +684,7 @@ function renderPrompt(resetBody, preserveMode = false) {
               await loadPrompts();
             }, `v${v.version} tested`),
           ),
-          v.status !== "published" && (v.test?.passed || v.published_at)
-            ? btn(
-                v.published_at ? "Roll back to this" : "Publish",
-                () =>
-                  run(async () => {
-                    await api(`/api/owner/prompts/${v.id}/publish`, { method: "POST", body: {} });
-                    await loadPrompts();
-                  }, `v${v.version} is live`),
-                "primary",
-              )
-            : null,
+          ...publishControls(v),
           v.status === "published"
             ? btn("Back to default", () =>
                 run(async () => {
@@ -573,17 +708,28 @@ function renderPrompt(resetBody, preserveMode = false) {
           ? "Earlier"
           : status(true, "Live"),
       ),
-      h("td", {}, "—"),
-      h("td", {}, ""),
+      h("td", {}, "Baseline a test must match"),
+      h("td", {}, h("span", { class: "note" }, "Built in — nothing to publish here")),
     ),
   ];
   $("#promptVersions tbody").replaceChildren(...rows);
   refreshPromptPreview();
 }
+window.Validate.bind({
+  buttons: $("#saveDraftBtn"),
+  rules: [
+    { el: $("#promptBody"), label: "Prompt text" },
+    {
+      value: () => promptCompanySel.getValue(),
+      label: "Company",
+      applies: () => $("#promptScope").value === "company",
+    },
+  ],
+});
 $("#promptForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const scope = $("#promptScope").value;
-  const companyId = scope === "company" ? $("#promptCompany").value : undefined;
+  const companyId = scope === "company" ? promptCompanySel.getValue() : undefined;
   if (scope === "company") {
     if (!companyId) return toast("Select a company first");
     if ($("#promptCompanyMode").value !== "replace") {
@@ -620,33 +766,43 @@ const ENGINE_CATEGORY_TITLES = {
   intelligence: "Company Intelligence Thresholds",
 };
 
+// SS-401: each setting reads as its registry name (the server's label if the registry has none).
+let platEngineLabels = null;
+const platEngineEntry = (s) =>
+  platEngineLabels?.engineEntry(s.key) || { name: s.label || s.key, description: "" };
 async function loadEngineDefaults() {
-  renderEngineDefaults(await api("/api/owner/engine-defaults"));
+  const [data, labels] = await Promise.all([
+    api("/api/owner/engine-defaults"),
+    window.Labels.load(),
+  ]);
+  platEngineLabels = labels;
+  renderEngineDefaults(data);
 }
 
 function buildEngineInput(setting) {
   const inputId = `plat-${setting.key.replace(/[^a-z0-9_-]/gi, "_")}`;
+  const label = platEngineEntry(setting).name;
   if (setting.value_type === "boolean") {
-    const chk = h("input", { id: inputId, type: "checkbox", "aria-label": setting.label });
+    const chk = h("input", { id: inputId, type: "checkbox", "aria-label": label });
     chk.checked = Boolean(setting.effective_value);
-    return { el: chk, read: () => chk.checked };
+    return { el: chk, read: () => chk.checked, write: (v) => (chk.checked = Boolean(v)) };
   }
   if (setting.value_type === "select") {
     const opts = setting.bounds?.options || ["low", "medium", "high"];
     const sel = h(
       "select",
-      { id: inputId, "aria-label": setting.label },
+      { id: inputId, "aria-label": label },
       ...opts.map((o) => h("option", { value: o }, o)),
     );
     if (setting.effective_value !== null && setting.effective_value !== undefined) {
       sel.value = String(setting.effective_value);
     }
-    return { el: sel, read: () => sel.value };
+    return { el: sel, read: () => sel.value, write: (v) => (sel.value = String(v)) };
   }
   const attrs = {
     id: inputId,
     type: "number",
-    "aria-label": setting.label,
+    "aria-label": label,
     value: setting.effective_value ?? "",
   };
   if (setting.bounds) {
@@ -661,6 +817,7 @@ function buildEngineInput(setting) {
       const val = Number(inp.value);
       return Number.isNaN(val) ? inp.value : val;
     },
+    write: (v) => (inp.value = v),
   };
 }
 
@@ -671,34 +828,26 @@ function renderEngineDefaults(data) {
     byCategory.get(s.category).push(s);
   }
   const sections = [];
+  const engineFields = {};
   for (const [cat, items] of byCategory.entries()) {
     const rows = items.map((s) => {
       const ctrl = buildEngineInput(s);
-      const saveBtn = btn(
-        "Save",
-        () =>
-          run(async () => {
-            await api("/api/owner/engine-defaults", {
-              method: "PATCH",
-              body: { [s.key]: ctrl.read() },
+      engineFields[s.key] = { read: ctrl.read, write: ctrl.write };
+      const resetBtn = btn("Reset to default", () =>
+        run(
+          async () => {
+            await api(`/api/owner/engine-defaults/${encodeURIComponent(s.key)}`, {
+              method: "DELETE",
             });
             await loadEngineDefaults();
-          }, `${s.key} updated`),
-        "primary",
+          },
+          `${platEngineEntry(s).name} reverted to seed default`,
+        ),
       );
-      const resetBtn = btn("Reset", () =>
-        run(async () => {
-          await api(`/api/owner/engine-defaults/${encodeURIComponent(s.key)}`, {
-            method: "DELETE",
-          });
-          await loadEngineDefaults();
-        }, `${s.key} reverted to seed default`),
-      );
-      resetBtn.disabled = s.source !== "platform";
       return h(
         "tr",
         {},
-        h("th", { scope: "row" }, h("div", {}, s.label), h("div", { class: "note" }, s.key)),
+        h("th", { scope: "row" }, window.Labels.labelNodes(platEngineEntry(s), s.key)),
         h("td", {}, ctrl.el),
         h(
           "td",
@@ -706,7 +855,7 @@ function renderEngineDefaults(data) {
           s.default_value === null || s.default_value === undefined ? "—" : String(s.default_value),
         ),
         h("td", {}, s.source === "platform" ? status(true, "Platform override") : "Seed default"),
-        h("td", { class: "act" }, saveBtn, resetBtn),
+        h("td", { class: "act" }, s.source === "platform" ? resetBtn : null),
       );
     });
     sections.push(
@@ -716,7 +865,11 @@ function renderEngineDefaults(data) {
         h("div", { class: "engine-head" }, h("h2", {}, ENGINE_CATEGORY_TITLES[cat] || cat)),
         h(
           "section",
-          { class: "table-wrap", tabindex: "0", "aria-label": `${cat} defaults` },
+          {
+            class: "table-wrap",
+            tabindex: "0",
+            "aria-label": `${ENGINE_CATEGORY_TITLES[cat] || cat} defaults`,
+          },
           h(
             "table",
             {},
@@ -739,9 +892,33 @@ function renderEngineDefaults(data) {
       ),
     );
   }
-  $("#engineDefaultsBox").replaceChildren(...sections);
+  const engineWrap = h("div", { class: "engine-groups" }, ...sections);
+  const engineBar = window.SaveBar.create({
+    host: engineWrap,
+    fields: engineFields,
+    onSave: async (keys, now) => {
+      try {
+        for (const key of keys) {
+          await api("/api/owner/engine-defaults", { method: "PATCH", body: { [key]: now[key] } });
+        }
+      } catch (err) {
+        toast(err.message);
+        return false;
+      }
+      await loadEngineDefaults();
+      const one = platEngineLabels?.engineEntry(keys[0])?.name || keys[0];
+      toast(keys.length === 1 ? `${one} updated` : `${keys.length} settings updated`);
+      return true;
+    },
+  });
+  engineWrap.append(engineBar.el);
+  $("#engineDefaultsBox").replaceChildren(engineWrap);
 }
 
+window.Validate.bind({
+  buttons: $("#engineIntegrationForm button[type=submit]"),
+  rules: [{ el: $("#engineIntegrationInput"), label: "Integration source key" }],
+});
 $("#engineIntegrationForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const raw = $("#engineIntegrationInput").value.trim().toLowerCase();
@@ -751,14 +928,18 @@ $("#engineIntegrationForm").addEventListener("submit", (e) => {
     : raw.startsWith("integration:")
       ? `context_sources.${raw}`
       : `context_sources.integration:${raw}`;
-  run(async () => {
-    await api("/api/owner/engine-defaults", {
-      method: "PATCH",
-      body: { [key]: true },
-    });
-    $("#engineIntegrationInput").value = "";
-    await loadEngineDefaults();
-  }, `Registered ${key}`);
+  run(
+    async () => {
+      await api("/api/owner/engine-defaults", {
+        method: "PATCH",
+        body: { [key]: true },
+      });
+      $("#engineIntegrationInput").value = "";
+      window.Validate.refreshAll();
+      await loadEngineDefaults();
+    },
+    `Registered ${platEngineLabels?.engineEntry(key)?.name || key}`,
+  );
 });
 
 // --- health board (ZC-06) ------------------------------------------------------------------
@@ -768,7 +949,7 @@ async function loadHealth() {
 function renderHealth(data) {
   const r = data.rule;
   $("#healthRule").textContent =
-    `Auto-demotion: ${r.threshold} failures from at least ${r.min_companies} companies within ${r.window_min} min demote a vendor for ${r.demote_min} min. Manual demotion lasts ${r.manual_demote_min || 30} min.`;
+    `Auto-demotion: ${r.threshold} ${plural(r.threshold, "failure")} from at least ${r.min_companies} ${plural(r.min_companies, "company", "companies")} within ${r.window_min} min demote a vendor for ${r.demote_min} min. Manual demotion lasts ${r.manual_demote_min || 30} min.`;
   $("#health tbody").replaceChildren(
     ...data.providers.map((p) =>
       h(
@@ -779,10 +960,7 @@ function renderHealth(data) {
           "td",
           {},
           p.demoted
-            ? status(
-                false,
-                `Demoted until ${new Date(p.until).toLocaleTimeString()}${p.manual ? " (by you)" : ""}`,
-              )
+            ? status(false, `Demoted until ${fmtTime(p.until)}${p.manual ? " (by you)" : ""}`)
             : status(true, "Primary as set"),
           p.reason && p.demoted ? h("small", { class: "kill-note" }, ` ${p.reason}`) : null,
         ),
@@ -828,22 +1006,50 @@ function renderHealth(data) {
 }
 
 // --- Zoho clients (ZC-01) ------------------------------------------------------------------
+// The override's company picker is the shared searchable selector (SS-203, D5).
+const ovrCompanySel = window.SearchSelect.create({
+  id: "ovrCompany",
+  label: "Company",
+  placeholder: "Search companies…",
+});
+$("#ovrCompanyHost").append(ovrCompanySel.el);
 async function loadZohoClients() {
   renderZohoClients(await api("/api/owner/zoho/clients"));
-  await companyOptions($("#ovrCompany"));
+  ownerCompanies = (await api("/api/owner/companies")).companies;
+  ovrCompanySel.setOptions(ownerCompanies.map((c) => ({ value: c.id, label: c.name })));
+  window.Validate.refreshAll();
 }
+// owner.js no longer provides a table helper, so the two register lists build their own.
+const registerTable = (head, rows) =>
+  h(
+    "div",
+    { class: "table-wrap" },
+    h(
+      "table",
+      {},
+      h("thead", {}, h("tr", {}, ...head.map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, ...rows.map((r) => h("tr", {}, ...r.map((c) => h("td", {}, c))))),
+    ),
+  );
+const emptyWithAction = (text, actionLabel, focusId) =>
+  h(
+    "p",
+    { class: "empty" },
+    `${text} `,
+    btn(actionLabel, () => $(`#${focusId}`).focus(), "ghost"),
+  );
 function renderZohoClients(z) {
   $("#zohoMain").textContent = z.platform.configured
-    ? `Client ID ends ${z.platform.client_id_ends ?? "…"} · home ${z.platform.dc ?? "—"} · saved ${fmtDate(z.platform.updated_at)}`
+    ? `Client ID ends ${z.platform.client_id_ends ?? "…"} · main data centre ${z.platform.dc ?? "—"} · saved ${fmtTime(z.platform.updated_at)}`
     : "No main client yet (Account › Zoho OAuth client).";
   $("#dcList").replaceChildren(
     z.dc_clients.length
-      ? table(
+      ? registerTable(
           ["Data centre", "Client ID", "Saved", ""],
           z.dc_clients.map((c) => [
             c.dc,
             `ends ${c.client_id_ends}`,
-            fmtDate(c.updated_at),
+            fmtTime(c.updated_at),
             btn(
               "Remove",
               async () => {
@@ -866,21 +1072,21 @@ function renderZohoClients(z) {
             ),
           ]),
         )
-      : h(
-          "p",
-          { class: "empty" },
-          "No per-data-centre secrets saved yet — the main Zoho client is used.",
+      : emptyWithAction(
+          "No per-data-centre secrets yet, so the main client's secret is used in every data centre. Save a per-DC secret above to add one.",
+          "Go to the form",
+          "dcId",
         ),
   );
   $("#ovrList").replaceChildren(
     z.overrides.length
-      ? table(
+      ? registerTable(
           ["Company", "Data centre", "Client ID", "Saved", ""],
           z.overrides.map((o) => [
             o.company,
             o.dc,
             `ends ${o.client_id_ends}`,
-            fmtDate(o.updated_at),
+            fmtTime(o.updated_at),
             btn(
               "Remove",
               async () => {
@@ -905,9 +1111,20 @@ function renderZohoClients(z) {
             ),
           ]),
         )
-      : h("p", { class: "empty" }, "No company overrides yet — every company uses the AGN client."),
+      : emptyWithAction(
+          "No company overrides yet, so every company uses the AGN client. Save a company override above to give one company its own Zoho app.",
+          "Go to the form",
+          "ovrCompany",
+        ),
   );
 }
+window.Validate.bind({
+  buttons: $("#dcForm button[type=submit]"),
+  rules: [
+    { el: $("#dcId"), label: "Client ID" },
+    { el: $("#dcSecret"), label: "Client secret" },
+  ],
+});
 $("#dcForm").addEventListener("submit", (e) => {
   e.preventDefault();
   run(async () => {
@@ -919,13 +1136,22 @@ $("#dcForm").addEventListener("submit", (e) => {
     );
     $("#dcSecret").value = "";
     $("#dcId").value = "";
+    window.Validate.refreshAll();
   }, "Saved");
+});
+window.Validate.bind({
+  buttons: $("#ovrForm button[type=submit]"),
+  rules: [
+    { value: () => ovrCompanySel.getValue(), label: "Company" },
+    { el: $("#ovrId"), label: "Client ID" },
+    { el: $("#ovrSecret"), label: "Client secret" },
+  ],
 });
 $("#ovrForm").addEventListener("submit", (e) => {
   e.preventDefault();
   run(async () => {
     renderZohoClients(
-      await api(`/api/owner/companies/${$("#ovrCompany").value}/zoho-client`, {
+      await api(`/api/owner/companies/${ovrCompanySel.getValue()}/zoho-client`, {
         method: "PUT",
         body: {
           client_id: $("#ovrId").value,
@@ -936,15 +1162,24 @@ $("#ovrForm").addEventListener("submit", (e) => {
     );
     $("#ovrSecret").value = "";
     $("#ovrId").value = "";
+    window.Validate.refreshAll();
   }, "Override saved");
 });
 
 // --- sign-up queue (ZC-10) -----------------------------------------------------------------
+let hookHasSecret = false;
+const hookPostUrl = () => `${location.origin}/hooks/zoho-forms/signup`;
 async function loadSignups() {
   const data = await api("/api/owner/signups");
-  $("#hookUrl").textContent = `${location.origin}/hooks/zoho-forms/signup`;
+  $("#hookUrl").textContent = hookPostUrl();
+  hookHasSecret = Boolean(data.secret_set_at);
+  const testBtn = $("#hookTest");
+  testBtn.disabled = !data.secret_set_at;
+  testBtn.title = data.secret_set_at
+    ? ""
+    : "Make a webhook secret first: without one the webhook refuses every sign-up.";
   $("#hookState").textContent = data.secret_set_at
-    ? `Secret set ${fmtDate(data.secret_set_at)}. It is shown only once; make a new one if it is lost.`
+    ? `Secret set ${fmtTime(data.secret_set_at)}. It is shown only once; make a new one if it is lost.`
     : "No secret yet: the webhook refuses every sign-up until you make one.";
   const refEl = $("#hookRefused");
   if (refEl) {
@@ -970,14 +1205,14 @@ async function loadSignups() {
               s.status === "trial" || s.status === "active"
                 ? status(
                     true,
-                    s.status === "trial" ? `Trial to ${fmtDate(s.trial_ends_at)}` : "Active",
+                    s.status === "trial" ? `Trial to ${fmtTime(s.trial_ends_at)}` : "Active",
                   )
                 : status(false, s.status === "deleted" ? "Deleted" : "Suspended"),
             ),
             h(
               "td",
               {},
-              s.invited_at ? `Sent ${fmtWhen(s.invited_at)}` : "Not sent",
+              s.invited_at ? `Invite sent ${fmtWhen(s.invited_at)}` : "No invite sent",
               h("br"),
               s.approved_at
                 ? h("small", {}, `Approved ${fmtWhen(s.approved_at)}`)
@@ -991,12 +1226,19 @@ async function loadSignups() {
                     "Approve",
                     () =>
                       run(async () => {
-                        await api(`/api/owner/signups/${s.id}/approve`, {
+                        const r = await api(`/api/owner/signups/${s.id}/approve`, {
                           method: "POST",
                           body: {},
                         });
                         await loadSignups();
-                      }, `${s.company} approved: calls use AGN's providers now`),
+                        toast(
+                          r.invite === "failed"
+                            ? `${s.company} approved, but the invite email failed: approve again to retry it`
+                            : r.invite === "sent"
+                              ? `${s.company} approved and the invite was sent to ${s.email}`
+                              : `${s.company} approved: calls use AGN's providers now`,
+                        );
+                      }),
                     "primary",
                   )
                 : null,
@@ -1056,17 +1298,39 @@ async function loadSignups() {
       : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, "No sign-ups yet."))]),
   );
 }
-$("#hookRotate").addEventListener("click", () =>
-  run(async () => {
+const copyHook = (selector, what) =>
+  navigator.clipboard?.writeText($(selector).textContent).then(
+    () => toast(`${what} copied`),
+    () => toast("Select the text and copy it"),
+  );
+function hideHookSecret() {
+  $("#hookSecretValue").textContent = "";
+  $("#hookSecretArea").hidden = true;
+}
+$("#hookCopyUrl").addEventListener("click", () => copyHook("#hookSecretUrl", "POST URL"));
+$("#hookCopyHeader").addEventListener("click", () => copyHook("#hookSecretHeader", "Header name"));
+$("#hookCopyValue").addEventListener("click", () => copyHook("#hookSecretValue", "Header value"));
+$("#hookSecretDone").addEventListener("click", hideHookSecret);
+$("#hookRotate").addEventListener("click", async () => {
+  if (
+    hookHasSecret &&
+    !(await confirmAction({
+      title: "Rotate the sign-up secret?",
+      body: "The old secret stops working immediately; update Zoho Forms with the new one.",
+      blast: "Affects: the live Zoho Forms sign-up webhook until it is updated.",
+      confirmLabel: "Make new secret",
+    }))
+  )
+    return;
+  await run(async () => {
     const r = await api("/api/owner/signups/secret", { method: "POST", body: {} });
-    oneTimeSecret(
-      "Webhook secret",
-      `Put this in Zoho Forms as the value of the custom header ${r.header}. The old secret stops working now. It is not shown again.`,
-      r.secret,
-    );
+    $("#hookSecretUrl").textContent = hookPostUrl();
+    $("#hookSecretHeader").textContent = r.header;
+    $("#hookSecretValue").textContent = r.secret;
+    $("#hookSecretArea").hidden = false;
     await loadSignups();
-  }),
-);
+  });
+});
 $("#hookTest")?.addEventListener("click", () =>
   run(async () => {
     await api("/api/owner/signups/test", { method: "POST", body: {} });
@@ -1161,8 +1425,45 @@ async function loadSpend() {
   const data = await api("/api/owner/spend");
   const policyEl = $("#spendPolicy p");
   if (policyEl && data.at_cap_behaviour) policyEl.textContent = data.at_cap_behaviour;
+  const priceNote = `Prices from seed table, checked ${data.checked} — not a vendor bill`;
   $("#spendNote").textContent =
     `Estimates from seed/models/prices.yaml (checked ${data.checked}); not a vendor bill. Stages a company runs on its own keys (BYO) are not counted.`;
+  $("#spendScope").textContent = `Platform keys only — BYO stages not counted. ${priceNote}.`;
+  const jobCap =
+    data.routing_job_cap_usd === null || data.routing_job_cap_usd === undefined
+      ? "not set"
+      : `${Number(data.routing_job_cap_usd).toFixed(2)} USD`;
+  $("#spendCapNote").textContent =
+    `Company monthly spend cap — separate from the routing-job budget cap (${jobCap}, set under Routing job).`;
+  const spendSum = data.companies.reduce((a, c) => a + c.spend_usd, 0);
+  const capped = data.companies.filter((c) => c.cap_usd !== null);
+  const capSum = capped.reduce((a, c) => a + c.cap_usd, 0);
+  $("#spend tfoot").replaceChildren(
+    h(
+      "tr",
+      {},
+      h("th", { scope: "row" }, "Total"),
+      h(
+        "td",
+        { class: "num" },
+        `${spendSum.toFixed(2)} USD`,
+        h("small", { class: "ss-muted" }, ` platform keys · prices checked ${data.checked}`),
+      ),
+      h(
+        "td",
+        { class: "num" },
+        `${capSum.toFixed(2)} USD`,
+        h(
+          "small",
+          { class: "ss-muted" },
+          ` ${capped.length} of ${data.companies.length} have a cap`,
+        ),
+      ),
+      h("td", {}),
+      h("td", {}),
+      h("td", {}),
+    ),
+  );
   $("#spend tbody").replaceChildren(
     ...data.companies.map((c) => {
       const input = h("input", {
@@ -1170,7 +1471,7 @@ async function loadSpend() {
         min: "1",
         step: "1",
         inputmode: "decimal",
-        "aria-label": `New monthly cap for ${c.name}`,
+        "aria-label": `New company monthly spend cap for ${c.name}`,
         placeholder: c.cap_usd === null ? "Not set" : String(c.cap_usd),
       });
       const [tone, text] = SPEND_STATE[c.status];
@@ -1193,7 +1494,7 @@ async function loadSpend() {
           },
           cap === null ? `${c.name}: cap removed` : `${c.name}: cap saved`,
         );
-      return h(
+      const row = h(
         "tr",
         {},
         h("th", { scope: "row" }, c.name),
@@ -1210,9 +1511,29 @@ async function loadSpend() {
               input.value.trim() ? put(Number(input.value)) : toast("Enter a cap in US dollars"),
             "primary",
           ),
-          c.cap_usd === null ? null : btn("Remove cap", () => put(null)),
+          c.cap_usd === null
+            ? null
+            : btn("Remove cap", async () => {
+                if (
+                  !(await confirmAction({
+                    title: `Remove the monthly spend cap for ${c.name}?`,
+                    body: "Calls will continue with no spend guardrail.",
+                    confirmLabel: "Remove cap",
+                  }))
+                )
+                  return;
+                await put(null);
+              }),
         ),
       );
+      window.Validate.bind({
+        buttons: [...row.querySelectorAll(".act button")].filter(
+          (b) => b.textContent === "Set cap",
+        ),
+        after: input,
+        rules: [{ el: input, label: "Monthly cap" }],
+      });
+      return row;
     }),
   );
 }

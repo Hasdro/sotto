@@ -4,26 +4,10 @@ const DAY = 86400000;
 let companies = [];
 
 const fmtNum = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString());
-const fmtDateTime = (ms) => {
-  if (!ms) return "—";
-  try {
-    return `${new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dubai", year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms))} GST`;
-  } catch {
-    return new Date(ms).toLocaleString();
-  }
-};
-const fmtDate = (t) =>
-  t
-    ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
-    : "—";
-const fmtWhen = (t) => {
-  if (!t) return "never";
-  const d = Date.now() - t;
-  if (d < 60000) return "just now";
-  if (d < 3600000) return `${Math.round(d / 60000)} min ago`;
-  if (d < DAY) return `${Math.round(d / 3600000)} h ago`;
-  return `${Math.round(d / DAY)} days ago`;
-};
+// Timestamps come from format.js (SS-402). fmtDay is a calendar-day bucket label, not a timestamp.
+const fmtDay = (t) =>
+  new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const fmtWhen = fmtTimeWithAgo;
 
 api.onUnauthorized = (path) => {
   if (path === "/api/owner/login") return false;
@@ -37,6 +21,8 @@ function showLogin() {
   $("#email").focus();
 }
 
+let tourTimer = null;
+
 async function start() {
   try {
     const me = await api("/api/owner/me");
@@ -49,9 +35,17 @@ async function start() {
       show("account");
       $("#pwMsg").textContent = "First sign-in: choose your own password to open the console.";
     } else {
-      show("overview");
-      // Round 3 (D-091): the admin tour plays once, unless dismissed.
-      if (localStorage.getItem("sotto.adminTourDone") !== "1") setTimeout(openTour, 600);
+      // SS-202: a #v-<known view> hash opens that view on load; anything else opens Overview.
+      const restored = viewFromHash();
+      show(restored || "overview");
+      // Round 3 (D-091): the admin tour plays once, unless dismissed. A hash-restored view
+      // is the owner's chosen destination, so the tour (which switches views) stays out.
+      if (!restored && localStorage.getItem("sotto.adminTourDone") !== "1") {
+        tourTimer = setTimeout(() => {
+          tourTimer = null;
+          openTour();
+        }, 600);
+      }
     }
   } catch {
     /* showLogin already ran */
@@ -79,13 +73,32 @@ $("#logout").addEventListener("click", async () => {
 
 for (const b of document.querySelectorAll(".tabs button"))
   b.addEventListener("click", () => show(b.dataset.view));
+// SS-401: decision and requirement codes in the view subtitles link to their glossary entries;
+// the text itself stays as written in index.html.
+for (const lead of document.querySelectorAll(".page-head .ss-lead"))
+  lead.replaceChildren(...window.Labels.codeLinks(lead.textContent));
+function viewFromHash() {
+  const m = /^#v-([a-z]+)$/.exec(location.hash);
+  if (!m) return null;
+  const known = [...document.querySelectorAll(".tabs button")].some(
+    (b) => b.dataset.view === m[1] && !b.hidden,
+  );
+  return known ? m[1] : null;
+}
 function show(view) {
+  // The first view change (the owner's own click) cancels the pending first-run tour.
+  if (tourTimer) {
+    clearTimeout(tourTimer);
+    tourTimer = null;
+  }
   for (const b of document.querySelectorAll(".tabs button")) {
     if (b.dataset.view === view) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   }
   for (const s of document.querySelectorAll(".view")) s.hidden = s.id !== `v-${view}`;
-  ({
+  // SS-202: keep the URL restorable without adding history entries.
+  history.replaceState(null, "", `${location.pathname}${location.search}#v-${view}`);
+  const loaders = {
     overview: loadOverview,
     companies: loadCompanies,
     features: loadFeatures,
@@ -101,12 +114,67 @@ function show(view) {
     health: () => window.platformViews.health(),
     zoho: () => window.platformViews.zoho(),
     signups: () => window.platformViews.signups(),
-    account: () => {
-      loadZoho();
-      loadSmtp();
-      loadGithub();
+    account: () => Promise.all([loadZoho(), loadSmtp(), loadGithub()]),
+  };
+  loadInto(view, loaders[view]);
+}
+
+// Loading and failure states for every view switch (SS-108). While a view's load runs, the
+// view keeps its heading, hides its other blocks and shows one skeleton; a rejected load
+// swaps the skeleton for an error line with Retry that re-runs the same load.
+const heldByView = {};
+const loadSeq = {};
+function viewSkeleton() {
+  return h(
+    "div",
+    { class: "skel", role: "status", "aria-busy": "true" },
+    h("span", { class: "skel-text" }, "Loading…"),
+    h("span", { class: "skel-line" }),
+    h("span", { class: "skel-line skel-line--short" }),
+  );
+}
+function viewError(message, onRetry) {
+  return h(
+    "div",
+    { class: "skel-error", role: "alert" },
+    h("p", { class: "error" }, message),
+    h("button", { type: "button", class: "ghost", onclick: onRetry }, "Retry"),
+  );
+}
+function loadInto(view, load) {
+  const sec = $(`#v-${view}`);
+  const held = heldByView[view] || new Set();
+  heldByView[view] = held;
+  const seq = (loadSeq[view] || 0) + 1;
+  loadSeq[view] = seq;
+  for (const el of sec.querySelectorAll(":scope > .skel, :scope > .skel-error")) el.remove();
+  for (const el of sec.children)
+    if (!el.hidden && !el.classList.contains("page-head")) {
+      el.hidden = true;
+      held.add(el);
+    }
+  const skel = viewSkeleton();
+  (sec.querySelector(":scope > .page-head") || sec).after(skel);
+  let result;
+  try {
+    result = Promise.resolve(load());
+  } catch (err) {
+    result = Promise.reject(err);
+  }
+  result.then(
+    () => {
+      if (loadSeq[view] !== seq) return;
+      skel.remove();
+      for (const el of held) el.hidden = false;
+      held.clear();
     },
-  })[view]();
+    (err) => {
+      if (loadSeq[view] !== seq) return;
+      skel.replaceWith(
+        viewError(err?.message || "Could not load this view.", () => loadInto(view, load)),
+      );
+    },
+  );
 }
 
 // --- overview ------------------------------------------------------------------------------
@@ -116,37 +184,62 @@ function speedTone(p95) {
   if (p95 <= 2500) return "warn";
   return "bad";
 }
+// SS-301: the queue is ordered by severity: P0 blocked revenue, P1 quality breach, P2 missing
+// guardrail. The server sends the items; the class of each id is decided here.
+const ATTENTION_SEVERITY = {
+  signup_webhook_missing: 0,
+  live_stage_no_key: 0,
+  speed_over_limit: 1,
+  bug_reports_new: 1,
+  unanswered_questions: 1,
+  spend_cap_alert: 1,
+  routing_job_off: 2,
+  spend_cap_missing: 2,
+};
+const SEVERITY_BUTTON = ["primary", "ghost sev-p1", "ghost sev-p2"];
 function renderAttention(data) {
   const el = $("#attention");
   if (!el) return;
-  const items = data?.items || [];
+  const items = (data?.items || [])
+    .map((item, i) => ({ item, i, sev: ATTENTION_SEVERITY[item.id] ?? 2 }))
+    .sort((a, b) => a.sev - b.sev || a.i - b.i);
   el.replaceChildren(
     items.length
       ? h(
-          "ul",
-          { class: "attention-list" },
-          items.map((item) =>
-            h(
-              "li",
-              { class: `attention-item ${item.severity === "red" ? "bad" : "warn"}` },
+          "div",
+          {},
+          h(
+            "p",
+            { id: "attentionOrder", class: "note" },
+            "Most urgent first: P0 blocked revenue, then P1 quality breach, then P2 missing guardrail.",
+          ),
+          h(
+            "ul",
+            { class: "attention-list" },
+            items.map(({ item, sev }) =>
               h(
-                "div",
-                { class: "attention-copy" },
+                "li",
+                { class: `attention-item ${item.severity === "red" ? "bad" : "warn"}` },
                 h(
-                  "span",
-                  { class: `status ${item.severity === "red" ? "bad" : "warn"}` },
-                  item.title,
+                  "div",
+                  { class: "attention-copy" },
+                  h(
+                    "span",
+                    { class: `status ${item.severity === "red" ? "bad" : "warn"}` },
+                    h("b", { class: `sev sev-p${sev}` }, `P${sev}`),
+                    window.Labels.codeSpan(` ${item.title}`),
+                  ),
+                  h("span", { class: "meta" }, window.Labels.codeLinks(item.detail)),
                 ),
-                h("span", { class: "meta" }, item.detail),
-              ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: item.severity === "red" ? "primary" : "ghost",
-                  onclick: () => item.view && show(item.view),
-                },
-                item.cta_label || "Open",
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: SEVERITY_BUTTON[sev],
+                    onclick: () => item.view && show(item.view),
+                  },
+                  item.cta_label || "Open",
+                ),
               ),
             ),
           ),
@@ -162,13 +255,20 @@ async function loadOverview() {
   renderAttention(att);
   const k = $("#kpis");
   const p95Tone = speedTone(s.p95_ms_30d);
-  const p95Calls = s.p95_calls_30d ? ` · ${fmtNum(s.p95_calls_30d)} calls` : "";
+  const p95Calls = s.p95_calls_30d
+    ? ` · ${fmtNum(s.p95_calls_30d)} ${plural(s.p95_calls_30d, "call")}`
+    : "";
+  const monthLabel = new Date(s.now).toLocaleDateString("en-US", {
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
   const speedTile = kpi(
-    "Speed (p95, 30 days)",
+    "Speed p95 · last 30 days",
     s.p95_ms_30d === null ? "—" : `${fmtNum(s.p95_ms_30d)} ms`,
     `limit 1,500 ms${p95Calls}`,
     p95Tone,
-    () => show("routing"),
+    "95th percentile of per-call p95 values, last 30 days",
   );
   k.replaceChildren(
     kpi(
@@ -179,24 +279,28 @@ async function loadOverview() {
     kpi("Users", s.users, `${s.active_today} active today`),
     kpi("Devices", s.devices, "signed in, not revoked"),
     kpi(
-      "Calls this month",
+      `Calls · ${monthLabel}`,
       s.month.calls,
-      `${fmtNum(s.month.minutes)} minute${s.month.minutes === 1 ? "" : "s"}`,
+      `${fmtNum(s.month.minutes)} ${plural(s.month.minutes, "minute")}`,
     ),
-    kpi("Cards this month", s.month.cards, `${fmtNum(s.month.holding_lines)} holding lines`),
+    kpi(`Cards · ${monthLabel}`, s.month.cards, `${fmtNum(s.month.holding_lines)} holding lines`),
     speedTile,
-    kpi("Unanswered questions", s.month.escalations, "this month"),
   );
   const stamp = $("#kpiStamp");
   if (stamp) {
     const at = s.computed_at || s.now;
     stamp.textContent = at
-      ? `Snapshot updated ${new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · 30-day chart total: ${fmtNum(s.calls_30d ?? 0)} calls`
+      ? `Snapshot updated ${fmtTime(at)} · 30-day chart total: ${fmtNum(s.calls_30d ?? 0)} ${plural(s.calls_30d ?? 0, "call")}`
       : "";
   }
   drawChart($("#chart"), s.daily, s.now);
   bars($("#statusBars"), s.by_status, { trial: "", active: "", expired: "warn", suspended: "bad" });
-  bars($("#platformBars"), s.platforms, {});
+  bars(
+    $("#platformBars"),
+    Object.fromEntries(Object.entries(s.platforms).map(([k, n]) => [platformName(k), n])),
+    {},
+  );
+  renderChartTable($("#chartTable"), s.daily, s.now);
   const tl = $("#trials");
   tl.replaceChildren(
     s.trials_ending.length
@@ -211,7 +315,7 @@ async function loadOverview() {
                 "tr",
                 { onclick: () => openCompany(c.id) },
                 h("td", {}, c.name, h("span", { class: "meta" }, c.admin_email || "")),
-                h("td", {}, `${c.days_left} day(s) left`),
+                h("td", {}, `${c.days_left} ${plural(c.days_left, "day", "days")} left`),
                 h("td", {}, `${c.minutes_used} / ${c.minutes_month} min`),
               ),
             ),
@@ -220,25 +324,71 @@ async function loadOverview() {
       : h("p", { class: "empty" }, "No trials end in the next 3 days."),
   );
 }
-function kpi(label, value, sub, tone = "", onclick = null) {
+let kpiHints = 0;
+// SS-301: no card is clickable (only Companies has a list to drill into), so none looks it.
+function kpi(label, value, sub, tone = "", hint = "") {
+  const hintId = hint ? `kpiHint${++kpiHints}` : "";
   return h(
     "div",
     {
-      class: `kpi${tone ? ` ${tone}` : ""}${onclick ? " clickable" : ""}`,
-      ...(onclick
-        ? {
-            role: "button",
-            tabindex: 0,
-            onclick,
-            onkeydown: (e) => (e.key === "Enter" || e.key === " ") && onclick(),
-          }
-        : {}),
+      class: `kpi${tone ? ` ${tone}` : ""}`,
+      ...(hint ? { title: hint, "aria-describedby": hintId } : {}),
     },
     h("div", { class: "label" }, label),
     h("div", { class: "value" }, typeof value === "number" ? fmtNum(value) : value),
     h("div", { class: "sub" }, sub),
+    hint ? h("span", { id: hintId, hidden: true }, hint) : null,
   );
 }
+const PLATFORM_NAMES = {
+  mac: "Mac",
+  windows: "Windows",
+  linux: "Linux",
+  web: "Web",
+  ios: "iPhone / iPad",
+  android: "Android",
+  extension: "Chrome extension",
+  unknown: "Unknown",
+};
+const platformName = (k) => PLATFORM_NAMES[k] || k;
+function renderChartTable(el, daily, now) {
+  const today = Math.floor(now / DAY);
+  const byDay = Object.fromEntries(daily.map((d) => [Math.floor(d.day / DAY), d]));
+  const rows = Array.from({ length: 30 }, (_, i) => today - 29 + i).map((d) =>
+    h(
+      "tr",
+      {},
+      h("th", { scope: "row" }, fmtDay(d * DAY)),
+      h("td", { class: "num" }, fmtNum(byDay[d]?.calls || 0)),
+      h("td", { class: "num" }, fmtNum(byDay[d]?.minutes || 0)),
+    ),
+  );
+  el.replaceChildren(
+    h(
+      "table",
+      {},
+      h("caption", { class: "sr-only" }, "Calls and minutes per day, last 30 days"),
+      h(
+        "thead",
+        {},
+        h(
+          "tr",
+          {},
+          h("th", { scope: "col" }, "Day"),
+          h("th", { scope: "col", class: "num" }, "Calls"),
+          h("th", { scope: "col", class: "num" }, "Minutes"),
+        ),
+      ),
+      h("tbody", {}, rows),
+    ),
+  );
+}
+$("#chartToggle")?.addEventListener("click", (e) => {
+  const open = e.currentTarget.getAttribute("aria-expanded") !== "true";
+  e.currentTarget.setAttribute("aria-expanded", String(open));
+  e.currentTarget.textContent = open ? "Hide data table" : "Show data table";
+  $("#chartTable").hidden = !open;
+});
 function bars(el, counts, tone) {
   const entries = Object.entries(counts);
   const max = Math.max(1, ...entries.map(([, n]) => n));
@@ -277,9 +427,10 @@ function drawChart(el, daily, now) {
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("role", "img");
+  const callTotal = calls.reduce((a, b) => a + b, 0);
   svg.setAttribute(
     "aria-label",
-    `Calls per day for the last 30 days; total ${calls.reduce((a, b) => a + b, 0)} calls`,
+    `Calls per day for the last 30 days; total ${callTotal} ${plural(callTotal, "call")}`,
   );
   const add = (tag, attrs, text) => {
     const e = document.createElementNS(NS, tag);
@@ -324,18 +475,57 @@ function drawChart(el, daily, now) {
 // --- companies -----------------------------------------------------------------------------
 async function loadCompanies() {
   companies = (await api("/api/owner/companies")).companies;
+  for (const th of document.querySelectorAll("#v-companies th.num")) {
+    if (th.textContent.trim() === "Speed p95") {
+      th.textContent = "Speed p95 · 30 days";
+      th.title = "95th percentile of per-call p95 values, last 30 days";
+    }
+  }
   renderCompanies();
 }
 $("#search").addEventListener("input", renderCompanies);
 $("#statusFilter").addEventListener("change", renderCompanies);
+// SS-302: filter options carry counts (within the current search); two empty states.
+const STATUS_LABELS = {
+  "": "All statuses",
+  trial: "Trial",
+  active: "Active",
+  expired: "Expired",
+  suspended: "Suspended",
+};
 function renderCompanies() {
-  const q = $("#search").value.trim().toLowerCase();
+  const raw = $("#search").value.trim();
+  const q = raw.toLowerCase();
   const st = $("#statusFilter").value;
-  const rows = companies.filter(
-    (c) =>
-      (!st || c.status === st) &&
-      (!q || c.name.toLowerCase().includes(q) || (c.admin_email || "").includes(q)),
+  const matchesQuery = companies.filter(
+    (c) => !q || c.name.toLowerCase().includes(q) || (c.admin_email || "").includes(q),
   );
+  for (const o of $("#statusFilter").options) {
+    const n = matchesQuery.filter((c) => !o.value || c.status === o.value).length;
+    o.textContent = `${STATUS_LABELS[o.value] ?? o.value} (${n})`;
+  }
+  const rows = matchesQuery.filter((c) => !st || c.status === st);
+  const clearSearch = () => {
+    $("#search").value = "";
+    renderCompanies();
+  };
+  const clearFilter = () => {
+    $("#statusFilter").value = "";
+    renderCompanies();
+  };
+  const emptyCell = () => {
+    if (!companies.length)
+      return "No companies yet. Companies appear when someone signs up in the app, or press New company.";
+    if (raw && !matchesQuery.length)
+      return [
+        `No company matches '${raw}'. `,
+        h("button", { type: "button", class: "ghost", onclick: clearSearch }, "Clear search"),
+      ];
+    return [
+      `No companies with status ${STATUS_LABELS[st] ?? st}. `,
+      h("button", { type: "button", class: "ghost", onclick: clearFilter }, "Clear filter"),
+    ];
+  };
   $("#companies tbody").replaceChildren(
     ...(rows.length
       ? rows.map((c) => {
@@ -346,10 +536,15 @@ function renderCompanies() {
             "tr",
             {
               tabindex: 0,
-              onclick: () => openCompany(c.id),
+              onclick: (e) => !e.target.closest("a") && openCompany(c.id),
               onkeydown: (e) => e.key === "Enter" && openCompany(c.id),
             },
-            h("td", {}, h("b", {}, c.name), h("span", { class: "meta" }, c.admin_email || "")),
+            h(
+              "td",
+              {},
+              h("b", {}, h("a", { href: companyHref(c.id) }, c.name)),
+              h("span", { class: "meta" }, c.admin_email || ""),
+            ),
             h(
               "td",
               {},
@@ -373,7 +568,7 @@ function renderCompanies() {
             ),
             h("td", { class: "num" }, fmtNum(c.calls_30d)),
             (() => {
-              const p95 = c.p95_ms_30d !== undefined ? c.p95_ms_30d : c.p95_avg_ms;
+              const p95 = c.p95_ms_30d;
               const tone = speedTone(p95);
               return h(
                 "td",
@@ -386,26 +581,16 @@ function renderCompanies() {
             h("td", {}, fmtWhen(c.last_active)),
           );
         })
-      : [
-          h(
-            "tr",
-            {},
-            h(
-              "td",
-              { colspan: 7, class: "empty" },
-              companies.length
-                ? "No company matches."
-                : "No companies yet. Companies appear when someone signs up in the app, or press New company.",
-            ),
-          ),
-        ]),
+      : [h("tr", {}, h("td", { colspan: 7, class: "empty" }, emptyCell()))]),
   );
 }
 
-// Round 2 (D-078): a company opens as its own page, in a new tab, where the vendor does
-// Gallabox, email per user and the other per-company work. Same origin, same sign-in.
+// Round 2 (D-078): a company opens as its own page, where the vendor does Gallabox, email
+// per user and the other per-company work. Same origin, same sign-in. SS-302: same tab, so a
+// second click never piles up tabs; Back returns to the console view (#v-companies).
+const companyHref = (id) => `/owner/company.html?id=${encodeURIComponent(id)}`;
 function openCompany(id) {
-  window.open(`/owner/company.html?id=${encodeURIComponent(id)}`, "_blank", "noopener");
+  location.assign(companyHref(id));
 }
 
 function showSecret(title, value) {
@@ -430,6 +615,20 @@ $("#newCompany").addEventListener("click", () => {
   $("#newDialog").showModal();
 });
 $("#nCancel").addEventListener("click", () => $("#newDialog").close());
+window.Validate.bind({
+  buttons: $("#newForm button[type=submit]"),
+  after: $("#newForm .row"),
+  rules: [
+    { el: $("#nName"), label: "Company name" },
+    { el: $("#nAdmin"), label: "Admin name" },
+    {
+      el: $("#nEmail"),
+      label: "Admin email",
+      valid: window.Validate.isEmail,
+      reason: "must be a valid email address",
+    },
+  ],
+});
 $("#newForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const rawCap = $("#nCap")?.value?.trim() || "";
@@ -453,202 +652,46 @@ $("#newForm").addEventListener("submit", async (e) => {
 });
 
 // --- features: entitlement matrix and kill switch (D-028) --------------------------------------
-const FEATURE_META = {
-  call_state: {
-    name: "Call state",
-    group: "Live call",
-    desc: "Tracks live call stage and intent.",
-  },
-  talk_meter: {
-    name: "Talk meter",
-    group: "Live call",
-    desc: "Live agent vs customer talk ratio.",
-  },
-  card_style_v2: {
-    name: "Card tone",
-    group: "Live call",
-    desc: "Company tone and banned phrases on live cards.",
-  },
-  card_ratings: {
-    name: "Card ratings",
-    group: "Live call",
-    desc: "Helpful / not helpful feedback on cards.",
-  },
-  prep: { name: "Call prep", group: "Live call", desc: "Pre-call brief and meeting context." },
-  prep_coach: {
-    name: "Prep coach",
-    group: "Live call",
-    desc: "Interactive AI prep before a call.",
-  },
-  call_review: {
-    name: "Call review",
-    group: "After-call & Coaching",
-    desc: "Post-call rubric scores and summary.",
-  },
-  postcall_wizard: {
-    name: "Post-call wizard",
-    group: "After-call & Coaching",
-    desc: "Guided after-call wrap-up steps.",
-  },
-  follow_up: {
-    name: "Follow-up drafts",
-    group: "After-call & Coaching",
-    desc: "AI-drafted follow-up messages.",
-  },
-  followup_plan: {
-    name: "Follow-up plan",
-    group: "After-call & Coaching",
-    desc: "Scheduled follow-up steps after calls.",
-  },
-  recordings: {
-    name: "Recordings",
-    group: "After-call & Coaching",
-    desc: "Call audio upload and playback.",
-  },
-  reports: {
-    name: "Reports",
-    group: "After-call & Coaching",
-    desc: "Team call volume and skill reports.",
-  },
-  voice_coach: {
-    name: "Voice coach",
-    group: "After-call & Coaching",
-    desc: "Spoken post-call coaching sessions.",
-  },
-  morning_brief: {
-    name: "Morning brief",
-    group: "After-call & Coaching",
-    desc: "Daily 08:00 summary of today's meetings.",
-  },
-  style_memory: {
-    name: "Style memory",
-    group: "After-call & Coaching",
-    desc: "Per-agent writing and phrasing rules.",
-  },
-  learned_instructions: {
-    name: "Learned instructions",
-    group: "After-call & Coaching",
-    desc: "Auto-suggested rules from rated cards.",
-  },
-  company_intelligence: {
-    name: "Company Intelligence",
-    group: "After-call & Coaching",
-    desc: "Cross-call recurring questions, objection clusters, and playbook gaps.",
-  },
-  integrations: {
-    name: "Integrations",
-    group: "CRM & Messaging",
-    desc: "Master switch for CRM and messaging.",
-  },
-  zoho: {
-    name: "Zoho CRM",
-    group: "CRM & Messaging",
-    desc: "Read meetings/contacts and save call notes.",
-  },
-  zoho_watch: {
-    name: "Zoho live sync",
-    group: "CRM & Messaging",
-    desc: "Real-time Zoho webhook notifications.",
-  },
-  gallabox: {
-    name: "Gallabox",
-    group: "CRM & Messaging",
-    desc: "WhatsApp Business API integration.",
-  },
-  whatsapp: {
-    name: "WhatsApp",
-    group: "CRM & Messaging",
-    desc: "Send approved WhatsApp templates.",
-  },
-  whatsapp_status: {
-    name: "WhatsApp status",
-    group: "CRM & Messaging",
-    desc: "Track sent, delivered, and read receipts.",
-  },
-  meeting_reminders: {
-    name: "Meeting reminders",
-    group: "CRM & Messaging",
-    desc: "Automated WhatsApp meeting reminders.",
-  },
-  email_send: {
-    name: "Send email",
-    group: "CRM & Messaging",
-    desc: "Send follow-up emails via SMTP.",
-  },
-  email_attachments: {
-    name: "Email attachments",
-    group: "CRM & Messaging",
-    desc: "Attach company files to follow-up emails.",
-  },
-  ai_knowledge: {
-    name: "AI knowledge",
-    group: "Admin & Platform",
-    desc: "Company knowledge fed to AI cards.",
-  },
-  playbook_bootstrap: {
-    name: "Playbook bootstrap",
-    group: "Admin & Platform",
-    desc: "Generate initial playbook from website/Zoho.",
-  },
-  setup_guide: {
-    name: "Setup guide",
-    group: "Admin & Platform",
-    desc: "In-app onboarding checklist.",
-  },
-  call_logs_github: {
-    name: "Call logs to GitHub",
-    group: "Admin & Platform",
-    desc: "Owner-gated telemetry export to GitHub.",
-  },
-  local_models_text: {
-    name: "Local text models",
-    group: "Admin & Platform",
-    desc: "Owner-gated local LLM endpoint.",
-  },
-  local_models_voice: {
-    name: "Local voice models",
-    group: "Admin & Platform",
-    desc: "Owner-gated local STT/voice endpoint.",
-  },
-};
-const featureMeta = (id) => FEATURE_META[id] || { name: id, group: "Other", desc: "" };
+// SS-401: names, descriptions and groups come from the server's naming registry (Labels); the
+// feature id stays the key the API and the typed confirmation use.
+let featureLabels = null;
+const featureMeta = (id) =>
+  featureLabels?.featureEntry(id) || { id, name: id, group: "Other", description: "" };
 const featureName = (id) => featureMeta(id).name;
+const featureLabel = (id) => window.Labels.labelNodes(featureLabels?.featureEntry(id), id);
 let featuresData = null;
 
 async function loadFeatures() {
-  renderFeatures(await api("/api/owner/features"));
+  const [data, labels] = await Promise.all([api("/api/owner/features"), window.Labels.load()]);
+  featureLabels = labels;
+  renderFeatures(data);
+}
+// SS-305: one feature order and grouping for the kill switches and the entitlements; the group
+// order is the registry's, then "Other" for a feature it does not name yet.
+function groupedFeatures(features) {
+  return [...(featureLabels?.groups || []), "Other"]
+    .map((group) => ({
+      group,
+      items: features.filter((f) => featureMeta(f.id).group === group),
+    }))
+    .filter((g) => g.items.length);
 }
 function renderFeatures(data) {
   featuresData = data;
-  const groups = [
-    "Live call",
-    "After-call & Coaching",
-    "CRM & Messaging",
-    "Admin & Platform",
-    "Other",
-  ];
   const killRows = [];
-  for (const grp of groups) {
-    const items = data.features.filter((f) => featureMeta(f.id).group === grp);
-    if (!items.length) continue;
+  for (const { group: grp, items } of groupedFeatures(data.features)) {
     killRows.push(h("tr", { class: "group-row" }, h("th", { colspan: 3, scope: "colgroup" }, grp)));
     for (const f of items) {
-      const meta = featureMeta(f.id);
       killRows.push(
         h(
           "tr",
           {},
-          h(
-            "th",
-            { scope: "row" },
-            meta.name,
-            meta.desc ? h("span", { class: "meta" }, meta.desc) : null,
-          ),
+          h("th", { scope: "row" }, featureLabel(f.id)),
           h(
             "td",
             {},
             f.killed_at
-              ? h("span", { class: "status bad" }, `Killed since ${fmtDate(f.killed_at)}`)
+              ? h("span", { class: "status bad" }, `Killed since ${fmtTime(f.killed_at)}`)
               : h("span", { class: "status ok" }, "Live"),
             f.built ? null : h("small", { class: "kill-note" }, " Not released yet"),
           ),
@@ -690,17 +733,16 @@ function renderMatrixForCompany() {
       "tr",
       {},
       h("th", { scope: "col" }, "Feature"),
-      h("th", { scope: "col" }, "Group"),
       h("th", { scope: "col", class: "center" }, "Entitled"),
     ),
   );
   if (!company) {
     $("#matrix tbody").replaceChildren(
-      h("tr", {}, h("td", { colspan: 3, class: "empty" }, "No companies yet.")),
+      h("tr", {}, h("td", { colspan: 2, class: "empty" }, "No companies yet.")),
     );
     return;
   }
-  const filtered = data.features.filter((f) => {
+  const matches = (f) => {
     if (!q) return true;
     const m = featureMeta(f.id);
     return (
@@ -708,70 +750,41 @@ function renderMatrixForCompany() {
       m.group.toLowerCase().includes(q) ||
       f.id.toLowerCase().includes(q)
     );
-  });
+  };
+  const rows = [];
+  for (const { group, items } of groupedFeatures(data.features)) {
+    const shown = items.filter(matches);
+    if (!shown.length) continue;
+    rows.push(h("tr", { class: "group-row" }, h("th", { colspan: 2, scope: "colgroup" }, group)));
+    for (const f of shown) {
+      const m = featureMeta(f.id);
+      rows.push(
+        h(
+          "tr",
+          {},
+          h("th", { scope: "row" }, featureLabel(f.id)),
+          h(
+            "td",
+            { class: "center" },
+            h("input", {
+              type: "checkbox",
+              checked: company.entitled[f.id],
+              "aria-label": `${m.name} for ${company.name}`,
+              onchange: (e) => setEntitled(company, f.id, e.target),
+            }),
+          ),
+        ),
+      );
+    }
+  }
   $("#matrix tbody").replaceChildren(
-    ...(filtered.length
-      ? filtered.map((f) => {
-          const m = featureMeta(f.id);
-          return h(
-            "tr",
-            {},
-            h("th", { scope: "row" }, m.name, m.desc ? h("span", { class: "meta" }, m.desc) : null),
-            h("td", {}, m.group),
-            h(
-              "td",
-              { class: "center" },
-              h("input", {
-                type: "checkbox",
-                checked: company.entitled[f.id],
-                "aria-label": `${m.name} for ${company.name}`,
-                onchange: (e) => setEntitled(company, f.id, e.target),
-              }),
-            ),
-          );
-        })
-      : [h("tr", {}, h("td", { colspan: 3, class: "empty" }, "No matching features."))]),
+    ...(rows.length
+      ? rows
+      : [h("tr", {}, h("td", { colspan: 2, class: "empty" }, "No matching features."))]),
   );
 }
 $("#matrixCompany")?.addEventListener("change", renderMatrixForCompany);
 $("#matrixSearch")?.addEventListener("input", renderMatrixForCompany);
-function confirmAction({ title, body, blast, confirmLabel = "Confirm", requireText = null }) {
-  return new Promise((resolve) => {
-    const dlg = $("#confirmDialog");
-    $("#confirmTitle").textContent = title;
-    $("#confirmBody").textContent = body;
-    const blastEl = $("#confirmBlast");
-    blastEl.textContent = blast || "";
-    blastEl.hidden = !blast;
-    const typeWrap = $("#confirmTypeWrap");
-    const input = $("#confirmInput");
-    const okBtn = $("#confirmOk");
-    const cancelBtn = $("#confirmCancel");
-    okBtn.textContent = confirmLabel;
-    input.value = "";
-    if (requireText) {
-      typeWrap.hidden = false;
-      $("#confirmTypeLabel").textContent = `Type "${requireText}" to confirm`;
-      okBtn.disabled = true;
-      input.oninput = () => {
-        okBtn.disabled = input.value !== requireText;
-      };
-    } else {
-      typeWrap.hidden = true;
-      okBtn.disabled = false;
-      input.oninput = null;
-    }
-    const done = (yes) => {
-      dlg.close();
-      resolve(yes);
-    };
-    cancelBtn.onclick = () => done(false);
-    okBtn.onclick = () => done(true);
-    dlg.oncancel = () => resolve(false);
-    dlg.showModal();
-    cancelBtn.focus();
-  });
-}
 function confirmKill(f) {
   return confirmAction({
     title: `Turn off ${featureName(f.id)} for everyone?`,
@@ -781,8 +794,18 @@ function confirmKill(f) {
     requireText: f.id,
   });
 }
+function confirmRestore(f) {
+  return confirmAction({
+    title: `Turn ${featureName(f.id)} back on for everyone?`,
+    body: `${featureName(f.id)} starts working again for every company that is entitled to it.`,
+    blast: "Affects: every company · apps follow within 10 minutes.",
+    confirmLabel: "Turn back on",
+    requireText: f.id,
+  });
+}
 async function setKill(f, killed) {
-  if (killed && !(await confirmKill(f))) return;
+  const ok = killed ? await confirmKill(f) : await confirmRestore(f);
+  if (!ok) return;
   try {
     renderFeatures(
       await api(`/api/owner/features/${f.id}/kill`, { method: "PUT", body: { killed } }),
@@ -810,21 +833,16 @@ async function setEntitled(c, feature, box) {
 // --- audit and account ---------------------------------------------------------------------
 let auditOffset = 0;
 const AUDIT_LIMIT = 50;
-function auditDetailCell(detail) {
-  const text = String(detail || "").trim();
-  if (!text) return h("td", {}, "—");
-  if (
-    (text.startsWith("{") && text.endsWith("}")) ||
-    (text.startsWith("[") && text.endsWith("]"))
-  ) {
-    try {
-      const pretty = JSON.stringify(JSON.parse(text), null, 2);
-      return h("td", {}, h("details", {}, h("summary", {}, "JSON details"), h("pre", {}, pretty)));
-    } catch {
-      /* fall through to plain text */
-    }
-  }
-  return h("td", {}, text);
+function fillAuditActions(actions) {
+  const sel = $("#auditAction");
+  if (!sel) return;
+  const keep = sel.value;
+  const list = actions || [];
+  sel.replaceChildren(
+    h("option", { value: "" }, "All actions"),
+    ...list.map((name) => h("option", { value: name }, name)),
+  );
+  sel.value = list.includes(keep) ? keep : "";
 }
 async function loadAudit(resetOffset = true) {
   if (resetOffset) auditOffset = 0;
@@ -846,22 +864,34 @@ async function loadAudit(resetOffset = true) {
   const act = $("#auditAction")?.value?.trim();
   if (q) params.set("q", q);
   if (cid) params.set("company_id", cid);
-  if (act) params.set("action", act);
+  if (act) {
+    params.set("action", act);
+    params.set("exact", "1");
+  }
   if ($("#auditHideNoise")?.checked) params.set("hide_noise", "1");
-  const data = await api(`/api/owner/audit?${params.toString()}`);
+  // SS-401: setting, prompt and feature keys in a detail read as their registry names; without
+  // the registry the details stay as logged.
+  const [data, names] = await Promise.all([
+    api(`/api/owner/audit?${params.toString()}`),
+    window.Labels.load().catch(() => null),
+  ]);
+  const named = (a) => names && ((text) => window.Labels.auditSubject(names, a.action, text));
   const items = data.items || [];
+  fillAuditActions(data.actions);
+  const hideLabel = $("#auditHideLabel");
+  if (hideLabel) hideLabel.textContent = window.AuditView.hideLabel(data.hidden_actions);
   $("#audit tbody").replaceChildren(
     ...(items.length
       ? items.map((a) =>
           h(
             "tr",
             {},
-            h("td", {}, fmtDateTime(a.at)),
+            h("td", {}, fmtTime(a.at)),
             h("td", {}, a.company || "—"),
             h("td", {}, a.actor || "—"),
             h("td", {}, a.action),
-            auditDetailCell(a.detail),
-            h("td", {}, a.ip || "—"),
+            window.AuditView.detailCell(h, a.detail, fmtTime, named(a)),
+            window.AuditView.ipCell(h, a.ip),
           ),
         )
       : [h("tr", {}, h("td", { colspan: 6, class: "empty" }, "Nothing logged yet."))]),
@@ -871,14 +901,15 @@ async function loadAudit(resetOffset = true) {
   if (pageEl) {
     const start = total ? auditOffset + 1 : 0;
     const end = auditOffset + items.length;
-    pageEl.textContent = `Showing ${start}–${end} of ${total}`;
+    const hidden = $("#auditHideNoise")?.checked ? (data.hidden ?? 0) : 0;
+    pageEl.textContent = `Showing ${start}–${end} · ${total} shown · ${hidden} hidden`;
   }
   if ($("#auditPrev")) $("#auditPrev").disabled = auditOffset === 0;
   if ($("#auditNext")) $("#auditNext").disabled = !data.has_more;
 }
 $("#auditSearch")?.addEventListener("input", () => loadAudit(true));
 $("#auditCompany")?.addEventListener("change", () => loadAudit(true));
-$("#auditAction")?.addEventListener("input", () => loadAudit(true));
+$("#auditAction")?.addEventListener("change", () => loadAudit(true));
 $("#auditHideNoise")?.addEventListener("change", () => loadAudit(true));
 $("#auditPrev")?.addEventListener("click", () => {
   auditOffset = Math.max(0, auditOffset - AUDIT_LIMIT);
@@ -887,6 +918,18 @@ $("#auditPrev")?.addEventListener("click", () => {
 $("#auditNext")?.addEventListener("click", () => {
   auditOffset += AUDIT_LIMIT;
   loadAudit(false);
+});
+window.Validate.bind({
+  buttons: $("#pwForm button[type=submit]"),
+  rules: [
+    { el: $("#pwCur"), label: "Current password" },
+    {
+      el: $("#pwNew"),
+      label: "New password",
+      valid: (v) => v.length >= 10,
+      reason: "must be at least 10 characters",
+    },
+  ],
 });
 $("#pwForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -904,9 +947,19 @@ $("#pwForm").addEventListener("submit", async (e) => {
 });
 
 // --- Zoho platform client (D-031): write-only; the server never sends the ID or secret back ---
+// SS-307: a write-only field never shows its value; a chip says it is saved and when.
+const savedOn = fmtTime;
+function setSavedChips(c, ids) {
+  for (const id of ids) {
+    const chip = $(`#${id}`);
+    chip.textContent = c.configured ? `Saved · ${savedOn(c.updated_at)}` : "";
+    chip.hidden = !c.configured;
+  }
+}
 function zohoState(c) {
+  setSavedChips(c, ["zohoIdChip", "zohoSecretChip"]);
   $("#zohoState").textContent = c.configured
-    ? `Saved (${c.dc}) on ${new Date(c.updated_at).toLocaleString()}. Paste new values to replace it.`
+    ? `Saved (${c.dc}) on ${fmtTime(c.updated_at)}. Paste new values to replace it.`
     : "No platform client yet.";
   $("#zohoRemove").hidden = !c.configured;
 }
@@ -917,6 +970,13 @@ async function loadZoho() {
     $("#zohoState").textContent = err.message;
   }
 }
+window.Validate.bind({
+  buttons: $("#zohoForm button[type=submit]"),
+  rules: [
+    { el: $("#zohoId"), label: "Client ID" },
+    { el: $("#zohoSecret"), label: "Client secret" },
+  ],
+});
 $("#zohoForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
@@ -939,10 +999,10 @@ $("#zohoForm").addEventListener("submit", async (e) => {
 $("#zohoRemove").addEventListener("click", async () => {
   if (
     !(await confirmAction({
-      title: "Remove platform Zoho client?",
+      title: "Remove Zoho client?",
       body: "Companies using the platform Zoho client will need to reconnect once a new client is saved.",
       blast: "Affects: every company without its own Zoho override.",
-      confirmLabel: "Remove client",
+      confirmLabel: "Remove Zoho client",
     }))
   )
     return;
@@ -956,8 +1016,9 @@ $("#zohoRemove").addEventListener("click", async () => {
 
 // --- platform SMTP (D-039): write-only; the server never sends the username or password back --
 function smtpState(c) {
+  setSavedChips(c, ["smtpUserChip", "smtpPassChip"]);
   $("#smtpState").textContent = c.configured
-    ? `Saved: ${c.host}:${c.port}, from ${c.from_name} <${c.from_address}>, on ${new Date(c.updated_at).toLocaleString()}.`
+    ? `Saved: ${c.host}:${c.port}, from ${c.from_name} <${c.from_address}>, on ${fmtTime(c.updated_at)}.`
     : "No platform mailbox yet.";
   if (c.configured) {
     $("#smtpHost").value = c.host;
@@ -975,6 +1036,20 @@ async function loadSmtp() {
     $("#smtpState").textContent = err.message;
   }
 }
+window.Validate.bind({
+  buttons: $("#smtpForm button[type=submit]"),
+  rules: [
+    { el: $("#smtpHost"), label: "SMTP server" },
+    { el: $("#smtpUser"), label: "Username" },
+    { el: $("#smtpFromName"), label: "From name" },
+    {
+      el: $("#smtpFrom"),
+      label: "From address",
+      valid: window.Validate.isEmail,
+      reason: "must be a valid email address",
+    },
+  ],
+});
 // RED-06: a typed mailbox address suggests the server; what the admin already typed stays.
 const smtpPresetHint = document.createElement("p");
 smtpPresetHint.className = "note";
@@ -990,6 +1065,8 @@ $("#smtpFrom").addEventListener("change", async () => {
     if (!$("#smtpHost").value.trim()) {
       $("#smtpHost").value = r.preset.host;
       $("#smtpPort").value = String(r.preset.port);
+      // A scripted fill fires no input event: let Validate (SS-107) see the new value.
+      $("#smtpHost").dispatchEvent(new Event("input", { bubbles: true }));
     }
     smtpPresetHint.textContent = `Detected: ${r.preset.label}`;
   } catch {
@@ -1014,6 +1091,7 @@ $("#smtpForm").addEventListener("submit", async (e) => {
     );
     $("#smtpUser").value = "";
     $("#smtpPass").value = "";
+    window.Validate.refreshAll();
     $("#smtpMsg").textContent = "Saved.";
   } catch (err) {
     $("#smtpMsg").textContent = err.message;
@@ -1033,10 +1111,10 @@ $("#smtpTest").addEventListener("click", async () => {
 $("#smtpRemove").addEventListener("click", async () => {
   if (
     !(await confirmAction({
-      title: "Remove platform mailbox?",
+      title: "Remove SMTP mailbox?",
       body: "Organisations without their own SMTP mailbox will not be able to send email, and welcome/OTP emails will stop.",
       blast: "Affects: platform invites, OTPs, and companies without their own mailbox.",
-      confirmLabel: "Remove mailbox",
+      confirmLabel: "Remove SMTP mailbox",
     }))
   )
     return;
@@ -1049,11 +1127,11 @@ $("#smtpRemove").addEventListener("click", async () => {
 });
 
 // --- GitHub issues (D-085): write-only token; the server never sends it back ----------------
-let githubReady = null; // {configured, repo} from GET /api/owner/github, or null while unknown
 function githubState(c) {
-  githubReady = c;
+  setSavedChips(c, ["githubTokenChip"]);
+  window.ReportIssue.setReady(c);
   $("#githubState").textContent = c.configured
-    ? `Saved · repo ${c.repo} · on ${new Date(c.updated_at).toLocaleString()}. Paste a new token to replace it.`
+    ? `Saved · repo ${c.repo} · on ${fmtTime(c.updated_at)}. Paste a new token to replace it.`
     : "No GitHub repo set yet.";
   if (c.configured && c.repo) $("#githubRepo").value = c.repo;
   $("#githubRemove").hidden = !c.configured;
@@ -1066,6 +1144,10 @@ async function loadGithub() {
     $("#githubState").textContent = err.message;
   }
 }
+window.Validate.bind({
+  buttons: $("#githubForm button[type=submit]"),
+  rules: [{ el: $("#githubRepo"), label: "Repository" }],
+});
 $("#githubForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
@@ -1093,10 +1175,10 @@ $("#githubTest").addEventListener("click", async () => {
 $("#githubRemove").addEventListener("click", async () => {
   if (
     !(await confirmAction({
-      title: "Remove GitHub repo and token?",
+      title: "Remove GitHub connection?",
       body: "Issue reporting from the console and bug-report submission to GitHub will stop working.",
       blast: "Affects: owner console issue reporting and bug-report triage.",
-      confirmLabel: "Remove GitHub config",
+      confirmLabel: "Remove GitHub connection",
     }))
   )
     return;
@@ -1108,107 +1190,30 @@ $("#githubRemove").addEventListener("click", async () => {
   }
 });
 
-// --- GitHub issue reporting (D-085): one icon button in every page head ----------------------
-let issueShotUrl = null;
+// --- GitHub issue reporting (D-085): the dialog and its logic live in report-issue.js --------
 function pageAddress() {
   const base = location.href.split("#")[0];
   const current = document.querySelector(".tabs button[aria-current='page']");
   const view = current ? current.dataset.view : null;
   return view ? `${base}#v-${view}` : base;
 }
-function bugIcon() {
-  // Stroke bug icon, same style as the sidebar icons (fill none, stroke currentColor).
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("class", "ico");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("focusable", "false");
-  svg.innerHTML =
-    '<ellipse cx="12" cy="14" rx="5" ry="6"/><path d="M12 8V5M9 5.5 7 3.5M15 5.5 17 3.5M7 12H3.5M7 16H3.5M17 12h3.5M17 16h3.5M10 14h4"/>';
-  return svg;
-}
-function addIssueButtons() {
-  for (const head of document.querySelectorAll(".page-head")) {
-    if (head.querySelector(".issue-btn")) continue;
-    const wrap = h("div", { class: "page-head-text" });
-    while (head.firstChild) wrap.append(head.firstChild);
-    const btn = h(
-      "button",
-      {
-        type: "button",
-        class: "ss-icon-btn issue-btn",
-        "aria-label": "Report an issue on GitHub",
-        title: "Report an issue on GitHub",
-        onclick: openIssueDialog,
-      },
-      bugIcon(),
-    );
-    head.append(wrap, btn);
-  }
-}
-async function openIssueDialog() {
-  $("#issueAddr").value = pageAddress();
-  $("#issueTitleInput").value = "";
-  $("#issueDesc").value = "";
-  $("#issueShot").value = "";
-  $("#issueShotState").textContent = "";
-  $("#issueMsg").textContent = "";
-  issueShotUrl = null;
-  if (githubReady === null) {
-    try {
-      githubReady = await api("/api/owner/github");
-    } catch {
-      githubReady = { configured: false };
-    }
-  }
-  $("#issueSubmit").disabled = !githubReady.configured;
-  $("#issueMsg").textContent = githubReady.configured
-    ? ""
-    : "GitHub is not set up yet — add the repo and token in Account › GitHub issues.";
-  $("#issueDialog").showModal();
-}
-$("#issueCancel").addEventListener("click", () => $("#issueDialog").close());
-$("#issueShot").addEventListener("change", async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  $("#issueShotState").textContent = "Uploading…";
-  try {
-    issueShotUrl = await attachIssueShot(file);
-    $("#issueShotState").textContent = "Screenshot attached.";
-  } catch (err) {
-    issueShotUrl = null;
-    $("#issueShotState").textContent = err.message;
-  }
-});
-$("#issueSubmit").addEventListener("click", async () => {
-  const title = $("#issueTitleInput").value.trim();
-  const body = $("#issueDesc").value.trim();
-  if (!title) {
-    $("#issueMsg").textContent = "Add a one-line summary first.";
-    return;
-  }
-  $("#issueMsg").textContent = "Sending…";
-  try {
-    const r = await api("/api/owner/github/issues", {
-      method: "POST",
-      body: {
-        title,
-        body,
-        page_url: $("#issueAddr").value,
-        ...(issueShotUrl ? { screenshot_url: issueShotUrl } : {}),
-      },
-    });
-    $("#issueMsg").textContent = `Created: ${r.issue_url}`;
-    toast("Issue created on GitHub");
-    setTimeout(() => $("#issueDialog").close(), 1200);
-  } catch (err) {
-    $("#issueMsg").textContent = err.message;
-  }
-});
-addIssueButtons();
+window.ReportIssue.init({ api, toast, pageAddress });
 
 // --- bug reports (D-086): review queue -------------------------------------------------------
 let bugReports = [];
+// The one status list: value = the server's slug (BUG_STATUSES in repositories/bugs.py,
+// checked by pytest), label = Title Case. The filter and the edit form are both built from it.
+const BUG_STATUS_OPTIONS = [
+  ["new", "New"],
+  ["reviewed", "Reviewed"],
+  ["submitted", "Submitted"],
+  ["closed", "Closed"],
+];
+const bugStatusLabel = (s) => (BUG_STATUS_OPTIONS.find(([v]) => v === s) || [s, s])[1];
+$("#bugFilter").replaceChildren(
+  h("option", { value: "" }, "All statuses"),
+  ...BUG_STATUS_OPTIONS.map(([value, label]) => h("option", { value }, label)),
+);
 async function loadBugReports() {
   const q = $("#bugFilter").value;
   const data = await api(`/api/owner/bug-reports${q ? `?status=${encodeURIComponent(q)}` : ""}`);
@@ -1222,11 +1227,11 @@ function bugStatusPill(s) {
     {
       class: `pill ${s === "submitted" ? "active" : s === "closed" ? "expired" : s === "reviewed" ? "trial" : ""}`,
     },
-    s,
+    bugStatusLabel(s),
   );
 }
 function renderBugs() {
-  $("#bugCount").textContent = `${bugReports.length} report${bugReports.length === 1 ? "" : "s"}`;
+  $("#bugCount").textContent = `${bugReports.length} ${plural(bugReports.length, "report")}`;
   $("#bugs tbody").replaceChildren(
     ...(bugReports.length
       ? bugReports.map((r) => bugRow(r))
@@ -1242,12 +1247,9 @@ function readablePageLabel(url) {
     return String(url || "page");
   }
 }
-function bugRow(r) {
-  const titleCell = h(
-    "td",
-    {},
-    h("b", {}, r.title),
-    r.description ? h("span", { class: "meta" }, r.description) : null,
+// The location and screenshot links; shown in both the read view and the edit form.
+function bugContextLinks(r) {
+  return [
     r.page_url
       ? h(
           "span",
@@ -1270,6 +1272,23 @@ function bugRow(r) {
           ),
         )
       : null,
+  ];
+}
+function bugGithubLink(r) {
+  if (!(r.status === "submitted" && r.github_issue_url)) return null;
+  return h(
+    "a",
+    { href: r.github_issue_url, target: "_blank", rel: "noopener noreferrer", class: "ghost" },
+    `View on GitHub #${r.github_issue_url.split("/").pop()}`,
+  );
+}
+function bugRow(r) {
+  const titleCell = h(
+    "td",
+    {},
+    h("b", {}, r.title),
+    r.description ? h("span", { class: "meta" }, r.description) : null,
+    ...bugContextLinks(r),
   );
   const statusCell = h("td", {}, bugStatusPill(r.status));
   const issueNum = r.github_issue_url ? r.github_issue_url.split("/").pop() : null;
@@ -1288,38 +1307,28 @@ function bugRow(r) {
   const editBtn = h("button", { type: "button", class: "ghost" }, "Edit");
   editBtn.onclick = () => editBugRow(r, titleCell, statusCell, actions);
   const submitAction =
-    r.status === "submitted" && r.github_issue_url
-      ? h(
-          "a",
-          {
-            href: r.github_issue_url,
-            target: "_blank",
-            rel: "noopener noreferrer",
-            class: "ghost",
-          },
-          `View on GitHub #${issueNum}`,
-        )
-      : h(
-          "button",
-          {
-            type: "button",
-            class: "primary",
-            disabled: r.status === "submitted",
-            onclick: async () => {
-              try {
-                const out = await api(`/api/owner/bug-reports/${r.id}/submit`, {
-                  method: "POST",
-                  body: {},
-                });
-                toast(`Issue created: ${out.issue_url}`);
-                loadBugReports();
-              } catch (err) {
-                toast(err.message);
-              }
-            },
-          },
-          "Submit to GitHub",
-        );
+    bugGithubLink(r) ||
+    h(
+      "button",
+      {
+        type: "button",
+        class: "primary",
+        disabled: r.status === "submitted",
+        onclick: async () => {
+          try {
+            const out = await api(`/api/owner/bug-reports/${r.id}/submit`, {
+              method: "POST",
+              body: {},
+            });
+            toast(`Issue created: ${out.issue_url}`);
+            loadBugReports();
+          } catch (err) {
+            toast(err.message);
+          }
+        },
+      },
+      "Submit to GitHub",
+    );
   actions.append(editBtn, " ", submitAction);
   return h(
     "tr",
@@ -1342,13 +1351,14 @@ function editBugRow(r, titleCell, statusCell, actions) {
   const statusSel = h(
     "select",
     { "aria-label": "Report status" },
-    ["new", "reviewed", "submitted", "closed"].map((s) =>
-      h("option", { value: s, selected: s === r.status }, s),
+    BUG_STATUS_OPTIONS.map(([value, label]) =>
+      h("option", { value, selected: value === r.status }, label),
     ),
   );
-  titleCell.replaceChildren(titleInput, descInput);
+  titleCell.replaceChildren(titleInput, descInput, ...bugContextLinks(r));
   statusCell.replaceChildren(statusSel);
   actions.replaceChildren();
+  const ghLink = bugGithubLink(r);
   const saveBtn = h("button", { type: "button", class: "primary" }, "Save");
   saveBtn.onclick = async () => {
     try {
@@ -1369,6 +1379,12 @@ function editBugRow(r, titleCell, statusCell, actions) {
   const cancelBtn = h("button", { type: "button", class: "ghost" }, "Cancel");
   cancelBtn.onclick = () => renderBugs();
   actions.append(saveBtn, " ", cancelBtn);
+  if (ghLink) actions.append(" ", ghLink);
+  window.Validate.bind({
+    buttons: saveBtn,
+    after: cancelBtn,
+    rules: [{ el: titleInput, label: "Title" }],
+  });
 }
 
 // --- admin tour (D-091) ----------------------------------------------------------------------
@@ -1415,16 +1431,16 @@ function renderTourStep() {
 }
 function openTour() {
   tourStep = 0;
-  $("#tourNever").checked = false;
   renderTourStep();
   $("#tourDialog").showModal();
 }
 function closeTour() {
-  if ($("#tourNever").checked) localStorage.setItem("sotto.adminTourDone", "1");
+  localStorage.setItem("sotto.adminTourDone", "1");
   $("#tourDialog").close();
 }
 $("#tourBtn").addEventListener("click", openTour);
 $("#tourSkip").addEventListener("click", closeTour);
+$("#tourClose").addEventListener("click", closeTour);
 $("#tourBack").addEventListener("click", () => {
   if (tourStep > 0) {
     tourStep -= 1;
@@ -1438,8 +1454,11 @@ $("#tourNext").addEventListener("click", () => {
     renderTourStep();
   }
 });
+// Escape closes the dialog without closeTour(); persist on that path too.
 $("#tourDialog").addEventListener("close", () => {
-  if ($("#tourNever").checked) localStorage.setItem("sotto.adminTourDone", "1");
+  localStorage.setItem("sotto.adminTourDone", "1");
 });
 
 start();
+
+window.OwnerPlans.fillPlanSelect($("#nPlan"));

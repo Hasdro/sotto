@@ -84,7 +84,7 @@ const OWNER_COMPANY = {
   minutes_month: 300,
   minutes_used: 120,
   calls_30d: 14,
-  p95_avg_ms: 1180,
+  p95_ms_30d: 1180,
   last_active: NOW - 3_600_000,
 };
 const OWNER_API = {

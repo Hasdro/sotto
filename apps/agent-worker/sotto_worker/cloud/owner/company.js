@@ -1,7 +1,6 @@
 // Company profile (round 2, D-078): one page per company, opened in a new tab from Companies.
 // Same origin, same owner sign-in. Plain JS, no build step, strict CSP (no inline code).
 
-const DAY = 86400000;
 const id = new URLSearchParams(location.search).get("id");
 let c = null;
 
@@ -17,22 +16,9 @@ const tileState = {
   engine: null, // {total, customized}
 };
 let currentTile = null; // section key open in #tileDialog, or null
-let issueShotUrl = null;
-let githubReady = null; // {configured, repo} from GET /api/owner/github, or null while unknown
 
 const fmtNum = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString());
-const fmtDate = (t) =>
-  t
-    ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
-    : "—";
-const fmtWhen = (t) => {
-  if (!t) return "never";
-  const d = Date.now() - t;
-  if (d < 60000) return "just now";
-  if (d < 3600000) return `${Math.round(d / 60000)} min ago`;
-  if (d < DAY) return `${Math.round(d / 3600000)} h ago`;
-  return `${Math.round(d / DAY)} days ago`;
-};
+const fmtWhen = fmtTimeWithAgo;
 
 api.onUnauthorized = () => {
   $("#signedOut").hidden = false;
@@ -86,53 +72,17 @@ $("#sCopy").addEventListener("click", () =>
     () => toast("Select the text and copy it"),
   ),
 );
-function confirmAction({ title, body, blast, confirmLabel = "Confirm", requireText = null }) {
-  return new Promise((resolve) => {
-    const dlg = $("#confirmDialog");
-    $("#confirmTitle").textContent = title;
-    $("#confirmBody").textContent = body;
-    const blastEl = $("#confirmBlast");
-    blastEl.textContent = blast || "";
-    blastEl.hidden = !blast;
-    const typeWrap = $("#confirmTypeWrap");
-    const input = $("#confirmInput");
-    const okBtn = $("#confirmOk");
-    const cancelBtn = $("#confirmCancel");
-    okBtn.textContent = confirmLabel;
-    input.value = "";
-    if (requireText) {
-      typeWrap.hidden = false;
-      $("#confirmTypeLabel").textContent = `Type "${requireText}" to confirm`;
-      okBtn.disabled = true;
-      input.oninput = () => {
-        okBtn.disabled = input.value !== requireText;
-      };
-    } else {
-      typeWrap.hidden = true;
-      okBtn.disabled = false;
-      input.oninput = null;
-    }
-    const done = (yes) => {
-      dlg.close();
-      resolve(yes);
-    };
-    cancelBtn.onclick = () => done(false);
-    okBtn.onclick = () => done(true);
-    dlg.oncancel = () => resolve(false);
-    dlg.showModal();
-    cancelBtn.focus();
-  });
-}
 
 // --- tiles (D-092): one tile per section; a tile opens its section in #tileDialog -------------
 // The section node is moved into the dialog while open and moved back on close, so every
 // existing renderer keeps working on the same node wherever it sits.
+const ENGINE_TITLE = "Live AI & Engine (company overrides)";
 const SECTIONS = {
   plan: { title: "Plan", sec: "sec-plan" },
   users: { title: "Users", sec: "sec-users" },
   integrations: { title: "Integrations", sec: "sec-integrations" },
   models: { title: "Models", sec: "sec-models" },
-  engine: { title: "Live AI & Engine", sec: "sec-engine" },
+  engine: { title: ENGINE_TITLE, sec: "sec-engine" },
   devices: { title: "Devices", sec: "sec-devices" },
   calls: { title: "Recent calls", sec: "sec-calls" },
   audit: { title: "Audit", sec: "sec-audit" },
@@ -145,13 +95,15 @@ function tileSummary(key) {
         dot: c.suspended ? "bad" : c.status === "trial" ? "warn" : "ok",
         head: c.plan,
         sub:
-          c.days_left !== null ? `${c.days_left} days left` : `${c.seats_used} / ${c.seats} seats`,
+          c.days_left !== null
+            ? `${c.days_left} ${plural(c.days_left, "day", "days")} left`
+            : `${c.seats_used} / ${c.seats} seats`,
       };
     case "users":
       return {
         dot: "neutral",
         head: String(c.users.length),
-        sub: c.users.length === 1 ? "user" : "users",
+        sub: plural(c.users.length, "user"),
       };
     case "integrations": {
       const parts = [
@@ -164,8 +116,14 @@ function tileSummary(key) {
       const known = parts.filter((s) => s !== null);
       const done = parts.filter((s) => s === "ok" || s === "warn").length;
       const bad = known.some((s) => s === "bad");
+      if (known.length < 5)
+        return {
+          dot: bad ? "bad" : "neutral",
+          head: "Checking…",
+          sub: `${known.length} of 5 checked so far`,
+        };
       return {
-        dot: bad ? "bad" : known.length < 5 ? "neutral" : done === 5 ? "ok" : "warn",
+        dot: bad ? "bad" : done === 5 ? "ok" : "warn",
         head: `${done} of 5`,
         sub: "integrations set up",
       };
@@ -177,7 +135,7 @@ function tileSummary(key) {
         dot: m.unavailable ? "bad" : m.companyRoutes ? "ok" : "neutral",
         head: `${m.companyRoutes} of ${m.stages} custom`,
         sub: m.unavailable
-          ? `${m.unavailable} model${m.unavailable === 1 ? "" : "s"} unavailable`
+          ? `${m.unavailable} ${plural(m.unavailable, "model")} unavailable`
           : "stages",
       };
     }
@@ -186,21 +144,23 @@ function tileSummary(key) {
       if (!eng) return { dot: "neutral", head: "—", sub: "engine settings" };
       return {
         dot: eng.customized ? "ok" : "neutral",
-        head: eng.customized ? `${eng.customized} customized` : "Inherited",
-        sub: `of ${eng.total} settings`,
+        head: eng.customized ? `${eng.customized} differ` : "Same as platform",
+        sub: eng.customized
+          ? `from platform, of ${eng.total} ${plural(eng.total, "setting")}`
+          : `${eng.total} ${plural(eng.total, "setting")}`,
       };
     }
     case "devices":
       return {
         dot: "neutral",
         head: String(c.devices.length),
-        sub: c.devices.length === 1 ? "device" : "devices",
+        sub: plural(c.devices.length, "device"),
       };
     case "calls":
       return {
         dot: "neutral",
         head: String(c.calls.length),
-        sub: c.calls.length === 1 ? "recent call" : "recent calls",
+        sub: plural(c.calls.length, "recent call"),
       };
     case "audit":
       return { dot: "neutral", head: String(c.audit.length), sub: "audit entries" };
@@ -246,22 +206,76 @@ function renderRollup() {
   ];
   const known = parts.filter((s) => s !== null).length;
   if (!known) {
-    $("#intRollup").textContent = "Checking integrations…";
+    $("#intRollup").textContent =
+      "Checking integrations… the count updates as each check finishes.";
     return;
   }
   if (known < 5) {
-    $("#intRollup").textContent = `Checking integrations… (${known} of 5 checked)`;
+    $("#intRollup").textContent =
+      `Checking integrations… (${known} of 5 checked so far; the count updates as each check finishes)`;
     return;
   }
   const done = parts.filter((s) => s === "ok" || s === "warn").length;
   $("#intRollup").textContent = `Integrations: ${done} of 5 set up.`;
 }
 function openTile(key) {
-  const sec = document.getElementById(SECTIONS[key].sec);
-  if (!sec) return;
+  if (!document.getElementById(SECTIONS[key].sec)) return;
   currentTile = key;
-  sec.scrollIntoView({ behavior: "smooth", block: "start" });
+  goToSection(SECTIONS[key].sec);
 }
+
+// --- one navigation system (SS-308) --------------------------------------------------------
+// Section links and summary cards both go through goToSection(): it writes the #sec-* hash and
+// marks the matching link active. Scrolling moves the active link; a click holds it until the
+// smooth scroll has settled so the page-bottom rule cannot override the target.
+const NAV = $("#companySubnav");
+const NAV_LINKS = [...NAV.querySelectorAll("a")];
+const NAV_IDS = NAV_LINKS.map((a) => a.getAttribute("href").slice(1));
+let navHold = 0;
+function setActive(sec) {
+  for (const a of NAV_LINKS) {
+    if (a.getAttribute("href") === `#${sec}`) a.setAttribute("aria-current", "location");
+    else a.removeAttribute("aria-current");
+  }
+}
+function goToSection(sec) {
+  const el = document.getElementById(sec);
+  if (!el) return;
+  if (location.hash !== `#${sec}`) history.pushState(null, "", `#${sec}`);
+  setActive(sec);
+  navHold = Date.now() + 200;
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function spyScroll() {
+  if (Date.now() < navHold) {
+    navHold = Date.now() + 200;
+    return;
+  }
+  const line = NAV.getBoundingClientRect().bottom + 24;
+  let cur = NAV_IDS[0];
+  for (const sec of NAV_IDS) {
+    const el = document.getElementById(sec);
+    if (el && el.getBoundingClientRect().top <= line) cur = sec;
+  }
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2)
+    cur = NAV_IDS[NAV_IDS.length - 1];
+  setActive(cur);
+}
+for (const a of NAV_LINKS) {
+  a.addEventListener("click", (e) => {
+    e.preventDefault();
+    goToSection(a.getAttribute("href").slice(1));
+  });
+}
+window.addEventListener("scroll", spyScroll, { passive: true });
+window.addEventListener("hashchange", () => {
+  const sec = location.hash.slice(1);
+  if (NAV_IDS.includes(sec)) {
+    setActive(sec);
+    navHold = Date.now() + 200;
+    document.getElementById(sec)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+});
 $("#tileClose").addEventListener("click", () => $("#tileDialog").close());
 $("#tileDialog").addEventListener("close", () => {
   const sec = currentTile ? document.getElementById(SECTIONS[currentTile].sec) : null;
@@ -269,103 +283,13 @@ $("#tileDialog").addEventListener("close", () => {
   currentTile = null;
 });
 
-// --- GitHub issue reporting (D-085) ----------------------------------------------------------
-// One icon button in the page head (JS-added so every page head gets one). The dialog
-// auto-fills the exact page address: location.href plus the open tile's section fragment.
+// --- GitHub issue reporting (D-085): the dialog and its logic live in report-issue.js --------
+// The dialog auto-fills the exact page address: location.href plus the open tile's section fragment.
 function pageAddress() {
   const base = location.href.split("#")[0];
   return currentTile ? `${base}#${SECTIONS[currentTile].sec}` : base;
 }
-function bugIcon() {
-  // Stroke bug icon, same style as the sidebar icons (fill none, stroke currentColor).
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("class", "ico");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("focusable", "false");
-  svg.innerHTML =
-    '<ellipse cx="12" cy="14" rx="5" ry="6"/><path d="M12 8V5M9 5.5 7 3.5M15 5.5 17 3.5M7 12H3.5M7 16H3.5M17 12h3.5M17 16h3.5M10 14h4"/>';
-  return svg;
-}
-function addIssueButton() {
-  for (const head of document.querySelectorAll(".page-head")) {
-    if (head.querySelector(".issue-btn")) continue;
-    const wrap = h("div", { class: "page-head-text" });
-    while (head.firstChild) wrap.append(head.firstChild);
-    const btn = h(
-      "button",
-      {
-        type: "button",
-        class: "ss-icon-btn issue-btn",
-        "aria-label": "Report an issue on GitHub",
-        title: "Report an issue on GitHub",
-        onclick: openIssueDialog,
-      },
-      bugIcon(),
-    );
-    head.append(wrap, btn);
-  }
-}
-async function openIssueDialog() {
-  $("#issueAddr").value = pageAddress();
-  $("#issueTitleInput").value = "";
-  $("#issueDesc").value = "";
-  $("#issueShot").value = "";
-  $("#issueShotState").textContent = "";
-  $("#issueMsg").textContent = "";
-  issueShotUrl = null;
-  if (githubReady === null) {
-    try {
-      githubReady = await api("/api/owner/github");
-    } catch {
-      githubReady = { configured: false };
-    }
-  }
-  $("#issueSubmit").disabled = !githubReady.configured;
-  $("#issueMsg").textContent = githubReady.configured
-    ? ""
-    : "GitHub is not set up yet — add the repo and token in the owner console › Account › GitHub issues.";
-  $("#issueDialog").showModal();
-}
-$("#issueCancel").addEventListener("click", () => $("#issueDialog").close());
-$("#issueShot").addEventListener("change", async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  $("#issueShotState").textContent = "Uploading…";
-  try {
-    issueShotUrl = await attachIssueShot(file);
-    $("#issueShotState").textContent = "Screenshot attached.";
-  } catch (err) {
-    issueShotUrl = null;
-    $("#issueShotState").textContent = err.message;
-  }
-});
-$("#issueSubmit").addEventListener("click", async () => {
-  const title = $("#issueTitleInput").value.trim();
-  const body = $("#issueDesc").value.trim();
-  if (!title) {
-    $("#issueMsg").textContent = "Add a one-line summary first.";
-    return;
-  }
-  $("#issueMsg").textContent = "Sending…";
-  try {
-    const r = await api("/api/owner/github/issues", {
-      method: "POST",
-      body: {
-        title,
-        body,
-        page_url: $("#issueAddr").value,
-        ...(issueShotUrl ? { screenshot_url: issueShotUrl } : {}),
-      },
-    });
-    $("#issueMsg").textContent = `Created: ${r.issue_url}`;
-    toast("Issue created on GitHub");
-    setTimeout(() => $("#issueDialog").close(), 1200);
-  } catch (err) {
-    $("#issueMsg").textContent = err.message;
-  }
-});
-addIssueButton();
+window.ReportIssue.init({ api, toast, pageAddress });
 
 async function load() {
   if (!id) {
@@ -377,8 +301,8 @@ async function load() {
   document.title = `${c.name} · AGN Sales Shield · Owner`;
   $("#cName").textContent = c.name;
   $("#cMeta").textContent =
-    `${c.plan} · ${c.seats_used} / ${c.seats} seats · ` +
-    `${fmtNum(c.minutes_used)} / ${fmtNum(c.minutes_month)} minutes this month`;
+    `${c.plan} · ${c.seats_used} / ${c.seats} ${plural(c.seats, "seat")} · ` +
+    `${fmtNum(c.minutes_used)} / ${fmtNum(c.minutes_month)} ${plural(c.minutes_month, "minute")} this month`;
   $("#page").hidden = false;
   renderStats();
   renderPlan();
@@ -396,6 +320,9 @@ async function load() {
   loadEngineConfig();
   loadSender();
   renderTiles();
+  const start = location.hash.slice(1);
+  if (NAV_IDS.includes(start)) goToSection(start);
+  else spyScroll();
 }
 load().catch((err) => {
   if (err.message !== "signed out") toast(err.message);
@@ -448,14 +375,16 @@ function renderStats() {
         h(
           "span",
           {},
-          c.days_left !== null ? `${c.days_left} days left (${fmtDate(c.ends_at)})` : c.plan,
+          c.days_left !== null
+            ? `${c.days_left} ${plural(c.days_left, "day", "days")} left (${fmtTime(c.ends_at)})`
+            : c.plan,
         ),
       ),
       h(
         "div",
         {},
         h("b", {}, `${fmtNum(c.minutes_used)} / ${fmtNum(c.minutes_month)}`),
-        h("span", {}, "minutes this month"),
+        h("span", {}, `${plural(c.minutes_month, "minute")} this month`),
       ),
       h("div", {}, h("b", {}, `${c.seats_used} / ${c.seats}`), h("span", {}, "seats used")),
     ),
@@ -463,13 +392,8 @@ function renderStats() {
 }
 
 function renderPlan() {
-  const plan = h(
-    "select",
-    { id: "fPlan" },
-    ["trial", "starter", "growth", "team", "custom", "scale"].map((p) =>
-      h("option", { value: p, selected: p === c.plan }, p),
-    ),
-  );
+  const plan = h("select", { id: "fPlan" });
+  window.OwnerPlans.fillPlanSelect(plan, c.plan);
   const seats = h("input", { id: "fSeats", type: "number", min: 1, value: c.seats });
   const mins = h("input", { id: "fMins", type: "number", min: 1, value: c.minutes_month });
   const extend = h("input", { id: "fExtend", type: "number", min: 0, max: 366, value: 0 });
@@ -481,15 +405,29 @@ function renderPlan() {
     if (Number(mins.value) !== c.minutes_month) body.minutes_month = Number(mins.value);
     if (Number(extend.value) > 0) body.extend_days = Number(extend.value);
     if (notes.value !== (c.notes || "")) body.notes = notes.value;
-    if (!Object.keys(body).length) return toast("Nothing changed");
+    if (!Object.keys(body).length) return true;
     try {
       c = await api(`/api/owner/companies/${c.id}`, { method: "PATCH", body });
       load();
       toast("Saved");
+      return true;
     } catch (err) {
       toast(err.message);
+      return false;
     }
   };
+  const planWrap = h("div", {});
+  const planBar = window.SaveBar.create({
+    host: planWrap,
+    fields: {
+      plan: { read: () => plan.value, write: (v) => (plan.value = v) },
+      seats: { read: () => seats.value, write: (v) => (seats.value = v) },
+      minutes: { read: () => mins.value, write: (v) => (mins.value = v) },
+      extend: { read: () => extend.value, write: (v) => (extend.value = v) },
+      notes: { read: () => notes.value, write: (v) => (notes.value = v) },
+    },
+    onSave: save,
+  });
   const suspend = async () => {
     const suspending = !c.suspended;
     if (
@@ -497,7 +435,7 @@ function renderPlan() {
       !(await confirmAction({
         title: `Suspend ${c.name}?`,
         body: "Live calls are blocked immediately; sign-in and history stay available.",
-        blast: `Affects: ${c.users.length} user(s) at ${c.name}.`,
+        blast: `Affects: ${c.users.length} ${plural(c.users.length, "user")} at ${c.name}.`,
         confirmLabel: "Suspend company",
       }))
     )
@@ -509,7 +447,7 @@ function renderPlan() {
     load();
     toast(c.suspended ? "Suspended: calls blocked, sign-in still works" : "Re-activated");
   };
-  $("#planForm").replaceChildren(
+  planWrap.replaceChildren(
     h(
       "div",
       { class: "formgrid" },
@@ -536,9 +474,10 @@ function renderPlan() {
         { type: "button", class: c.suspended ? "" : "danger", onclick: suspend },
         c.suspended ? "Re-activate" : "Suspend",
       ),
-      h("button", { type: "button", class: "primary", onclick: save }, "Save plan"),
     ),
+    planBar.el,
   );
+  $("#planForm").replaceChildren(planWrap);
 }
 
 function renderUsers() {
@@ -572,6 +511,15 @@ function renderUsers() {
               type: "button",
               class: "ghost",
               onclick: async () => {
+                if (
+                  u.active &&
+                  !(await confirmAction({
+                    title: `Disable ${u.name} (${u.email})?`,
+                    body: "They will be signed out immediately.",
+                    confirmLabel: "Disable user",
+                  }))
+                )
+                  return;
                 await api(`/api/owner/users/${u.id}/active`, {
                   method: "POST",
                   body: { active: !u.active },
@@ -606,6 +554,14 @@ function renderDevices() {
                 type: "button",
                 class: "ghost",
                 onclick: async () => {
+                  if (
+                    !(await confirmAction({
+                      title: `Sign out ${d.label} (${d.user.email})?`,
+                      body: "This device will be signed out and must sign in again.",
+                      confirmLabel: "Sign out",
+                    }))
+                  )
+                    return;
                   await api(`/api/owner/devices/${d.id}`, { method: "DELETE" });
                   load();
                   toast("Device signed out");
@@ -618,8 +574,10 @@ function renderDevices() {
   );
 }
 
+const CALLS_SHOWN = 50; // owner_company() returns the latest 50 calls, no day window
 function renderCalls() {
-  $("#callsTitle").textContent = `Recent calls (${c.calls.length})`;
+  $("#callsTitle").textContent =
+    `Recent calls (${c.calls.length}) · last ${CALLS_SHOWN} ${plural(CALLS_SHOWN, "call")}`;
   $("#calls").replaceChildren(
     table(
       ["When", "Agent", "Length", "Cards", "Holding", "p95"],
@@ -635,25 +593,86 @@ function renderCalls() {
   );
 }
 
-function renderAudit() {
-  $("#auditTitle").textContent = `Audit (${c.audit.length})`;
-  $("#audit").replaceChildren(
-    table(
-      ["When", "Who", "Action", "Detail"],
-      c.audit.map((a) => [
-        fmtWhen(a.at),
-        a.actor || "—",
-        a.action,
-        a.setting_key
-          ? `${a.setting_key}: ${a.previous_value ?? "unset"} → ${a.new_value ?? "reset"}`
-          : a.detail,
-      ]),
-    ),
-  );
+// Company Audit: the platform log's filters (audit-view.js) on /api/owner/audit, scoped to this company.
+const AUDIT_LIMIT = 50;
+let auditOffset = 0;
+function renderAudit(resetOffset = false) {
+  if (resetOffset) auditOffset = 0;
+  const params = window.AuditView.auditParams({
+    companyId: id,
+    q: $("#auditSearch").value,
+    action: $("#auditAction").value,
+    hideNoise: $("#auditHideNoise").checked,
+    limit: AUDIT_LIMIT,
+    offset: auditOffset,
+  });
+  Promise.all([
+    api(`/api/owner/audit?${params.toString()}`),
+    window.Labels.load().catch(() => null),
+  ])
+    .then(([data, names]) => {
+      // SS-401: without the registry the details stay as logged.
+      const named = (a) => names && ((text) => window.Labels.auditSubject(names, a.action, text));
+      const items = data.items || [];
+      const sel = $("#auditAction");
+      const keep = sel.value;
+      const actions = data.actions || [];
+      sel.replaceChildren(
+        h("option", { value: "" }, "All actions"),
+        ...actions.map((name) => h("option", { value: name }, name)),
+      );
+      sel.value = actions.includes(keep) ? keep : "";
+      $("#auditHideLabel").textContent = window.AuditView.hideLabel(data.hidden_actions);
+      const total = data.total ?? items.length;
+      $("#auditTitle").textContent = `Audit (${total})`;
+      $("#audit tbody").replaceChildren(
+        ...(items.length
+          ? items.map((a) =>
+              h(
+                "tr",
+                {},
+                h("td", {}, fmtWhen(a.at)),
+                h("td", {}, a.actor || "—"),
+                h("td", {}, a.action),
+                window.AuditView.detailCell(h, a.detail, fmtTime, named(a)),
+                window.AuditView.ipCell(h, a.ip),
+              ),
+            )
+          : [h("tr", {}, h("td", { colspan: 5, class: "empty" }, "Nothing logged yet."))]),
+      );
+      $("#auditPage").textContent = window.AuditView.pageSummary({
+        offset: auditOffset,
+        shown: items.length,
+        total,
+        hidden: data.hidden ?? 0,
+        hideNoise: $("#auditHideNoise").checked,
+      });
+      $("#auditPrev").disabled = auditOffset === 0;
+      $("#auditNext").disabled = !data.has_more;
+    })
+    .catch((err) => {
+      if (err.message !== "signed out") toast(err.message);
+    });
 }
+$("#auditSearch").addEventListener("input", () => renderAudit(true));
+$("#auditAction").addEventListener("change", () => renderAudit(true));
+$("#auditHideNoise").addEventListener("change", () => renderAudit(true));
+$("#auditPrev").addEventListener("click", () => {
+  auditOffset = Math.max(0, auditOffset - AUDIT_LIMIT);
+  renderAudit();
+});
+$("#auditNext").addEventListener("click", () => {
+  auditOffset += AUDIT_LIMIT;
+  renderAudit();
+});
 
 function renderDanger() {
   $("#danger").replaceChildren(
+    h(
+      "p",
+      {},
+      `Deleting ${c.name} permanently removes its ${c.users.length} ${plural(c.users.length, "user")}, ${c.devices.length} ${plural(c.devices.length, "device")}, calls and settings. There is no undo.`,
+    ),
     h(
       "button",
       {
@@ -664,7 +683,7 @@ function renderDanger() {
             !(await confirmAction({
               title: `Delete ${c.name}?`,
               body: "Permanently deletes this company, its users, devices, calls, and settings. This cannot be undone.",
-              blast: `Affects: ${c.users.length} user(s), ${c.devices.length} device(s) · irreversible.`,
+              blast: `Affects: ${c.users.length} ${plural(c.users.length, "user")}, ${c.devices.length} ${plural(c.devices.length, "device")} · irreversible.`,
               confirmLabel: "Delete company",
               requireText: c.name,
             }))
@@ -677,7 +696,7 @@ function renderDanger() {
           toast("Company deleted");
         },
       },
-      "Delete company and all its data",
+      `Delete ${c.name} and all its data — this cannot be undone`,
     ),
   );
 }
@@ -719,6 +738,8 @@ function smtpForm(actions, prefix) {
       if (!host.value.trim()) {
         host.value = r.preset.host;
         port.value = String(r.preset.port);
+        // A scripted fill fires no input event: let the SaveBar (SS-106) count it.
+        host.dispatchEvent(new Event("input", { bubbles: true }));
       }
       presetHint.textContent = `Detected: ${r.preset.label}`;
     } catch {
@@ -746,23 +767,30 @@ function smtpForm(actions, prefix) {
         : h("span", { class: "status warn" }, "No mailbox saved yet"),
     );
     msg.textContent = "";
+    bar?.baseline();
   };
-  const save = h(
-    "button",
-    {
-      type: "button",
-      class: "primary",
-      onclick: async () => {
-        try {
-          await actions.save(read());
-          msg.textContent = "Saved";
-        } catch (err) {
-          msg.textContent = err.message;
-        }
-      },
+  const wrap = h("div", {});
+  const bar = window.SaveBar.create({
+    host: wrap,
+    fields: {
+      host: { read: () => host.value, write: (v) => (host.value = v) },
+      port: { read: () => port.value, write: (v) => (port.value = v) },
+      user: { read: () => user.value, write: (v) => (user.value = v) },
+      pass: { read: () => pass.value, write: (v) => (pass.value = v) },
+      fromName: { read: () => fromName.value, write: (v) => (fromName.value = v) },
+      from: { read: () => from.value, write: (v) => (from.value = v) },
     },
-    "Save mailbox",
-  );
+    onSave: async () => {
+      try {
+        await actions.save(read());
+        msg.textContent = "Saved";
+        return true;
+      } catch (err) {
+        msg.textContent = err.message;
+        return false;
+      }
+    },
+  });
   const test = h(
     "button",
     {
@@ -805,31 +833,28 @@ function smtpForm(actions, prefix) {
     },
     "Remove",
   );
-  return {
-    el: h(
+  wrap.replaceChildren(
+    statusLine,
+    h(
       "div",
-      {},
-      statusLine,
+      { class: "formgrid" },
+      h("div", {}, h("label", { for: `${prefix}-smtp-host` }, "SMTP server"), host),
+      h("div", {}, h("label", { for: `${prefix}-smtp-port` }, "Port"), port),
+      h("div", {}, h("label", { for: `${prefix}-smtp-user` }, "Username"), user),
       h(
         "div",
-        { class: "formgrid" },
-        h("div", {}, h("label", { for: `${prefix}-smtp-host` }, "SMTP server"), host),
-        h("div", {}, h("label", { for: `${prefix}-smtp-port` }, "Port"), port),
-        h("div", {}, h("label", { for: `${prefix}-smtp-user` }, "Username"), user),
-        h(
-          "div",
-          {},
-          h("label", { for: `${prefix}-smtp-pass` }, "Password (empty keeps the saved one)"),
-          pass,
-        ),
-        h("div", {}, h("label", { for: `${prefix}-smtp-from-name` }, "From name"), fromName),
-        h("div", {}, h("label", { for: `${prefix}-smtp-from` }, "From address"), from, presetHint),
+        {},
+        h("label", { for: `${prefix}-smtp-pass` }, "Password (empty keeps the saved one)"),
+        pass,
       ),
-      h("div", { class: "row" }, save, test, remove),
-      msg,
+      h("div", {}, h("label", { for: `${prefix}-smtp-from-name` }, "From name"), fromName),
+      h("div", {}, h("label", { for: `${prefix}-smtp-from` }, "From address"), from, presetHint),
     ),
-    fill,
-  };
+    h("div", { class: "row" }, test, remove),
+    msg,
+    bar.el,
+  );
+  return { el: wrap, fill };
 }
 
 async function renderOrgSmtp() {
@@ -954,6 +979,17 @@ async function renderAgn() {
     ),
     missing.length
       ? h(
+          "p",
+          { id: "agnExplain", class: "note" },
+          `Creating adds ${missing.length} custom ${plural(missing.length, "field")} to the Deals module in this company's own Zoho CRM, through ${data.connected_as}'s connection: ${missing
+            .map((f) => f.label)
+            .join(
+              ", ",
+            )}. Nothing else is changed, and Deal stage and amount are never written. To undo it, delete those fields in Zoho CRM › Setup › Modules and Fields › Deals.`,
+        )
+      : null,
+    missing.length
+      ? h(
           "button",
           {
             type: "button",
@@ -965,13 +1001,15 @@ async function renderAgn() {
                   body: { confirm: true },
                 });
                 renderAgn();
-                toast(`Created ${data.created.length || "no"} field(s)`);
+                toast(
+                  `Created ${data.created.length || "no"} ${plural(data.created.length, "field")}`,
+                );
               } catch (err) {
                 msg.textContent = err.message;
               }
             },
           },
-          `Create ${missing.length} missing field(s) on Deals`,
+          `Create ${missing.length} missing ${plural(missing.length, "field")} on Deals`,
         )
       : h(
           "p",
@@ -1034,10 +1072,22 @@ async function renderGallabox() {
       });
       renderGallabox();
       toast("Saved");
+      return true;
     } catch (err) {
       msg.textContent = err.message;
+      return false;
     }
   };
+  const keysWrap = h("div", {});
+  const keysBar = window.SaveBar.create({
+    host: keysWrap,
+    fields: {
+      key: { read: () => key.value, write: (v) => (key.value = v) },
+      secret: { read: () => secret.value, write: (v) => (secret.value = v) },
+      account: { read: () => account.value, write: (v) => (account.value = v) },
+    },
+    onSave: saveKeys,
+  });
   const remove = async () => {
     if (
       !(await confirmAction({
@@ -1069,7 +1119,7 @@ async function renderGallabox() {
               [
                 "Connected",
                 status.channel.label || null,
-                `${status.templates.length} template(s) allowed`,
+                `${status.templates.length} ${plural(status.templates.length, "template")} allowed`,
               ]
                 .filter(Boolean)
                 .join(" · "),
@@ -1081,6 +1131,30 @@ async function renderGallabox() {
             "Not connected. Save the keys, then pick a number and the templates.",
           ),
     ),
+    h(
+      "ol",
+      { id: "gbSetup", class: "setup-steps" },
+      h("li", {}, status.configured ? "Done: keys saved" : "Save the API keys"),
+      h(
+        "li",
+        {},
+        status.channel.set
+          ? `Done: WhatsApp number picked${status.channel.label ? ` (${status.channel.label})` : ""}`
+          : "Pick the WhatsApp number",
+      ),
+      h(
+        "li",
+        { id: "gbSetupTemplates" },
+        status.configured
+          ? `Choose the templates agents may send — ${status.templates.length} allowed so far`
+          : "Choose the templates agents may send",
+      ),
+    ),
+    keysWrap,
+    msg,
+    pickers,
+  );
+  keysWrap.replaceChildren(
     h(
       "div",
       { class: "formgrid" },
@@ -1096,7 +1170,6 @@ async function renderGallabox() {
     h(
       "div",
       { class: "row" },
-      h("button", { type: "button", class: "primary", onclick: saveKeys }, "Save keys"),
       h("button", { type: "button", class: "ghost", onclick: remove }, "Remove"),
       h(
         "button",
@@ -1109,8 +1182,7 @@ async function renderGallabox() {
         "Refresh from Gallabox",
       ),
     ),
-    msg,
-    pickers,
+    keysBar.el,
   );
   if (status.configured) loadDiscover(pickers, status).catch((err) => toast(err.message));
   renderTiles();
@@ -1128,25 +1200,24 @@ async function loadDiscover(pickers, status) {
     found.channels.map((ch) => h("option", { value: ch.ref, selected: ch.selected }, ch.label)),
   );
   const chanMsg = h("p", { class: "note", role: "status" });
-  const saveChannel = h(
-    "button",
-    {
-      type: "button",
-      class: "primary",
-      onclick: async () => {
-        try {
-          await api(`/api/owner/companies/${id}/gallabox/channel`, {
-            method: "PUT",
-            body: { ref: chan.value },
-          });
-          chanMsg.textContent = "Number saved";
-        } catch (err) {
-          chanMsg.textContent = err.message;
-        }
-      },
+  const chanWrap = h("div", {});
+  const chanBar = window.SaveBar.create({
+    host: chanWrap,
+    fields: { channel: { read: () => chan.value, write: (v) => (chan.value = v) } },
+    onSave: async () => {
+      try {
+        await api(`/api/owner/companies/${id}/gallabox/channel`, {
+          method: "PUT",
+          body: { ref: chan.value },
+        });
+        chanMsg.textContent = "Number saved";
+        return true;
+      } catch (err) {
+        chanMsg.textContent = err.message;
+        return false;
+      }
     },
-    "Save number",
-  );
+  });
   // Templates (D-093): a contained, searchable list — not a <details> that pushes the
   // whole page down. Each template is a checkbox row; each parameter gets a visible,
   // associated label (for/id) instead of a bare span.
@@ -1190,6 +1261,9 @@ async function loadDiscover(pickers, status) {
   const updateSummary = () => {
     const n = items.filter((i) => i.cb.checked).length;
     summary.textContent = `${n} of ${items.length} templates selected`;
+    $("#gbSetupTemplates")?.replaceChildren(
+      `Choose the templates agents may send — ${n} of ${items.length} templates selected`,
+    );
   };
   for (const i of items) i.cb.addEventListener("change", updateSummary);
   updateSummary();
@@ -1204,61 +1278,84 @@ async function loadDiscover(pickers, status) {
     for (const i of items) i.el.style.display = !q || i.k.toLowerCase().includes(q) ? "" : "none";
   });
   const tplMsg = h("p", { class: "note", role: "status" });
-  const saveTemplates = h(
-    "button",
-    {
-      type: "button",
-      class: "primary",
-      onclick: async () => {
-        try {
-          await api(`/api/owner/companies/${id}/gallabox/templates`, {
-            method: "PUT",
-            body: {
-              selected: items
-                .filter((i) => i.cb.checked)
-                .map((i) => ({
-                  name: i.k.split("/")[0],
-                  language: i.k.split("/")[1],
-                  mapping: Object.fromEntries(
-                    Object.entries(i.mapping).map(([n, sel]) => [n, sel.value]),
-                  ),
-                })),
-            },
-          });
-          tplMsg.textContent = "Templates saved";
-        } catch (err) {
-          tplMsg.textContent = err.message;
-        }
+  const tplWrap = h("div", {});
+  const tplFields = {};
+  for (const i of items) {
+    tplFields[i.k] = {
+      read: () => ({
+        on: i.cb.checked,
+        map: Object.fromEntries(Object.entries(i.mapping).map(([n, sel]) => [n, sel.value])),
+      }),
+      write: (v) => {
+        i.cb.checked = v.on;
+        for (const [n, sel] of Object.entries(i.mapping)) sel.value = v.map[n] ?? "";
+        updateSummary();
       },
+    };
+  }
+  const tplBar = window.SaveBar.create({
+    host: tplWrap,
+    fields: tplFields,
+    onSave: async () => {
+      try {
+        await api(`/api/owner/companies/${id}/gallabox/templates`, {
+          method: "PUT",
+          body: {
+            selected: items
+              .filter((i) => i.cb.checked)
+              .map((i) => ({
+                name: i.k.split("/")[0],
+                language: i.k.split("/")[1],
+                mapping: Object.fromEntries(
+                  Object.entries(i.mapping).map(([n, sel]) => [n, sel.value]),
+                ),
+              })),
+          },
+        });
+        tplMsg.textContent = "Templates saved";
+        return true;
+      } catch (err) {
+        tplMsg.textContent = err.message;
+        return false;
+      }
     },
-    "Save templates",
-  );
-  pickers.replaceChildren(
+  });
+  chanWrap.replaceChildren(
     h("h3", {}, "WhatsApp number"),
     h(
       "div",
       { class: "formgrid" },
       h("div", {}, h("label", { for: "gb-channel" }, "Number"), chan),
     ),
-    h("div", { class: "row" }, saveChannel),
+    chanBar.el,
     chanMsg,
+  );
+  tplWrap.replaceChildren(
     h("h3", {}, "Templates"),
+    h(
+      "p",
+      { class: "note" },
+      "Step 3 of 3: tick only the templates agents may send. Unticked templates are never sent, so lab and test templates can stay off.",
+    ),
     found.unmapped && Object.keys(found.unmapped).length
       ? h(
-          "p",
-          { class: "note" },
-          "These still need a source: " +
-            Object.entries(found.unmapped)
-              .map(([t, ps]) => `${t} (${ps.join(", ")})`)
-              .join("; "),
+          "div",
+          { id: "tplUnmapped", class: "note" },
+          h("p", {}, "These still need a source (agents type them until one is set):"),
+          h(
+            "ul",
+            { class: "tpl-unmapped" },
+            Object.entries(found.unmapped).map(([t, ps]) => h("li", {}, `${t} (${ps.join(", ")})`)),
+          ),
         )
       : null,
     summary,
     search,
     list,
-    h("div", { class: "row" }, saveTemplates),
+    tplBar.el,
     tplMsg,
   );
+  pickers.replaceChildren(chanWrap, tplWrap);
 }
 
 async function renderWebhook() {
@@ -1530,14 +1627,47 @@ async function renderModels() {
     auth.addEventListener("change", () => {
       headerName.disabled = auth.value !== "custom-header";
     });
-    return h(
+    const addBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "primary",
+        onclick: async () => {
+          if (!name.value.trim() || !base.value.trim()) {
+            msg.textContent = "Name and base URL are required.";
+            return;
+          }
+          try {
+            await api(`/api/owner/companies/${id}/providers`, {
+              method: "POST",
+              body: {
+                name: name.value.trim(),
+                base_url: base.value.trim(),
+                format: format.value,
+                auth_mode: auth.value,
+                ...(auth.value === "custom-header" ? { auth_header: headerName.value.trim() } : {}),
+                credential: cred.value || undefined,
+              },
+            });
+            renderModels();
+            toast("Custom provider added");
+          } catch (err) {
+            msg.textContent = err.message;
+          }
+        },
+      },
+      "Add provider",
+    );
+    const panel = h(
       "div",
       { class: "custom-provider" },
       h("h4", {}, "Add a custom provider"),
       h(
         "p",
         { class: "note" },
-        "Name, endpoint and key. The endpoint is stored in the database and resolved by the server — the app never supplies one (D-082). Only chat-completions over Bearer is wired to calls this round; other formats are stored for later.",
+        window.Labels.codeLinks(
+          "Name, endpoint and key. The endpoint is stored in the database and resolved by the server — the app never supplies one (D-082). Only chat-completions over Bearer is wired to calls this round; other formats are stored for later.",
+        ),
       ),
       h(
         "div",
@@ -1549,45 +1679,23 @@ async function renderModels() {
         h("div", {}, h("label", { for: "cp-header" }, "Custom header name"), headerName),
         h("div", {}, h("label", { for: "cp-cred" }, "API key"), cred),
       ),
-      h(
-        "div",
-        { class: "row" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: "primary",
-            onclick: async () => {
-              if (!name.value.trim() || !base.value.trim()) {
-                msg.textContent = "Name and base URL are required.";
-                return;
-              }
-              try {
-                await api(`/api/owner/companies/${id}/providers`, {
-                  method: "POST",
-                  body: {
-                    name: name.value.trim(),
-                    base_url: base.value.trim(),
-                    format: format.value,
-                    auth_mode: auth.value,
-                    ...(auth.value === "custom-header"
-                      ? { auth_header: headerName.value.trim() }
-                      : {}),
-                    credential: cred.value || undefined,
-                  },
-                });
-                renderModels();
-                toast("Custom provider added");
-              } catch (err) {
-                msg.textContent = err.message;
-              }
-            },
-          },
-          "Add provider",
-        ),
-      ),
+      h("div", { class: "row" }, addBtn),
       msg,
     );
+    window.Validate.bind({
+      buttons: addBtn,
+      after: addBtn,
+      rules: [
+        { el: name, label: "Name" },
+        { el: base, label: "Base URL" },
+        {
+          el: headerName,
+          label: "Custom header name",
+          applies: () => auth.value === "custom-header",
+        },
+      ],
+    });
+    return panel;
   };
   customBox.replaceChildren(
     h("h3", {}, "Custom providers"),
@@ -1666,6 +1774,9 @@ async function renderModels() {
 
   // --- per-stage routes ------------------------------------------------------------------------
   let unavailable = 0;
+  const stageFields = {};
+  const stageLabels = {};
+  const modelsWrap = h("div", {});
   const rows = routes.stages.map((stage) => {
     const mine = providers.filter((p) => p.kind === stage.kind);
     const prov = h(
@@ -1676,106 +1787,63 @@ async function renderModels() {
     const modelCell = h("div", {});
     const msg = h("span", { class: "note" });
     let modelCtl = null;
-    const syncSave = () => {
-      save.disabled = !modelCtl || modelCtl.value.trim() === "";
-    };
     const fillModels = () => {
       const p = providers.find((x) => x.id === prov.value);
       const enabled = p ? enabledModels(p) : [];
       const current = stage.model;
+      const hasList = enabled.length > 0;
       const inList = current && enabled.some((m) => m.id === current);
-      modelCell.replaceChildren();
+      const opts = window.SearchSelect.modelOptions(enabled);
+      let initial = current || "";
+      let placeholder = hasList ? "Search models…" : "Type a model id";
       msg.textContent = "";
-      if (!enabled.length) {
-        // No models listed for this provider (e.g. OpenRouter/OpenAI/Anthropic today):
-        // free-text input, same as the platform routing view (D-093).
-        modelCtl = h("input", {
-          id: `model-${stage.id}`,
-          placeholder: "Type a model id",
-          value: current || "",
-          autocomplete: "off",
-          spellcheck: false,
-        });
-        modelCell.append(
-          modelCtl,
-          h("p", { class: "note" }, "No models listed for this provider — type one."),
-        );
-      } else {
-        modelCtl = h("select", {
-          id: `model-${stage.id}`,
-          "aria-label": `Model for ${stage.label}`,
-        });
-        if (current && !inList) {
-          if (stage.model_available === false) {
-            // Server-flagged as disabled/removed: force a re-pick, never silently fall back.
-            modelCtl.append(
-              h(
-                "option",
-                { value: "", selected: true, disabled: true },
-                `${current} (unavailable)`,
-              ),
-            );
-            msg.textContent = "This model is disabled or removed — pick a new one.";
-          } else {
-            // Not in the seed list (e.g. set as free text on the platform view): keep it
-            // selectable so saving does not silently change the route.
-            modelCtl.append(h("option", { value: current, selected: true }, `${current} (custom)`));
-          }
+      if (hasList && current && !inList) {
+        if (stage.model_available === false) {
+          // Server-flagged as disabled/removed: force a re-pick, never silently fall back.
+          initial = "";
+          placeholder = `${current} (unavailable)`;
+          msg.textContent = "This model is disabled or removed — pick a new one.";
+        } else {
+          // Not in the seed list (e.g. set as free text on the platform view): keep it
+          // selectable so saving does not silently change the route.
+          opts.unshift({ value: current, label: `${current} (custom)`, description: "" });
         }
-        for (const m of enabled)
-          modelCtl.append(h("option", { value: m.id, selected: m.id === current }, m.name));
-        if (enabled.length > 6) {
-          const f = h("input", {
-            type: "search",
-            placeholder: "Filter models…",
-            "aria-label": `Filter models for ${stage.label}`,
-          });
-          f.addEventListener("input", () => {
-            const q = f.value.trim().toLowerCase();
-            for (const opt of modelCtl.options) {
-              if (opt.value === "") continue;
-              const hit =
-                opt.textContent.toLowerCase().includes(q) || opt.value.toLowerCase().includes(q);
-              opt.hidden = !!q && !hit;
-            }
-          });
-          modelCell.append(f);
-        }
-        modelCell.append(modelCtl);
       }
-      modelCtl.addEventListener("change", syncSave);
-      modelCtl.addEventListener("input", syncSave);
-      syncSave();
+      // No models listed for this provider (e.g. OpenRouter/OpenAI/Anthropic today): the
+      // typed text is the model id, same as the platform routing view (D-093).
+      modelCtl = window.SearchSelect.create({
+        id: `model-${stage.id}`,
+        label: `Model for ${stage.label}`,
+        options: opts,
+        value: initial,
+        placeholder,
+        allowCustom: !hasList,
+      });
+      modelCell.replaceChildren(
+        modelCtl.el,
+        hasList
+          ? null
+          : h("p", { class: "note" }, "No models listed for this provider — type one."),
+      );
     };
-    const save = h(
-      "button",
-      {
-        type: "button",
-        class: "primary",
-        onclick: async () => {
-          try {
-            await api(`/api/owner/companies/${id}/routes/${stage.id}`, {
-              method: "PUT",
-              body: { provider: prov.value, model: modelCtl.value.trim() },
-            });
-            msg.textContent = "Saved — the next call uses it";
-            renderModels();
-          } catch (err) {
-            msg.textContent = err.message;
-          }
-        },
-      },
-      "Save",
-    );
-    // fillModels() calls syncSave(), which touches `save` — so it runs only after save exists.
     prov.addEventListener("change", fillModels);
     fillModels();
-    const reset = h(
+    stageFields[stage.id] = {
+      read: () => ({ provider: prov.value, model: modelCtl.getValue() }),
+      write: (v) => {
+        prov.value = v.provider;
+        fillModels();
+        modelCtl.setValue(v.model);
+      },
+    };
+    stageLabels[stage.id] = stage.label;
+    const hasOwnRoute = stage.source === "company";
+    const resetBtn = h(
       "button",
       {
         type: "button",
         class: "ghost",
-        disabled: stage.source !== "company",
+        disabled: !hasOwnRoute,
         onclick: async () => {
           try {
             await api(`/api/owner/companies/${id}/routes/${stage.id}`, { method: "DELETE" });
@@ -1786,6 +1854,17 @@ async function renderModels() {
         },
       },
       "Back to platform",
+    );
+    // A disabled button gets no hover or focus, so the reason sits on a wrapper.
+    const reset = h(
+      "span",
+      {
+        class: "reset-wrap",
+        title: hasOwnRoute
+          ? "Use the platform's setting for this stage"
+          : "No custom stage — nothing to revert",
+      },
+      resetBtn,
     );
     // The server's model_available flag is the authority (D-081): the seed list is only
     // suggestions, so a model merely absent from it is not "unavailable".
@@ -1820,7 +1899,7 @@ async function renderModels() {
         h("div", { class: "pick" }, h("label", { for: `prov-${stage.id}` }, "Provider"), prov),
         h("div", { class: "pick" }, h("label", { for: `model-${stage.id}` }, "Model"), modelCell),
       ),
-      h("td", {}, save, " ", reset, " ", msg),
+      h("td", {}, reset, " ", msg),
     );
   });
   const companyRoutes = routes.stages.filter((s) => s.source === "company").length;
@@ -1831,10 +1910,36 @@ async function renderModels() {
     unavailable,
   };
   $("#modelsTitle").textContent =
-    `Models (${routes.stages.length} stages` +
+    `Models (${routes.stages.length} ${plural(routes.stages.length, "stage")}` +
     (unavailable ? ` · ${unavailable} unavailable` : "") +
     ")";
-  box.replaceChildren(
+  const modelsBar = window.SaveBar.create({
+    host: modelsWrap,
+    fields: stageFields,
+    onSave: async (keys, now) => {
+      for (const sid of keys) {
+        if (!now[sid].model) {
+          toast(`${stageLabels[sid]}: pick a model first`);
+          return false;
+        }
+      }
+      for (const sid of keys) {
+        try {
+          await api(`/api/owner/companies/${id}/routes/${sid}`, {
+            method: "PUT",
+            body: { provider: now[sid].provider, model: now[sid].model },
+          });
+        } catch (err) {
+          toast(`${stageLabels[sid]}: ${err.message}`);
+          return false;
+        }
+      }
+      toast("Saved — the next call uses it");
+      renderModels();
+      return true;
+    },
+  });
+  modelsWrap.replaceChildren(
     h(
       "p",
       { class: "note" },
@@ -1865,7 +1970,9 @@ async function renderModels() {
         h("tbody", {}, ...rows),
       ),
     ),
+    modelsBar.el,
   );
+  box.replaceChildren(modelsWrap);
   renderTiles();
 }
 
@@ -1878,29 +1985,42 @@ const COMPANY_ENGINE_TITLES = {
   intelligence: "Company Intelligence Thresholds",
 };
 
+// SS-401: each setting reads as its registry name (the server's label if the registry has none);
+// a logged prompt.<key> names that prompt.
+let compLabels = null;
+const compEngineEntry = (s) =>
+  compLabels?.engineEntry(s.key) || { name: s.label || s.key, description: "" };
+function loggedSetting(key) {
+  const entry = key.startsWith("prompt.")
+    ? compLabels?.promptEntry(key.slice("prompt.".length))
+    : compLabels?.engineEntry(key);
+  return entry ? { name: entry.name, description: "" } : null;
+}
+
 function companyEngineInput(s) {
   const inputId = `comp-eng-${s.key.replace(/[^a-z0-9_-]/gi, "_")}`;
+  const label = compEngineEntry(s).name;
   if (s.value_type === "boolean") {
-    const chk = h("input", { id: inputId, type: "checkbox", "aria-label": s.label });
+    const chk = h("input", { id: inputId, type: "checkbox", "aria-label": label });
     chk.checked = Boolean(s.effective_value);
-    return { el: chk, read: () => chk.checked };
+    return { el: chk, read: () => chk.checked, write: (v) => (chk.checked = Boolean(v)) };
   }
   if (s.value_type === "select") {
     const opts = s.bounds?.options || ["inherit", "addendum", "replace"];
     const sel = h(
       "select",
-      { id: inputId, "aria-label": s.label },
+      { id: inputId, "aria-label": label },
       ...opts.map((o) => h("option", { value: o }, o)),
     );
     if (s.effective_value !== null && s.effective_value !== undefined) {
       sel.value = String(s.effective_value);
     }
-    return { el: sel, read: () => sel.value };
+    return { el: sel, read: () => sel.value, write: (v) => (sel.value = String(v)) };
   }
   const attrs = {
     id: inputId,
     type: "number",
-    "aria-label": s.label,
+    "aria-label": label,
     value: s.effective_value ?? "",
   };
   if (s.bounds) {
@@ -1915,6 +2035,7 @@ function companyEngineInput(s) {
       const val = Number(inp.value);
       return Number.isNaN(val) ? inp.value : val;
     },
+    write: (v) => (inp.value = v),
   };
 }
 
@@ -1931,7 +2052,10 @@ async function loadEngineConfig() {
   const box = $("#engineConfig");
   let data = null;
   try {
-    data = await api(`/api/owner/companies/${encodeURIComponent(id)}/engine-config`);
+    [data, compLabels] = await Promise.all([
+      api(`/api/owner/companies/${encodeURIComponent(id)}/engine-config`),
+      window.Labels.load(),
+    ]);
   } catch (err) {
     box.replaceChildren(h("p", { class: "note" }, err.message || "Unable to load engine config."));
     return;
@@ -1942,10 +2066,14 @@ async function loadEngineConfig() {
 function renderEngineConfig(data) {
   const box = $("#engineConfig");
   const settings = data.settings || [];
-  const customCount = settings.filter((s) => s.source === "company").length;
+  // "Differs" compares the company's value with the platform's, not just where it is stored.
+  const differs = (s) =>
+    s.source === "company" && String(s.effective_value) !== String(s.platform_value);
+  const customCount = settings.filter(differs).length;
   tileState.engine = { total: settings.length, customized: customCount };
-  $("#engineTitle").textContent =
-    `Live AI & Engine (${customCount} customized · ${settings.length} total)`;
+  $("#engineTitle").textContent = ENGINE_TITLE;
+  $("#engineDiff").textContent =
+    `${customCount} of ${settings.length} ${plural(settings.length, "setting")} differ from platform. Each one is marked "Differs from platform"; the rest follow the platform.`;
 
   const byCat = new Map();
   for (const s of settings) {
@@ -1954,6 +2082,8 @@ function renderEngineConfig(data) {
   }
 
   const groups = [];
+  const engineFields = {};
+  const engineWrap = h("div", {});
   for (const [cat, items] of byCat.entries()) {
     const rows = items.map((s) => {
       const ctrl = companyEngineInput(s);
@@ -1961,32 +2091,13 @@ function renderEngineConfig(data) {
       const pill = h(
         "span",
         { class: isCustom ? "status ok engine-pill" : "status engine-pill" },
-        isCustom ? "Customized" : "Inherited (Platform)",
+        differs(s)
+          ? "Differs from platform"
+          : isCustom
+            ? "Customized (same as platform)"
+            : "Inherited (Platform)",
       );
-      const saveBtn = h(
-        "button",
-        {
-          type: "button",
-          class: "primary",
-          onclick: async () => {
-            try {
-              const next = await api(
-                `/api/owner/companies/${encodeURIComponent(id)}/engine-config`,
-                {
-                  method: "PATCH",
-                  body: { [s.key]: ctrl.read() },
-                },
-              );
-              await refreshCompanyAudit();
-              renderEngineConfig(next);
-              toast(`Saved ${s.key}`);
-            } catch (err) {
-              toast(err.message);
-            }
-          },
-        },
-        "Save",
-      );
+      engineFields[s.key] = { read: ctrl.read, write: ctrl.write };
       const resetBtn = h(
         "button",
         {
@@ -2001,7 +2112,7 @@ function renderEngineConfig(data) {
               );
               await refreshCompanyAudit();
               renderEngineConfig(next);
-              toast(`Reset ${s.key} to platform default`);
+              toast(`Reset ${compEngineEntry(s).name} to platform default`);
             } catch (err) {
               toast(err.message);
             }
@@ -2012,7 +2123,7 @@ function renderEngineConfig(data) {
       return h(
         "tr",
         {},
-        h("th", { scope: "row" }, h("div", {}, s.label), h("div", { class: "note" }, s.key)),
+        h("th", { scope: "row" }, window.Labels.labelNodes(compEngineEntry(s), s.key)),
         h("td", {}, pill),
         h("td", {}, ctrl.el),
         h(
@@ -2022,7 +2133,7 @@ function renderEngineConfig(data) {
             ? "—"
             : String(s.platform_value),
         ),
-        h("td", { class: "act" }, saveBtn, " ", resetBtn),
+        h("td", { class: "act" }, isCustom ? resetBtn : null),
       );
     });
     groups.push(
@@ -2067,6 +2178,7 @@ function renderEngineConfig(data) {
     h("option", { value: "true" }, "Enabled (true)"),
     h("option", { value: "false" }, "Disabled (false)"),
   );
+  const saveSourceBtn = h("button", { type: "submit", class: "primary" }, "Save source");
   const integForm = h(
     "form",
     {
@@ -2097,8 +2209,12 @@ function renderEngineConfig(data) {
     h("label", { for: "compIntegrationInput" }, "Add / toggle integration source"),
     integInput,
     integToggle,
-    h("button", { type: "submit", class: "primary" }, "Save source"),
+    saveSourceBtn,
   );
+  window.Validate.bind({
+    buttons: saveSourceBtn,
+    rules: [{ el: integInput, label: "Integration name" }],
+  });
 
   const engineAudits = (c?.audit || [])
     .filter(
@@ -2115,13 +2231,42 @@ function renderEngineConfig(data) {
           engineAudits.map((a) => [
             fmtWhen(a.at),
             a.actor || "—",
-            a.setting_key || a.action,
+            a.setting_key
+              ? window.Labels.labelNodes(loggedSetting(a.setting_key), a.setting_key)
+              : a.action,
             `${a.previous_value ?? "unset"} → ${a.new_value ?? "reset"}`,
           ]),
         )
       : h("p", { class: "note" }, "No engine configuration changes recorded yet."),
   );
 
-  box.replaceChildren(...groups, integForm, auditWrap);
+  const engineBar = window.SaveBar.create({
+    host: engineWrap,
+    fields: engineFields,
+    onSave: async (keys, now) => {
+      let next = null;
+      try {
+        for (const key of keys) {
+          next = await api(`/api/owner/companies/${encodeURIComponent(id)}/engine-config`, {
+            method: "PATCH",
+            body: { [key]: now[key] },
+          });
+        }
+      } catch (err) {
+        toast(err.message);
+        return false;
+      }
+      await refreshCompanyAudit();
+      renderEngineConfig(next);
+      toast(
+        keys.length === 1
+          ? `Saved ${compLabels?.engineEntry(keys[0])?.name || keys[0]}`
+          : `Saved ${keys.length} ${plural(keys.length, "setting")}`,
+      );
+      return true;
+    },
+  });
+  engineWrap.replaceChildren(...groups, engineBar.el);
+  box.replaceChildren(engineWrap, integForm, auditWrap);
   renderTiles();
 }

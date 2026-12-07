@@ -550,8 +550,8 @@ def test_multi_tenant_isolation_across_every_table_and_route(tmp_path: Path) -> 
         names = {c["name"] for c in body["companies"]}
         assert names == {"Alpha", "Beta"}
         assert client.post("/api/owner/memory", headers={"x-owner": "ok"}).status_code == 405
-        assert client.get("/owner/memory").status_code == 200
-        assert client.get("/owner/memory.js").status_code == 200
+        # /owner/memory and /owner/memory.js are served by the owner_page allowlist (SS-208);
+        # tests/cloud/test_owner_shell.py covers them.
     finally:
         store.close()
 

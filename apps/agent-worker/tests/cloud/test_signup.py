@@ -222,6 +222,8 @@ def test_self_signup_withholds_platform_keys_and_stt_until_owner_approves(
         c.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": aai}, headers=H).status_code
         == 200
     )
+    assert mint_calls == [("assemblyai", aai)]  # saving the key tests it (SS-207)
+    mint_calls.clear()
 
     signup_res = c.post(
         "/api/v1/auth/signup",

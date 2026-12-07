@@ -1,14 +1,17 @@
 """Routes for the owner platform (T-079): providers and keys, model routing, health board,
-prompt studio, BYO, Zoho clients, the sign-up queue and its Zoho Forms webhook; plus the app's
-failure report (ZC-06) and the company prompt routes (BYO only)."""
+prompt studio, BYO, Zoho clients, the sign-up queue and its Zoho Forms webhook, the naming
+registry (SS-401); plus the app's failure report (ZC-06) and the company prompt routes (BYO
+only)."""
 
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qs
 
@@ -26,6 +29,8 @@ from sotto_worker.cloud.owner.prompt_check import ALLOWED_PLATFORM_VARIABLES, ch
 from sotto_worker.cloud.routing import job as routing_job
 from sotto_worker.cloud.routing import store as routing_store
 from sotto_worker.cloud.store import CloudError, CloudStore, Principal
+from sotto_worker.company import CLIENT_LLM_STAGES
+from sotto_worker.runtime import SEED
 
 Handler = Callable[[Request], Awaitable[Response]]
 Inner = Callable[[Request, Principal], Awaitable[Response]]
@@ -34,6 +39,55 @@ STT_TOKEN_VENDORS = ("assemblyai", "speechmatics")
 SIGNUP_HEADER = "x-agn-signup-secret"
 MAX_HOOK_BODY = 8 * 1024
 PROMPT_BODY_MAX = 64 * 1024
+REGISTRY_FILE = SEED / "registry.json"
+
+
+def load_registry(seed: Seed, path: Path = REGISTRY_FILE) -> dict[str, Any]:
+    """The naming registry (SS-401): `{id, name, description}` for every feature, prompt and
+    engine setting, from seed/registry.json. The ids stay the stable keys; only the owner
+    console's display uses the names. A stage parameter is named after its stage's catalogue
+    label, a per-prompt company setting after its prompt; a company's own integration source
+    (open-ended) matches an `engine_patterns` prefix."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    prompt_names = {str(p["id"]): str(p["name"]) for p in raw["prompts"]}
+    engine: list[dict[str, Any]] = [dict(e) for e in raw["engine_settings"]]
+    for stage in CLIENT_LLM_STAGES:
+        slot = seed.catalog.stages.get(stage)
+        for param in raw["stage_params"]:
+            engine.append(
+                {
+                    "id": f"stage_params.{stage}.{param['id']}",
+                    "name": f"{slot.label if slot else stage}: {param['name']}",
+                    "description": param["description"],
+                }
+            )
+    for key in sorted(seed.prompts):
+        for setting in raw["prompt_settings"]:
+            engine.append(
+                {
+                    "id": f"{setting['id']}.{key}",
+                    "name": f"{prompt_names.get(key, key)}: {setting['name']}",
+                    "description": setting["description"],
+                }
+            )
+    out: dict[str, Any] = {
+        "feature_groups": [str(g) for g in raw["feature_groups"]],
+        "features": [dict(f) for f in raw["features"]],
+        "prompts": [dict(p) for p in raw["prompts"]],
+        "engine_settings": engine,
+        "engine_patterns": [dict(p) for p in raw["engine_patterns"]],
+    }
+    for kind in ("features", "prompts", "engine_settings", "engine_patterns"):
+        seen: set[str] = set()
+        for e in out[kind]:
+            ident = str(e.get("id") or e.get("prefix") or "")
+            named = str(e.get("name", "")).strip() and str(e.get("description", "")).strip()
+            if not (ident and named):
+                raise ValueError(f"registry: {kind} {ident or '?'} needs a name and a description")
+            if ident in seen:
+                raise ValueError(f"registry: {kind} {ident} is listed twice")
+            seen.add(ident)
+    return out
 
 
 class BodyReader(Protocol):
@@ -64,8 +118,29 @@ def make_routes(
     metering = Metering(store, seed)
     bootstrap = BootstrapStore(store)
     vendor_ids = tuple(p.id for p in catalog.providers.values() if p.kind == "llm")
+    registry = load_registry(seed)
+
+    # --- naming registry (SS-401) ----------------------------------------------------------------
+    async def o_registry(_r: Request, _who: Principal) -> Response:
+        return JSONResponse(registry, headers=NO_STORE)
 
     # --- providers and keys ----------------------------------------------------------------------
+    def key_test_view(provider: Any, test: dict[str, Any] | None) -> dict[str, Any] | None:
+        """The stored test plus what it verified, in plain words (SS-207). No stored data is
+        added: the method comes from the vendor kind and the stored detail."""
+        if test is None:
+            return None
+        has_test = provider.kind != "stt" or provider.id in STT_TOKEN_VENDORS
+        method: str | None = None
+        if not has_test:
+            method = "This vendor has no test \u2014 key saved, not verified"
+        elif test["ok"] and provider.kind == "stt":
+            method = "Vendor issued a streaming token"
+        elif test["ok"]:
+            n = re.match(r"(\d+) models", test["detail"])
+            method = f"Listed {n.group(1)} models" if n else None
+        return {**test, "method": method, "verified": has_test and test["ok"]}
+
     def providers_out(company_id: str | None = None) -> dict[str, Any]:
         """Built-ins from the seed catalogue (with the owner's per-model overrides
         applied), plus one company's custom providers when the company is named
@@ -91,7 +166,7 @@ def make_routes(
                 "client": p.client,
                 "key_set": p.key_env in keys,
                 "updated_at": keys.get(p.key_env, {}).get("updated_at"),
-                "test": keys.get(p.key_env, {}).get("test"),
+                "test": key_test_view(p, keys.get(p.key_env, {}).get("test")),
                 "retiring": keys.get(p.key_env, {}).get("retiring"),
                 "custom": False,
             }
@@ -125,7 +200,11 @@ def make_routes(
                     "history": platform.route_history(store, slot.id, limit=5),
                 }
             )
-        return {"providers": providers, "stages": stages}
+        return {
+            "providers": providers,
+            "stages": stages,
+            "rotate_window_min": platform.ROTATE_WINDOW_MS // 60_000,
+        }
 
     def provider_by_env(env: str) -> Any:
         found = next((p for p in catalog.providers.values() if p.key_env == env), None)
@@ -141,7 +220,11 @@ def make_routes(
         env = r.path_params["env"]
         provider_by_env(env)
         platform.set_key(store, who, env, str((await body(r)).get("value", "")), ip=ip_of(r))
-        return JSONResponse(providers_out(), headers=NO_STORE)
+        try:  # save and test are separate: the key stays saved whatever the test says
+            result = await run_key_test(env)
+        except CloudError as e:
+            result = {"ok": False, "detail": str(e)}
+        return JSONResponse({**providers_out(), "result": result}, headers=NO_STORE)
 
     async def o_key_rotate(r: Request, who: Principal) -> Response:
         """ZC-12: the next key; apps switch on their next config refresh. Status only back."""
@@ -183,8 +266,8 @@ def make_routes(
         platform.delete_key(store, who, r.path_params["env"], ip=ip_of(r))
         return JSONResponse(providers_out(), headers=NO_STORE)
 
-    async def o_key_test(r: Request, _who: Principal) -> Response:
-        env = r.path_params["env"]
+    async def run_key_test(env: str) -> dict[str, Any]:
+        """The vendor test behind both "Test" and the test after a save; stores the result."""
         provider = provider_by_env(env)
         key = platform.platform_key(store, env)
         if not key:
@@ -207,9 +290,11 @@ def make_routes(
         except httpx.HTTPError as e:
             ok, detail = False, f"{provider.name} unreachable ({type(e).__name__})"
         platform.record_key_test(store, env, ok, detail)
-        return JSONResponse(
-            {**providers_out(), "result": {"ok": ok, "detail": detail}}, headers=NO_STORE
-        )
+        return {"ok": ok, "detail": detail}
+
+    async def o_key_test(r: Request, _who: Principal) -> Response:
+        result = await run_key_test(r.path_params["env"])
+        return JSONResponse({**providers_out(), "result": result}, headers=NO_STORE)
 
     # --- model routing ---------------------------------------------------------------------------
     async def o_route_put(r: Request, who: Principal) -> Response:
@@ -760,8 +845,21 @@ def make_routes(
         )
 
     async def o_signup_approve(r: Request, who: Principal) -> Response:
-        platform.approve_signup(store, who, r.path_params["id"], ip=ip_of(r))
-        return JSONResponse({"signups": platform.signups(store)}, headers=NO_STORE)
+        pending = platform.approve_signup(store, who, r.path_params["id"], ip=ip_of(r))
+        invite = "already_sent"
+        if pending is not None:
+            company_id, user_id, email, name = pending
+            token = platform.invite_token(store, company_id, user_id)
+            try:
+                await send_invite(email, name, token)
+                invite = "sent"
+            except Exception as err:  # approval stands; the next Approve tries the invite again
+                log(f"signup invite email failed: {type(err).__name__}")
+                platform.clear_signup_invite(store, company_id)
+                invite = "failed"
+        return JSONResponse(
+            {"signups": platform.signups(store), "invite": invite}, headers=NO_STORE
+        )
 
     async def o_signup_secret(r: Request, who: Principal) -> Response:
         secret = platform.rotate_signup_secret(store, who, ip=ip_of(r))
@@ -882,7 +980,8 @@ def make_routes(
                     "severity": "red" if p95 > 2500 else "amber",
                     "title": f"Speed (p95) is {p95:,} ms vs 1,500 ms limit",
                     "detail": (
-                        f"30-day p95 across {speed['calls_count']} call(s) exceeds the R1 target."
+                        f"30-day p95 across {speed['calls_count']} "
+                        f"{'call' if speed['calls_count'] == 1 else 'calls'} exceeds the R1 target."
                     ),
                     "view": "routing",
                     "href": "#v-routing",
@@ -933,7 +1032,10 @@ def make_routes(
                 {
                     "id": "spend_cap_missing",
                     "severity": "amber",
-                    "title": f"{len(uncapped)} company(s) without a monthly spend cap",
+                    "title": (
+                        f"{len(uncapped)} {'company' if len(uncapped) == 1 else 'companies'}"
+                        " without a monthly spend cap"
+                    ),
                     "detail": f"No guardrail set for: {', '.join(uncapped[:4])}.",
                     "view": "spend",
                     "href": "#v-spend",
@@ -963,7 +1065,10 @@ def make_routes(
                 {
                     "id": "bug_reports_new",
                     "severity": "amber",
-                    "title": f"{len(new_bugs)} bug report(s) awaiting triage",
+                    "title": (
+                        f"{len(new_bugs)} bug "
+                        f"{'report' if len(new_bugs) == 1 else 'reports'} awaiting triage"
+                    ),
                     "detail": "Review incoming reports before submitting them to GitHub.",
                     "view": "bugs",
                     "href": "#v-bugs",
@@ -976,7 +1081,9 @@ def make_routes(
                 {
                     "id": "unanswered_questions",
                     "severity": "amber",
-                    "title": f"{esc} unanswered question(s) this month",
+                    "title": (
+                        f"{esc} unanswered {'question' if esc == 1 else 'questions'} this month"
+                    ),
                     "detail": "Agents hit questions outside their playbook this month.",
                     "view": "companies",
                     "href": "#v-companies",
@@ -995,6 +1102,7 @@ def make_routes(
 
     api = "/api/v1"
     return [
+        o("registry", o_registry),
         o("attention", o_attention),
         o("providers", o_providers),
         o("providers/{pid}/models/{mid:path}", o_provider_model_patch, "PATCH"),

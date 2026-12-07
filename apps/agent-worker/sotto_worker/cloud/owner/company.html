@@ -11,6 +11,15 @@
 <link rel="stylesheet" href="/owner/components.css">
 <link rel="stylesheet" href="/owner/owner.css">
 <script type="module" src="/owner/shared.js"></script>
+<script src="/owner/format.js" defer></script>
+<script src="/owner/confirm.js" defer></script>
+<script src="/owner/selector.js" defer></script>
+<script src="/owner/savebar.js" defer></script>
+<script src="/owner/validate.js" defer></script>
+<script src="/owner/report-issue.js" defer></script>
+<script src="/owner/audit-view.js" defer></script>
+<script src="/owner/plans.js" defer></script>
+<script src="/owner/labels.js" defer></script>
 <script src="/owner/company.js" defer></script>
 </head>
 <body>
@@ -30,7 +39,7 @@
         <a href="#sec-users">Users</a>
         <a href="#sec-integrations">Integrations</a>
         <a href="#sec-models">Models</a>
-        <a href="#sec-engine">Live AI &amp; Engine</a>
+        <a href="#sec-engine">Live AI &amp; Engine (company overrides)</a>
         <a href="#sec-devices">Devices</a>
         <a href="#sec-calls">Recent calls</a>
         <a href="#sec-audit">Audit</a>
@@ -49,10 +58,18 @@
           <h3>Platform sender <small>the mailbox the platform sends from when the company has none</small></h3><div id="sender"></div>
         </div></section>
         <section class="panel" id="sec-models"><h2 id="modelsTitle">Models</h2><div id="models"></div></section>
-        <section class="panel" id="sec-engine"><h2 id="engineTitle">Live AI &amp; Engine</h2><div id="engineConfig"></div></section>
+        <section class="panel" id="sec-engine"><h2 id="engineTitle">Live AI &amp; Engine (company overrides)</h2><p id="engineDiff" class="note" role="status"></p><div id="engineConfig"></div></section>
         <section class="panel" id="sec-devices"><h2 id="devicesTitle">Devices</h2><div id="devices"></div></section>
         <section class="panel" id="sec-calls"><h2 id="callsTitle">Recent calls</h2><div id="calls"></div></section>
-        <section class="panel" id="sec-audit"><h2 id="auditTitle">Audit</h2><div id="audit"></div></section>
+        <section class="panel" id="sec-audit"><h2 id="auditTitle">Audit</h2>
+          <div class="toolbar audit-filters">
+            <label class="ss-search search-pill"><input id="auditSearch" type="search" placeholder="Search actor, action, detail" aria-label="Search this company's audit log"></label>
+            <select id="auditAction" aria-label="Filter by action"><option value="">All actions</option></select>
+            <label><input id="auditHideNoise" type="checkbox" checked> <span id="auditHideLabel">Hide key deliveries &amp; Zoho reads</span></label>
+          </div>
+          <div class="table-wrap"><table id="audit"><thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Detail</th><th scope="col">IP</th></tr></thead><tbody></tbody></table></div>
+          <div class="toolbar"><button type="button" id="auditPrev" class="ghost">Previous</button><span id="auditPage" class="note"></span><button type="button" id="auditNext" class="ghost">Next</button></div>
+        </section>
         <section class="panel" id="sec-danger"><h2>Danger zone</h2><div id="danger"></div></section>
       </div>
     </div>
@@ -74,6 +91,7 @@
 
 <dialog id="confirmDialog" class="ss-sheet ss-glass" aria-labelledby="confirmTitle">
   <form method="dialog">
+    <button type="button" id="confirmClose" class="ghost ss-confirm-close" aria-label="Close">×</button>
     <h2 id="confirmTitle">Confirm action</h2>
     <p id="confirmBody"></p>
     <p id="confirmBlast" class="note"></p>
@@ -85,21 +103,6 @@
   </form>
 </dialog>
 
-<dialog id="issueDialog" class="ss-sheet ss-glass" aria-labelledby="issueTitle">
-  <h2 id="issueTitle">Report an issue</h2>
-  <p class="note">The report lands as an issue in the GitHub repo set in Account › GitHub issues.</p>
-  <label for="issueAddr">Page</label>
-  <input id="issueAddr" readonly spellcheck="false">
-  <label for="issueTitleInput">Summary</label>
-  <input id="issueTitleInput" maxlength="140" placeholder="One line: what is wrong">
-  <label for="issueDesc">What happened</label>
-  <textarea id="issueDesc" rows="4" placeholder="What you saw, and what you expected"></textarea>
-  <label for="issueShot">Screenshot (optional)</label>
-  <input id="issueShot" type="file" accept="image/*">
-  <p id="issueShotState" class="note" role="status"></p>
-  <div class="row"><button type="button" id="issueCancel" class="ghost">Cancel</button><button type="button" id="issueSubmit" class="primary">Send to GitHub</button></div>
-  <p id="issueMsg" class="note" role="status"></p>
-</dialog>
 <div id="toast" class="toast ss-toast ss-glass" role="status" hidden></div>
 </body>
 </html>

@@ -170,11 +170,12 @@ def test_other_mutating_owner_routes_still_require_json(owner: TestClient) -> No
 
 
 def test_owner_console_uploaders_use_owner_issue_attachments(client: TestClient) -> None:
-    for path in ("/owner/owner.js", "/owner/company.js"):
+    # SS-208: both pages share one uploader, in report-issue.js.
+    for path in ("/owner/report-issue.js",):
         js = client.get(path)
         assert js.status_code == 200
-        shot_block = js.text[js.text.index('$("#issueShot").addEventListener') :].split(
-            '$("#issueSubmit")'
+        shot_block = js.text[js.text.index("async function upload(") :].split(
+            "async function submit("
         )[0]
         assert "attachIssueShot(file)" in shot_block
         assert "/api/v1/issue-attachments" not in shot_block

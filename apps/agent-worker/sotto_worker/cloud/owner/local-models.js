@@ -1,10 +1,32 @@
-// Owner console JS controller for Local & Offline Models (L6, D-095, D-096)
+// Owner console JS controller for Local & Offline Models (L6, D-096)
 (() => {
   const listEl = document.getElementById("local-models-list");
   const statusEl = document.getElementById("local-models-status");
-  const usersEl = document.getElementById("local-models-users");
-  const companySel = document.getElementById("lmUserCompany");
-  const userForm = document.getElementById("lm-user-form");
+  const overrideRoot = document.getElementById("local-models-override");
+
+  function skeleton(withText) {
+    return h(
+      "div",
+      {
+        class: "skel",
+        role: withText ? "status" : null,
+        "aria-busy": withText ? "true" : null,
+        "aria-hidden": withText ? null : "true",
+      },
+      withText ? h("span", { class: "skel-text" }, "Loading…") : null,
+      h("span", { class: "skel-line" }),
+      h("span", { class: "skel-line skel-line--short" }),
+    );
+  }
+
+  function errorState(message, onRetry) {
+    return h(
+      "div",
+      { class: "skel-error", role: "alert" },
+      h("p", { class: "error" }, message),
+      h("button", { type: "button", class: "ghost", onclick: onRetry }, "Retry"),
+    );
+  }
 
   function policyCheckbox(c, field, labelText) {
     const cb = h("input", {
@@ -27,6 +49,27 @@
     return h("label", {}, cb, ` ${labelText}`);
   }
 
+  const override =
+    overrideRoot && window.UserOverride
+      ? window.UserOverride.create({
+          root: overrideRoot,
+          idPrefix: "lmUser",
+          features: [
+            { value: "local_models_text", label: "Local text models" },
+            { value: "local_models_voice", label: "Local voice models" },
+          ],
+          post: (body) => api("/api/owner/local-models/user", { method: "POST", body }),
+          loadCompany: (id) => api(`/api/owner/companies/${encodeURIComponent(id)}`),
+          onChanged: (msg) => {
+            if (statusEl) statusEl.textContent = msg;
+            void refresh();
+          },
+          onError: (msg) => {
+            if (statusEl) statusEl.textContent = msg;
+          },
+        })
+      : null;
+
   async function refresh() {
     if (!listEl) return;
     try {
@@ -41,55 +84,29 @@
           policyCheckbox(c, "allow_cloud_backup", "Allow cloud backup"),
         ),
       );
+      const head = h(
+        "div",
+        { class: "note col-head" },
+        ...["Company", "Text", "Voice", "Allow cloud backup"].map((t) =>
+          h("strong", { class: "note" }, t, " "),
+        ),
+      );
       listEl.replaceChildren(
-        ...(rows.length ? rows : [h("p", { class: "note" }, "No companies yet.")]),
+        ...(rows.length ? [head, ...rows] : [h("p", { class: "note" }, "No companies yet.")]),
       );
 
-      if (companySel) {
-        const prev = companySel.value;
-        companySel.replaceChildren(
-          ...(data.companies || []).map((c) => h("option", { value: c.id }, c.name)),
-        );
-        if (prev) companySel.value = prev;
-      }
-
-      if (usersEl) {
-        const uRows = (data.user_overrides || []).map((u) =>
-          h(
-            "div",
-            { class: "row" },
-            h("span", {}, `${u.company_id} / ${u.user_id} (${u.feature_id})`),
-            h("span", {}, u.enabled ? "Forced ON" : "Forced OFF"),
-          ),
-        );
-        usersEl.replaceChildren(...uRows);
-      }
+      if (override)
+        await override.update({ companies: data.companies, overrides: data.user_overrides });
     } catch {
       if (statusEl) statusEl.textContent = "Could not load local-model policies.";
+      listEl.replaceChildren(
+        errorState("Could not load local-model policies.", () => {
+          listEl.replaceChildren(skeleton(true));
+          void refresh();
+        }),
+      );
     }
   }
-
-  userForm?.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(userForm);
-    const mode = String(fd.get("mode") || "inherit");
-    const enabled = mode === "inherit" ? null : mode === "on";
-    try {
-      await api("/api/owner/local-models/user", {
-        method: "POST",
-        body: {
-          company_id: String(fd.get("company_id") || ""),
-          user_id: String(fd.get("user_id") || ""),
-          feature_id: String(fd.get("feature_id") || "local_models_text"),
-          enabled,
-        },
-      });
-      if (statusEl) statusEl.textContent = "User override updated.";
-      void refresh();
-    } catch (err) {
-      if (statusEl) statusEl.textContent = err.message;
-    }
-  });
 
   void refresh();
 })();
