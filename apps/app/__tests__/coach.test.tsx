@@ -14,7 +14,7 @@ let mockRole: "admin" | "agent" = "agent";
 let mockFeatures: Record<string, { state: string }> = {
   prep_coach: { state: "available" },
   voice_coach: { state: "available" },
-  morning_brief: { state: "available" },
+  morning_brief: { state: "off_by_org" },
   call_review: { state: "available" },
   postcall_wizard: { state: "available" },
   style_memory: { state: "available" },
@@ -87,7 +87,7 @@ beforeEach(() => {
   mockFeatures = {
     prep_coach: { state: "available" },
     voice_coach: { state: "available" },
-    morning_brief: { state: "available" },
+    morning_brief: { state: "off_by_org" },
     call_review: { state: "available" },
     postcall_wizard: { state: "available" },
     style_memory: { state: "available" },
@@ -206,7 +206,48 @@ describe("Coach UI & E2E wiring (Round 4 Agent 3)", () => {
     expect(screen.getByTestId("live-game-plan")).toBeTruthy();
   });
 
-  it("ReviewQueueCard shows pending count, allows custom snooze, and keeps morning brief toggle accessible", async () => {
+  it("ReviewQueueCard hides morning brief and skips API calls when morning_brief is off or absent (D-152)", async () => {
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/coach/reviews") {
+        return {
+          reviews: [
+            {
+              id: "rev_off_1",
+              call_id: "call_off_1",
+              user_id: "u1",
+              call_duration_s: 90,
+              status: "pending",
+              snoozed_until: null,
+              reminded_at: null,
+              expires_at: 999999999,
+              feedback_note: null,
+              created_at: 100,
+              updated_at: 100,
+            },
+          ],
+          pending_count: 1,
+        };
+      }
+      throw new Error(`unexpected path: ${path}`);
+    });
+
+    await render(wrap(<ReviewQueueCard />));
+    await waitFor(() => expect(screen.getByTestId("review-item-rev_off_1")).toBeTruthy());
+    expect(screen.queryByTestId("morning-brief-card")).toBeNull();
+    expect(screen.queryByTestId("morning-brief-toggle")).toBeNull();
+    expect(mockApi).not.toHaveBeenCalledWith("/api/v1/coach/morning-brief");
+
+    // Also hidden when morning_brief is omitted from the features map
+    delete mockFeatures.morning_brief;
+    await render(wrap(<ReviewQueueCard />));
+    await waitFor(() => expect(screen.getByTestId("review-item-rev_off_1")).toBeTruthy());
+    expect(screen.queryByTestId("morning-brief-card")).toBeNull();
+    expect(screen.queryByTestId("morning-brief-toggle")).toBeNull();
+    expect(mockApi).not.toHaveBeenCalledWith("/api/v1/coach/morning-brief");
+  });
+
+  it("ReviewQueueCard shows pending count, allows custom snooze, and keeps morning brief toggle accessible when enabled", async () => {
+    mockFeatures.morning_brief = { state: "available" };
     let briefEnabled = true;
     mockApi.mockImplementation(async (path: string, init?: { body?: { enabled?: boolean } }) => {
       if (path === "/api/v1/coach/reviews") {
@@ -279,6 +320,7 @@ describe("Coach UI & E2E wiring (Round 4 Agent 3)", () => {
   });
 
   it("the Morning brief never calls a later meeting today's, whatever the server's sentence says (UX-002)", async () => {
+    mockFeatures.morning_brief = { state: "available" };
     const inThreeDays = new Date(Date.now() + 3 * 86_400_000).toISOString();
     mockApi.mockImplementation(async (path: string) => {
       if (path === "/api/v1/coach/reviews") return { reviews: [], pending_count: 0 };

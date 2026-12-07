@@ -388,12 +388,23 @@ class CoachBackendTest(unittest.IsolatedAsyncioTestCase):
         assert "Acme renewal" in b_zoho["content"]["summary_text"]
         assert b_zoho["content"]["pending_reviews_count"] == 1
 
-        # Scheduled job: 07:00 UTC -> none delivered; 08:15 UTC -> skips disabled user
+        # Scheduled job (D-152): default-off skips all companies with 0 LLM calls and 0 DB writes
+        before_rows = self.cloud._q("SELECT count(*) AS n FROM coach_morning_briefs")[0]["n"]
+        llm = FakeCoachLLMAdapter(replies=["Should never be called"])
+        morning = _ts(2026, 11, 20, 8, 15)
+        assert await morning_brief_job(self.coach, llm=llm, now=morning) == 0
+        assert llm.requests == []
+        assert (
+            self.cloud._q("SELECT count(*) AS n FROM coach_morning_briefs")[0]["n"] == before_rows
+        )
+
+        # Once enabled: 07:00 UTC -> none delivered; 08:15 UTC -> skips disabled user
+        self.cloud.set_company_feature(self.a_admin, "morning_brief", True)
+        self.cloud.set_company_feature(self.b_admin, "morning_brief", True)
         self.coach.set_morning_brief_prefs(self.a_agent, enabled=False)
         early = _ts(2026, 11, 20, 7, 0)
         assert await morning_brief_job(self.coach, now=early) == 0
 
-        morning = _ts(2026, 11, 20, 8, 15)
         delivered = await morning_brief_job(self.coach, now=morning)
         # 5 active users total, 1 disabled (a_agent) -> 4 delivered
         assert delivered == 4
