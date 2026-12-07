@@ -1169,8 +1169,27 @@ $("#ovrForm").addEventListener("submit", (e) => {
 // --- sign-up queue (ZC-10) -----------------------------------------------------------------
 let hookHasSecret = false;
 const hookPostUrl = () => `${location.origin}/hooks/zoho-forms/signup`;
+// D-147: the toast says what really happened to the first admin's invite.
+function inviteToast(s, invite, approving) {
+  const done = approving ? `${s.company} approved` : s.company;
+  if (invite === "sent") return `${done}: invite sent to ${s.email}`;
+  if (invite === "no_mailbox")
+    return `${done}: no invite sent, because no platform mailbox is set up (Account › Email)`;
+  if (invite === "failed")
+    return `${done}: the invite email failed; press Send invite to try again`;
+  if (!approving) return `${s.company}: the invite already went out`;
+  return `${done}: calls use AGN's providers now`;
+}
+function approveSignup(s, approving) {
+  return run(async () => {
+    const r = await api(`/api/owner/signups/${s.id}/approve`, { method: "POST", body: {} });
+    await loadSignups();
+    toast(inviteToast(s, r.invite, approving));
+  });
+}
 async function loadSignups() {
   const data = await api("/api/owner/signups");
+  $("#signupMailbox").hidden = data.mailbox !== false;
   $("#hookUrl").textContent = hookPostUrl();
   hookHasSecret = Boolean(data.secret_set_at);
   const testBtn = $("#hookTest");
@@ -1222,25 +1241,12 @@ async function loadSignups() {
               "td",
               { class: "act" },
               s.company_id && !s.approved_at
-                ? btn(
-                    "Approve",
-                    () =>
-                      run(async () => {
-                        const r = await api(`/api/owner/signups/${s.id}/approve`, {
-                          method: "POST",
-                          body: {},
-                        });
-                        await loadSignups();
-                        toast(
-                          r.invite === "failed"
-                            ? `${s.company} approved, but the invite email failed: approve again to retry it`
-                            : r.invite === "sent"
-                              ? `${s.company} approved and the invite was sent to ${s.email}`
-                              : `${s.company} approved: calls use AGN's providers now`,
-                        );
-                      }),
-                    "primary",
-                  )
+                ? btn("Approve", () => approveSignup(s, true), "primary")
+                : null,
+              // D-147: an approved sign-up whose invite did not go out (no mailbox, or the send
+              // failed) gets its own retry; the same endpoint keeps the first approval time.
+              s.company_id && s.approved_at && !s.invited_at && s.status !== "deleted"
+                ? btn("Send invite", () => approveSignup(s, false))
                 : null,
               s.company_id
                 ? btn(s.status === "suspended" ? "Restore" : "Suspend", async () => {
@@ -1413,6 +1419,10 @@ $("#routingJobSave").addEventListener("click", () => {
 });
 $("#routingCapClear").addEventListener("click", () => saveRoutingJob({ monthly_cap_usd: null }));
 $("#routingToSpend")?.addEventListener("click", () => show("spend"));
+$("#signupToMailbox")?.addEventListener("click", async () => {
+  await show("account");
+  $("#smtpHost")?.focus();
+});
 
 // --- spend (ZC-12) -------------------------------------------------------------------------
 const SPEND_STATE = {

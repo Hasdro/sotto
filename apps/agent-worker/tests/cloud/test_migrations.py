@@ -729,7 +729,7 @@ def test_request_paths_execute_zero_ddl_and_gets_zero_begin_immediate(
             assert lm_ov_begins == []
 
             _, setup_ddl, setup_begins = trace_call(
-                lambda: owner_setup.owner_setup_steps(store, owner)
+                lambda: owner_setup.owner_setup_steps(store, seed, owner)
             )
             assert setup_ddl == []
             assert setup_begins == []

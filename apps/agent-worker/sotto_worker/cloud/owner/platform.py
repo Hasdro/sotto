@@ -57,7 +57,7 @@ if TYPE_CHECKING:
     from sotto_worker.cloud.bundle import Seed
     from sotto_worker.cloud.store import CloudStore
     from sotto_worker.router import StageRoute
-    from sotto_worker.server.catalog import Catalog
+    from sotto_worker.server.catalog import Catalog, Provider
 
 SCHEMA = """
 -- T-079 (D-059, D-061): AGN's own provider keys, one row per key name, no company data.
@@ -274,8 +274,9 @@ def pending_signup(store: CloudStore, company_id: str) -> bool:
 def approve_signup(
     store: CloudStore, owner: Principal, signup_id: str, *, ip: str
 ) -> tuple[str, str, str, str] | None:
-    """Stamp approved_at. Returns (company_id, user_id, email, name) of the first admin when no
-    invite went out yet (invited_at is NULL), else None."""
+    """Stamp approved_at; a second press (the queue's "Send invite") keeps the first time and
+    writes no second approval to the audit log. Returns (company_id, user_id, email, name) of the
+    first admin when no invite went out yet (invited_at is NULL), else None."""
     _owner(owner)
     rows = store._q(
         "SELECT company_id, email, name, invited_at FROM signups WHERE id = ?", (signup_id,)
@@ -284,8 +285,12 @@ def approve_signup(
         raise CloudError("not_found", "no such sign-up")
     company_id = str(rows[0]["company_id"])
     with store._tx() as db:
-        db.execute("UPDATE signups SET approved_at = ? WHERE id = ?", (now_ms(), signup_id))
-        store.audit(db, "owner.signup.approved", "", company_id=company_id, actor=owner, ip=ip)
+        first = db.execute(
+            "UPDATE signups SET approved_at = ? WHERE id = ? AND approved_at IS NULL",
+            (now_ms(), signup_id),
+        ).rowcount
+        if first:
+            store.audit(db, "owner.signup.approved", "", company_id=company_id, actor=owner, ip=ip)
     if rows[0]["invited_at"] is not None:
         return None
     admin = store._q(
@@ -297,7 +302,7 @@ def approve_signup(
 
 
 def clear_signup_invite(store: CloudStore, company_id: str) -> None:
-    """A send that failed leaves no invite on record, so the next Approve tries again."""
+    """An invite that was not sent leaves none on record, so the next Approve tries again."""
     with store._tx() as db:
         db.execute("UPDATE signups SET invited_at = NULL WHERE company_id = ?", (company_id,))
 
@@ -389,6 +394,18 @@ def platform_keys(store: CloudStore, names: Iterable[str] | None = None) -> dict
 def platform_key_status(store: CloudStore) -> dict[str, dict[str, Any]]:
     """Status only (set, when, last test, rotation window): never a key, not even a part."""
     return store.repos.keys.platform_key_status()
+
+
+# STT vendors whose key test asks for a short-lived streaming token; the others have no test.
+STT_TOKEN_VENDORS = ("assemblyai", "speechmatics")
+
+
+def key_has_test(provider: Provider) -> bool:
+    """Whether "Test" can check this vendor's key: an STT token vendor, or an LLM vendor with
+    an address that lists its models."""
+    if provider.kind == "stt":
+        return provider.id in STT_TOKEN_VENDORS
+    return bool(provider.models_url())
 
 
 def record_key_test(store: CloudStore, key_env: str, ok: bool, detail: str) -> None:

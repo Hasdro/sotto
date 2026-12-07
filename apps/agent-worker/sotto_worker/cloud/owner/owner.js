@@ -116,12 +116,13 @@ function show(view) {
     signups: () => window.platformViews.signups(),
     account: () => Promise.all([loadZoho(), loadSmtp(), loadGithub()]),
   };
-  loadInto(view, loaders[view]);
+  return loadInto(view, loaders[view]);
 }
 
 // Loading and failure states for every view switch (SS-108). While a view's load runs, the
 // view keeps its heading, hides its other blocks and shows one skeleton; a rejected load
-// swaps the skeleton for an error line with Retry that re-runs the same load.
+// swaps the skeleton for an error line with Retry that re-runs the same load. The returned
+// promise settles once the view is shown or its error is (a caller may then move focus).
 const heldByView = {};
 const loadSeq = {};
 function viewSkeleton() {
@@ -161,7 +162,7 @@ function loadInto(view, load) {
   } catch (err) {
     result = Promise.reject(err);
   }
-  result.then(
+  return result.then(
     () => {
       if (loadSeq[view] !== seq) return;
       skel.remove();

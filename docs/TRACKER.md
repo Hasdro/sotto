@@ -414,6 +414,10 @@ Things only the owner can do, so the agent never waits silently.
 
 ## Session log
 
+### 2026-12-07 · Mac · `fix/owner-console-debt` (owner-console debt: Setup guide, sign-up invite, platform mail D-147, company issue address)
+- **Done:** the five defects in `docs/owner-console/remaining-debt.md` §3 (items 1–3) and §8, each with regression tests written first: Setup cards report the real state and Test it runs a real check (`a439e64`, D-146); sign-up Approve says when no invite was sent and the queue offers Send invite (`ad34fc6`); the company page's issue address follows the current `#sec-*` address and the unused tile dialog is gone (`2e45770`). With the owner's go ("Yes, add them"), every platform email (invites, R2 manager emails, spend alerts, coach mail, coaching digest, outbox jobs) goes from the DB platform mailbox first and says "not sent" when there is none (`ad34fc6`, D-147, supersedes the SEC 2.3 `"via": "mailer"` rule). Gates: `pnpm typecheck` and `pnpm lint` pass; `pnpm test` pass (worker pytest 1476, app 896); `pnpm verify:owner` 39/39; `pnpm a11y` 0 serious/critical; no replay needed (no live-path change). PR: [#9](https://github.com/Hasdro/sotto/pull/9) (not merged, not deployed).
+- **Next:** owner reviews and merges the PR. Before deploying it, send a test email from Account › Email: production has the DB `platform` mailbox and no `email.json`, so manager questions, spend alerts, coach mail, digests and invites start going out from that mailbox after the deploy.
+
 - 2026-12-04 — Client UX round 2 implemented on `ux/round2` (UX2-01…17, D-142–D-144), PR to `main` opened; nothing deployed or published.
 - 2026-12-05 — `ws` override fixed the dependency audit (also failing on `main`); PR #6 merged to `main` (`49ac75c`) on the owner's go. 0.7.2 bumped, built (DMG + EXE) and installed on the Mac; `launch.mac.mjs` PASS. On the owner's go: DB backup, `deploy/push.sh`, `publish-landing.sh --apply` (`downloads.json` 0.7.2, SHA-256 match), GitHub Release `v0.7.2`.
 

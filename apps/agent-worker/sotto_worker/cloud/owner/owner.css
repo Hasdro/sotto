@@ -981,7 +981,7 @@ ul.plain li label {
   margin-top: 2px;
 }
 
-/* Company tiles (D-092): one tile per section; a tile opens its section in #tileDialog. */
+/* Company tiles (D-092): one tile per section; a tile scrolls to its section (SS-308). */
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -1048,39 +1048,6 @@ ul.plain li label {
   color: var(--ss-text-muted);
   font-size: var(--ss-text-label);
   line-height: var(--ss-leading-label);
-}
-
-/* Tile dialog: wide, scrollable; the section's own panel chrome is dropped inside it. */
-#tileDialog[open] {
-  display: flex;
-  flex-direction: column;
-  inline-size: min(920px, calc(100vw - 32px));
-  max-block-size: calc(100dvh - 48px);
-}
-#tileBody {
-  overflow-y: auto;
-  min-block-size: 0;
-}
-#tileBody > .panel {
-  border: 0;
-  padding: 0;
-  background: transparent;
-}
-#tileBody h3 {
-  margin: var(--ss-space-lg) 0 var(--ss-space-sm);
-  font-size: var(--ss-text-body);
-  line-height: var(--ss-leading-body);
-  font-weight: var(--ss-weight-semibold);
-}
-#tileBody h3:first-child {
-  margin-top: 0;
-}
-#tileBody h3 small {
-  display: block;
-  color: var(--ss-text-muted);
-  font-size: var(--ss-text-secondary);
-  line-height: var(--ss-leading-secondary);
-  font-weight: var(--ss-weight-regular);
 }
 
 /* Templates picker (D-093): contained, searchable list. */
@@ -1671,4 +1638,9 @@ summary {
     white-space: normal;
     text-align: center;
   }
+}
+
+/* D-147: the sign-up queue says when no invite can be sent. */
+.signup-mailbox p {
+  margin: 0 0 var(--ss-space-sm);
 }

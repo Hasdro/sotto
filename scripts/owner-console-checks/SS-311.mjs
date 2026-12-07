@@ -38,9 +38,13 @@ export async function run({ ctx, page, assert }) {
   const status = ((await companies.locator(".setup-status").textContent()) ?? "").trim();
   assert(/Trial/.test(status) && !/active/i.test(status), `companies status says Trial: ${status}`);
 
-  // The local-models card has no failure state, so no Fix link.
+  // The local-models card can fail now (debt 2, D-146): its Fix link opens the Local models page.
   const local = cards.filter({ hasText: "Local / offline model policy" });
-  assert((await local.getByRole("link", { name: "Fix it" }).count()) === 0, "no invented Fix link");
+  assert(
+    (await local.getByRole("link", { name: "Fix it" }).getAttribute("href")) ===
+      "/owner/local-models.html",
+    "local models Fix link opens the Local models page",
+  );
   assert((await local.getByRole("button", { name: "Test it" }).count()) === 1, "Test it stays");
 
   // Fix links land on the named views (Test it is never pressed).

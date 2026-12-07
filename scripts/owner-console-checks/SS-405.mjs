@@ -123,21 +123,21 @@ async function u5({ ctx, page, assert }) {
     const fixHref = (await fix.count()) ? await fix.getAttribute("href") : null;
     requests.length = 0;
     await card.getByRole("button", { name: "Test it" }).click();
-    await page
-      .locator("#owner-setup-steps .panel")
-      .nth(i)
-      .locator(".setup-status", { hasText: "(verified)" })
-      .waitFor({ state: "visible", timeout: 10_000 });
+    const said = cards.nth(i).locator('p[role="status"]', { hasText: "Checked" });
+    await said.waitFor({ state: "visible", timeout: 10_000 });
     const after = ((await cards.nth(i).locator(".setup-status").textContent()) || "").trim();
+    const stepId = await cards.nth(i).getAttribute("data-step");
     const sent = requests.filter((r) => !r.startsWith("GET /owner/"));
     const verdict = before.includes("✓") ? "PASS" : "FAIL";
     log(
-      `U5 card "${name}": ${verdict}; status "${before}" -> "${after}"; Fix it ${fixHref ?? "none"}; requests on Test it: ${sent.join(", ")}`,
+      `U5 card "${name}": ${verdict}; status "${before}" -> "${after}"; Fix it ${fixHref ?? "none"}; requests on Test it: ${sent.join(", ")}; result "${((await said.textContent()) || "").trim()}"`,
     );
-    assert(after.endsWith("(verified)"), `${name}: Test it marks the status verified`);
+    // Debt 1 (D-146): Test it runs this card's own check and claims nothing it did not check.
+    assert(after === before, `${name}: nothing changed, so the status stays "${before}"`);
+    assert(!/verified/i.test(await cards.nth(i).innerText()), `${name}: no "verified" claim`);
     assert(
-      sent.length === 1 && sent[0] === "GET /api/owner/setup",
-      `${name}: Test it only re-reads /api/owner/setup; got ${sent.join(", ")}`,
+      sent.length === 1 && sent[0] === `POST /api/owner/setup/${stepId}/test`,
+      `${name}: Test it posts its own check once; got ${sent.join(", ")}`,
     );
     if (verdict === "FAIL") assert(fixHref, `${name}: a failing card offers Fix it`);
     if (fixHref) {

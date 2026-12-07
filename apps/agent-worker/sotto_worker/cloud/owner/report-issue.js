@@ -4,7 +4,19 @@
 // attachIssueShot from shared.js (RED-03), which every owner page loads first.
 // POST contract (do not change): /api/owner/github/issues {title, body, page_url, screenshot_url?};
 // the screenshot is uploaded first (attachIssueShot) and only its url is sent.
+
+// The address an issue names: the page without its fragment, plus the fragment when it is one of
+// the page's sections (`ids`), so the issue opens where the owner was. Pure; node:test loads it.
+function addressWithSection(href, ids) {
+  const at = href.indexOf("#");
+  if (at < 0) return href;
+  const base = href.slice(0, at);
+  const fragment = href.slice(at + 1);
+  return ids.includes(fragment) ? `${base}#${fragment}` : base;
+}
+
 (() => {
+  if (typeof window !== "object") return; // node:test: only addressWithSection is used
   let shotUrl = null;
   let ready = null; // {configured, repo} from GET /api/owner/github, or null while unknown
   let opts = null;
@@ -180,5 +192,6 @@
     ready = state;
   }
 
-  window.ReportIssue = { init, setReady };
+  window.ReportIssue = { init, setReady, addressWithSection };
 })();
+if (typeof module === "object" && module.exports) module.exports = { addressWithSection };

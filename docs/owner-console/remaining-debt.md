@@ -3,7 +3,9 @@
 What is still open after the owner-console round (phases 0–4 and SS-501, base `int/adm`
 `2231dbc`). Every item names where it is recorded. "Prompt" means
 `ADMIN_PANEL_IMPLEMENTATION_AGENT_PROMPT.md`; report files are in `docs/owner-console/`.
-Nothing here was fixed by SS-501: each item needs its own task or an owner answer.
+Nothing here was fixed by SS-501: each item needs its own task or an owner answer. The debt fix
+round (branch `fix/owner-console-debt`, 7 Dec 2026) fixed the rows whose Status says **fixed**,
+each with its commit; everything else is still open.
 
 ## 1. Owner decisions (Q1–Q3, still open)
 
@@ -20,15 +22,15 @@ Nothing here was fixed by SS-501: each item needs its own task or an owner answe
 | SS-101: check the age of the production benchmarks. Without a passing benchmark from the last 14 days, a live-stage assignment is now refused. | `phase-0-report.md` › Open risk for later phases; `phase-1-report.md` › Notes; `ss-001-state.md` › 3, item 9 |
 | SS-204: the data-centre list now defaults to US (was EU). Check Zoho clients › Per data centre for a secret saved under `eu` by the old default; do not move it silently. | `phase-2-report.md` › Notes (SS-204) |
 
-## 3. Defects filed, not fixed
+## 3. Defects filed
 
-| Item | Where recorded |
-|---|---|
-| Setup "Test it" tests nothing: it re-reads `GET /api/owner/setup` and adds "(verified)", even to a failing card (now `owner/setup.js:41`, `:47`). | `verification-u2-u3-u5-u6.md` › U5, defect 1; `phase-4-report.md` › Notes (SS-405) |
-| Setup's Local models card can never fail: `"ok": True` (`owner/setup.py:58`). | same, defect 2 |
-| Setup's Providers card passes on any one key (`owner/setup.py:30`) while its text says "Primary + backup LLM and STT connected". | same, defect 3 |
-| Prompt studio: Test and Publish reload the editor, so text not yet saved as a draft is lost. | `phase-3-report.md` › Notes (SS-304) |
-| A section save that covers several rows stops at the first failure and does not roll back the rows already saved. | `phase-1-report.md` › Notes (SS-106) |
+| Item | Where recorded | Status |
+|---|---|---|
+| Setup "Test it" tests nothing: it re-reads `GET /api/owner/setup` and adds "(verified)", even to a failing card (now `owner/setup.js:41`, `:47`). | `verification-u2-u3-u5-u6.md` › U5, defect 1; `phase-4-report.md` › Notes (SS-405) | **fixed** `a439e64` (D-146): `POST /api/owner/setup/{id}/test` runs the card's real check and says what it checked; never "verified". Tests: `test_owner_setup.py`, TD-1, SS-405 |
+| Setup's Local models card can never fail: `"ok": True` (`owner/setup.py:58`). | same, defect 2 | **fixed** `a439e64` (D-146): fails when a company has local models on and cloud backup off. Tests: `test_owner_setup.py`, TD-1 |
+| Setup's Providers card passes on any one key (`owner/setup.py:30`) while its text says "Primary + backup LLM and STT connected". | same, defect 3 | **fixed** `a439e64` (D-146): checks the four stages its text names, each with a working AGN key, and lists them. Tests: `test_owner_setup.py`, TD-1 |
+| Prompt studio: Test and Publish reload the editor, so text not yet saved as a draft is lost. | `phase-3-report.md` › Notes (SS-304) | open |
+| A section save that covers several rows stops at the first failure and does not roll back the rows already saved. | `phase-1-report.md` › Notes (SS-106) | open |
 
 ## 4. P2 layout items not reached (SS-404)
 
@@ -73,12 +75,21 @@ Nothing here was fixed by SS-501: each item needs its own task or an owner answe
 | U3: the app's fallback from the main speech-to-text stage to `stt_backup` was not exercised (client code, out of scope). | `verification-u2-u3-u5-u6.md` › U3, Caveat |
 | U1: duplicate subtitles could not be reproduced. If seen again, capture a screenshot with the viewport width. | `verification-u2-u3-u5-u6.md` › U1 |
 
-## 8. Found during SS-501 (reported, not fixed: each needs its own task)
+## 8. Found during SS-501 and the debt fix round
 
-| Item | Where recorded |
-|---|---|
-| **Sign-up Approve reports an invite that was never sent.** `send_invite` (`cloud/app.py:2574-2589`) uses only the file mailer (`config.mailer`, `email.json`). With none it logs and returns, so Approve answers `invite: "sent"` and the queue shows "Invite sent". It also skips the database platform mailbox that D-089 makes the main sender; the password-reset email (`app.py:1010-1038`) tries that mailbox first. Seen in the SS-501 run (scratch server, no mailer: "invite: sent"). Before relying on sign-up invites in production, check that `email.json` exists there. | this file; SS-501 run log |
-| **Company page issue address can be wrong.** `pageAddress()` (`owner/company.js:288-291`) adds the `#sec-*` of the last summary tile clicked (`currentTile`). Tiles stopped opening `#tileDialog`, so `currentTile` is never cleared, and section links never set it: the address can lack the section or name one the owner already left. The unused `#tileDialog` markup (`company.html:79-82`), its handlers (`company.js:279-284`) and the comments at `company.js:18` and `:76` are left from D-092's dialogs. Found by reading the code; not run in a browser. | this file |
+The mail rows after the first two were found while fixing the sign-up invite and added with the
+owner's approval ("Yes, add them", 7 Dec 2026); D-147 records the rule. Production has the DB
+`platform` mailbox and no `/var/lib/sotto/email.json`, so each of these paths sent nothing there.
+
+| Item | Where recorded | Status |
+|---|---|---|
+| **Sign-up Approve reports an invite that was never sent.** `send_invite` (`cloud/app.py:2574-2589`) uses only the file mailer (`config.mailer`, `email.json`). With none it logs and returns, so Approve answers `invite: "sent"` and the queue shows "Invite sent". It also skips the database platform mailbox that D-089 makes the main sender; the password-reset email (`app.py:1010-1038`) tries that mailbox first. Seen in the SS-501 run (scratch server, no mailer: "invite: sent"). Before relying on sign-up invites in production, check that `email.json` exists there. | this file; SS-501 run log | **fixed** `ad34fc6` (D-147): DB mailbox first, then `email.json`; with neither Approve answers `invite: "no_mailbox"` (or `"failed"`) and keeps no `invited_at`; the queue shows the reason and a Send invite button; the webhook keeps no invite it did not send. Tests: `test_signup_approve_invite.py`, TD-4, SS-102, SS-501 |
+| **Company page issue address can be wrong.** `pageAddress()` (`owner/company.js:288-291`) adds the `#sec-*` of the last summary tile clicked (`currentTile`). Tiles stopped opening `#tileDialog`, so `currentTile` is never cleared, and section links never set it: the address can lack the section or name one the owner already left. The unused `#tileDialog` markup (`company.html:79-82`), its handlers (`company.js:279-284`) and the comments at `company.js:18` and `:76` are left from D-092's dialogs. Found by reading the code; not run in a browser. | this file | **fixed** `2e45770`: the address keeps the `#sec-*` of the current address (`ReportIssue.addressWithSection`); `#tileDialog`, its handlers, `currentTile` and its CSS are gone. Tests: `tests/owner_js/report-issue.test.cjs`, TD-5 |
+| **R2 manager emails used only `email.json`.** `escalation_post` sent through `email_managers` only when `config.mailer` was set, and the outbox job carried `"via": "mailer"`; with no file mailer a new question emailed nobody and the answer did not say so. | D-147; SEC 2.3 rule in `deliver_platform_mail` (`0e65b06`) | **fixed** `ad34fc6`: DB mailbox first; `POST /api/v1/escalations` answers `email: "queued" \| "no_mailbox" \| "no_recipients" \| "duplicate"`; one email per new question kept (`esc-<item>-<address>`). Tests: `test_platform_mail_paths.py` (escalation pair) |
+| **Spend alerts used only `email.json`.** `notify_owner` skipped the DB mailbox (`"via": "mailer"`). | D-147 | **fixed** `ad34fc6`: DB mailbox first; with none it logs `spend alert (no platform mailbox)` and queues nothing. Tests: `test_platform_mail_paths.py` (spend pair) |
+| **Outbox `platform_mail` jobs with `"via": "mailer"` skipped the DB mailbox** (the SEC 2.3 rule), so jobs already queued would never use it. | D-147; `0e65b06` | **fixed** `ad34fc6`: the handler ignores `"via"`; with no mailbox the job raises `NoMailbox` and waits for its retry. Tests: `test_platform_mail_paths.py` (outbox pair) |
+| **Coach cap alerts and review reminders used only `email.json`**, and with none `_coach_send_email` returned as if it had sent. | D-147 | **fixed** `ad34fc6`: DB mailbox first; with none it raises `NoMailbox`, which the callers log as an email failure. Tests: `test_platform_mail_paths.py` (coach reminder pair) |
+| **The coaching digest used only `email.json`** (the weekly job and the preview route got `config.mailer`). | D-147 | **fixed** `ad34fc6`: DB mailbox first, asked on each use; with none the preview answers `sent: false` and the weekly job sends nothing. Tests: `test_platform_mail_paths.py` (digest pair) |
 
 ## 9. What the SS-501 walkthrough cannot prove
 
