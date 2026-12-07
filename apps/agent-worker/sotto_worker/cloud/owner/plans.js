@@ -13,7 +13,7 @@ const OWNER_PLANS = [
 function planLabel(p) {
   const name = p.id.charAt(0).toUpperCase() + p.id.slice(1);
   const days = p.days ? ` · ${p.days} days` : "";
-  return `${name}${days} · ${p.seats.toLocaleString()} seats · ${p.minutes.toLocaleString()} min`;
+  return `${name}${days} · ${p.seats.toLocaleString()} ${plural(p.seats, "seat")} · ${p.minutes.toLocaleString()} min`;
 }
 
 // Fills a <select> with every plan; `selected` (default: the first) is the chosen one.

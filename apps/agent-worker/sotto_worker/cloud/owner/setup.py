@@ -29,7 +29,7 @@ def owner_setup_steps(store: CloudStore, owner: Principal | None = None) -> list
             "recommended_default": "Primary + backup LLM and STT connected",
             "ok": provider_keys > 0,
             "status": (
-                f"Providers: {provider_keys} key(s) configured ✓"
+                f"Providers: {provider_keys} {'key' if provider_keys == 1 else 'keys'} configured ✓"
                 if provider_keys > 0
                 else "Providers: not set up"
             ),

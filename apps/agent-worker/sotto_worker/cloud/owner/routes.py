@@ -922,7 +922,8 @@ def make_routes(
                     "severity": "red" if p95 > 2500 else "amber",
                     "title": f"Speed (p95) is {p95:,} ms vs 1,500 ms limit",
                     "detail": (
-                        f"30-day p95 across {speed['calls_count']} call(s) exceeds the R1 target."
+                        f"30-day p95 across {speed['calls_count']} "
+                        f"{'call' if speed['calls_count'] == 1 else 'calls'} exceeds the R1 target."
                     ),
                     "view": "routing",
                     "href": "#v-routing",
@@ -1006,7 +1007,10 @@ def make_routes(
                 {
                     "id": "bug_reports_new",
                     "severity": "amber",
-                    "title": f"{len(new_bugs)} bug report(s) awaiting triage",
+                    "title": (
+                        f"{len(new_bugs)} bug "
+                        f"{'report' if len(new_bugs) == 1 else 'reports'} awaiting triage"
+                    ),
                     "detail": "Review incoming reports before submitting them to GitHub.",
                     "view": "bugs",
                     "href": "#v-bugs",
@@ -1019,7 +1023,9 @@ def make_routes(
                 {
                     "id": "unanswered_questions",
                     "severity": "amber",
-                    "title": f"{esc} unanswered question(s) this month",
+                    "title": (
+                        f"{esc} unanswered {'question' if esc == 1 else 'questions'} this month"
+                    ),
                     "detail": "Agents hit questions outside their playbook this month.",
                     "view": "companies",
                     "href": "#v-companies",
