@@ -25,7 +25,14 @@ import {
   useTheme,
 } from "@sotto/ui";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import {
+  Pressable,
+  type StyleProp,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type ViewStyle,
+} from "react-native";
 import { FeatureGate, useFeature } from "../components/FeatureGate";
 import { PageHeader } from "../components/PageHeader";
 import { CoachingView } from "../features/coaching/CoachingView";
@@ -64,7 +71,7 @@ export default function InsightsScreen() {
   ];
   return (
     <Screen scroll maxWidth={layout.contentMaxWidth} testID="insights" style={styles.page}>
-      <PageHeader icon="reports" title={t("nav.insights")} subtitle={t("insights.subtitle")} />
+      <PageHeader icon="reports" title={t("nav.insights")} />
       <Tabs
         accessibilityLabel={t("insights.tabs")}
         tabs={items.filter((i) => tabs.includes(i.value))}
@@ -189,6 +196,8 @@ function ReportsLoading() {
 
 function ReportView({ report: r, team }: { report: Report; team: boolean }) {
   const { t } = useI18n();
+  const wideGrid = useWindowDimensions().width >= 960;
+  const cardStyle = wideGrid ? styles.half : undefined;
   const sec = r.speedMs === null ? "—" : `${(r.speedMs / 1000).toFixed(2)} s`;
   return (
     <View style={styles.body}>
@@ -208,8 +217,8 @@ function ReportView({ report: r, team }: { report: Report; team: boolean }) {
         <DayBars days={r.days} />
       </Panel>
 
-      <View style={styles.two}>
-        <Panel style={[styles.panel, styles.half]} testID="reports-sources">
+      <View style={wideGrid ? styles.two : styles.body} testID="reports-breakdown">
+        <Panel style={[styles.panel, cardStyle]} testID="reports-sources">
           <Heading icon="video" text={t("reports.sources")} />
           <Bars
             items={r.sources.map((s) => ({
@@ -220,7 +229,7 @@ function ReportView({ report: r, team }: { report: Report; team: boolean }) {
             }))}
           />
         </Panel>
-        <Panel style={[styles.panel, styles.half]} testID="reports-cards">
+        <Panel style={[styles.panel, cardStyle]} testID="reports-cards">
           <Heading icon="cards" text={t("reports.cardSources")} />
           <Bars
             items={r.cardSources.map((c) => ({
@@ -231,24 +240,22 @@ function ReportView({ report: r, team }: { report: Report; team: boolean }) {
             }))}
           />
         </Panel>
+        {r.skills.length ? (
+          <Panel style={[styles.panel, cardStyle]} testID="reports-skills">
+            <Heading icon="spark" text={t("reports.skills")} />
+            <Bars
+              max={10}
+              items={r.skills.map((s) => ({
+                key: s.skill,
+                label: t(`review.dim.${s.skill}`),
+                value: s.score,
+                suffix: "/10",
+              }))}
+            />
+          </Panel>
+        ) : null}
+        <Objections style={cardStyle} />
       </View>
-
-      {r.skills.length ? (
-        <Panel style={styles.panel} testID="reports-skills">
-          <Heading icon="spark" text={t("reports.skills")} />
-          <Bars
-            max={10}
-            items={r.skills.map((s) => ({
-              key: s.skill,
-              label: t(`review.dim.${s.skill}`),
-              value: s.score,
-              suffix: "/10",
-            }))}
-          />
-        </Panel>
-      ) : null}
-
-      <Objections />
 
       {team && r.agents.length ? <Agents rows={r.agents} /> : null}
     </View>
@@ -256,12 +263,12 @@ function ReportView({ report: r, team }: { report: Report; team: boolean }) {
 }
 
 /** Top objections from the calls on this computer (call words never leave the device). */
-function Objections() {
+function Objections({ style }: { style?: StyleProp<ViewStyle> }) {
   const { t } = useI18n();
   const items = useMemo(() => topObjections(allDeviceCalls()), []);
   if (!items.length) return null;
   return (
-    <Panel style={styles.panel} testID="reports-objections">
+    <Panel style={[styles.panel, style]} testID="reports-objections">
       <Heading icon="message" text={t("reports.objections")} />
       <Text variant="label" tone="muted">
         {t("reports.objections.note")}
@@ -523,7 +530,7 @@ const styles = StyleSheet.create({
   num: { fontVariant: ["tabular-nums"] },
   panel: { gap: space.md },
   two: { flexDirection: "row", flexWrap: "wrap", gap: space.lg },
-  half: { flexGrow: 1, flexBasis: 320 },
+  half: { flexGrow: 1, flexBasis: 420 },
   readout: { minHeight: 18 },
   chart: { flexDirection: "row", gap: space.xs },
   axisY: { minWidth: 28, position: "relative" },

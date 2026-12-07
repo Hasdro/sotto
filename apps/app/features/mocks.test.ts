@@ -41,10 +41,12 @@ describe("mock data helpers", () => {
     );
   });
 
-  it("marks the active navigation item, with / and /home both meaning Home", () => {
-    expect(isActive("/", "/home")).toBe(true);
-    expect(isActive("/", "/call")).toBe(false);
+  it("marks the active navigation item, with /, /home and /call all meaning Call (D-154)", () => {
+    expect(isActive("/", "/call")).toBe(true);
+    expect(isActive("/home", "/call")).toBe(true);
+    expect(isActive("/home?step=1", "/call")).toBe(true);
     expect(isActive("/call", "/call")).toBe(true);
+    expect(isActive("/call/123", "/call")).toBe(true);
     expect(isActive("/history/c-1", "/history")).toBe(true);
     expect(isActive("/historyx", "/history")).toBe(false);
     expect(isActive("/admin/models", "/admin")).toBe(true);

@@ -7,7 +7,9 @@
 import {
   Badge,
   Button,
+  Disclosure,
   EmptyState,
+  IconButton,
   layout,
   Panel,
   Screen,
@@ -19,6 +21,7 @@ import {
 } from "@sotto/ui";
 import { useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { useFeature } from "../components/FeatureGate";
 import { PageHeader } from "../components/PageHeader";
 import { type Step, TutorialDialog } from "../components/Tutorial";
 import { setPrefs, usePrefs } from "../lib/prefs";
@@ -36,12 +39,12 @@ const PLAYBOOK_GUIDE: readonly Step[] = [
   { mascot: "reviewing", title: "playbook.guide.4.title", body: "playbook.guide.4.body" },
 ];
 
-import { BootstrapPanel } from "../features/bootstrap/BootstrapPanel";
+import { BootstrapPanel, useBootstrap } from "../features/bootstrap/BootstrapPanel";
 import { MAX_ANSWER_WORDS, wordCount } from "../features/escalations/flow";
 import { useEscalations, useOpenCount } from "../features/escalations/store";
 import { OpenQuestions } from "../features/inbox/OpenQuestions";
 import { type PlaybookEntry, searchPlaybook } from "../features/playbook/mock";
-import { Suggestions } from "../features/playbook/Suggestions";
+import { Suggestions, useSuggestions } from "../features/playbook/Suggestions";
 import { type EntryInput, parseTags, useServerPlaybook } from "../features/playbook/server";
 import { cloudActive, cloudState, sampleDataAllowed } from "../lib/cloud";
 import { formatDate } from "../lib/format";
@@ -83,8 +86,8 @@ export default function PlaybookScreen() {
         title={t("playbook.title")}
         subtitle={t("playbook.subtitle")}
         actions={
-          <Button
-            variant="secondary"
+          <IconButton
+            icon="info"
             label={t("playbook.help")}
             onPress={() => setPrefs({ playbookHelpSeen: false })}
             testID="playbook-help"
@@ -163,10 +166,9 @@ function Answers() {
           ) : null}
         </View>
       </View>
-      {/* INT-15: approval cards for managers; nothing is added without "Approve". */}
-      {canEdit && cloudActive() ? <Suggestions onApproved={() => void server.reload()} /> : null}
+      {/* INT-15 & D-154: suggestions + bootstrap drafts collapsed in one Disclosure when n > 0. */}
       {canEdit && cloudActive() ? (
-        <BootstrapPanel bundle={signedInBundle()} onApproved={() => void server.reload()} />
+        <PlaybookSuggestionsGroup onApproved={() => void server.reload()} />
       ) : null}
       {editing === "new" ? (
         <Panel style={styles.formPanel}>
@@ -233,6 +235,37 @@ function Answers() {
           ))}
         </Panel>
       )}
+    </View>
+  );
+}
+
+/** D-154: collapses Suggestions + Bootstrap drafts into one Disclosure, shown only when n > 0. */
+function PlaybookSuggestionsGroup({ onApproved }: { onApproved: () => void }) {
+  const { t } = useI18n();
+  const bootAvailable = useFeature("playbook_bootstrap").state === "available";
+  const suggestions = useSuggestions(true);
+  const bootstrap = useBootstrap(bootAvailable);
+  const openSuggestions = suggestions.items.filter((s) => s.status === "open").length;
+  const openDrafts = bootAvailable ? (bootstrap.state?.drafts.length ?? 0) : 0;
+  const total = openSuggestions + openDrafts;
+  if (total === 0) return null;
+  const refresh = () => {
+    suggestions.reload();
+    void bootstrap.reload();
+  };
+  return (
+    <View style={styles.suggestionsWrap}>
+      <Disclosure
+        title={t("playbook.suggestions", { count: total })}
+        testID="playbook-suggestions-disclosure"
+      >
+        <View style={styles.suggestionsBody}>
+          <Suggestions onApproved={onApproved} onChanged={refresh} />
+          {bootAvailable ? (
+            <BootstrapPanel bundle={signedInBundle()} onApproved={onApproved} onChanged={refresh} />
+          ) : null}
+        </View>
+      </Disclosure>
     </View>
   );
 }
@@ -381,6 +414,8 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   formPanel: { marginBottom: space.lg },
+  suggestionsWrap: { marginBottom: space.lg },
+  suggestionsBody: { gap: space.md },
   form: { gap: space.sm },
   row: { padding: space.lg, gap: space.xs },
   tags: {

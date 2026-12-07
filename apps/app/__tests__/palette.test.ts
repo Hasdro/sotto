@@ -1,7 +1,7 @@
 import { type Command, deepCommands, filterCommands } from "../components/CommandPalette";
 import { type StringKey, t } from "../lib/i18n";
 
-const c = (id: string, label: string): Command => ({ id, icon: "history", label, href: "/home" });
+const c = (id: string, label: string): Command => ({ id, icon: "history", label, href: "/call" });
 const en = (key: StringKey) => t(key, "en");
 const ar = (key: StringKey) => t(key, "ar");
 

@@ -7,6 +7,7 @@ import {
   Icon,
   type IconName,
   radius,
+  scrimOpacity,
   space,
   Text,
   TextField,
@@ -235,7 +236,7 @@ export function CommandPalette({
         id: "act-tutorial",
         icon: "playbook",
         label: t("palette.tutorial"),
-        href: "/home",
+        href: "/call",
         // D-091: the old code only cleared tutorialDone, so it navigated and showed
         // nothing. An explicit request must set tutorialRequested.
         run: () => setPrefs({ tutorialDone: false, tutorialRequested: true }),
@@ -276,7 +277,7 @@ export function CommandPalette({
   return (
     <Modal transparent visible animationType="fade" onRequestClose={() => setOpen(false)}>
       <Pressable
-        style={[styles.scrim, { backgroundColor: `${color.scrim}66` }]}
+        style={[styles.scrim, { backgroundColor: color.scrim, opacity: scrimOpacity }]}
         onPress={() => setOpen(false)}
         accessibilityLabel={t("nav.close")}
       />

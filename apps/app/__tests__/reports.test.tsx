@@ -60,6 +60,14 @@ describe("Reports", () => {
     expect(screen.getByText("Zoom")).toBeOnTheScreen();
     expect(screen.getByText("Rania Haddad")).toBeOnTheScreen();
     expect(screen.getByText("Coach: Next step")).toBeOnTheScreen();
+    expect(
+      screen.getByText(
+        "How your team's calls are going. Numbers only; no words from any call leave the computer that made it.",
+      ),
+    ).toBeOnTheScreen();
+    expect(
+      screen.queryByText("Your team's numbers, coaching and the patterns across calls."),
+    ).toBeNull();
     expect(jest.mocked(cloudApi)).toHaveBeenCalledWith("/api/v1/company/usage?days=30");
   });
 

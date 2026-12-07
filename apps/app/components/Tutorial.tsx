@@ -13,6 +13,7 @@ import {
   type MascotState,
   radius,
   SuggestionCard,
+  scrimOpacity,
   space,
   Text,
   useGlassStyle,
@@ -94,7 +95,11 @@ export function TutorialDialog({
   const last = i === steps.length - 1;
   return (
     <Modal transparent visible animationType="fade" onRequestClose={() => onClose(never)}>
-      <View style={[styles.scrim, { backgroundColor: `${color.scrim}99` }]}>
+      <View style={styles.scrim}>
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: color.scrim, opacity: scrimOpacity }]}
+        />
         <View testID={testID} accessibilityViewIsModal style={[styles.sheet, glass]}>
           <Animated.View
             style={[

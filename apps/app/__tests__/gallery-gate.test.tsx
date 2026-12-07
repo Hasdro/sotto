@@ -24,11 +24,11 @@ describe("/gallery gate (PROD-001)", () => {
     expect(galleryAllowed(false, "https://shield.example.test")).toBe(false);
   });
 
-  it("sends /gallery Home in a production build", async () => {
+  it("sends /gallery to Call in a production build", async () => {
     g.__DEV__ = false;
     const Gallery = (require("../app/gallery") as typeof import("../app/gallery")).default;
     await render(<Gallery />);
-    expect(screen.getByTestId("redirect")).toHaveTextContent("/home");
+    expect(screen.getByTestId("redirect")).toHaveTextContent("/call");
     expect(screen.queryByText("Components")).toBeNull();
   });
 });

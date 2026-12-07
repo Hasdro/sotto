@@ -3,10 +3,11 @@
 import { UIProvider } from "@sotto/ui";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import * as ReactNative from "react-native";
+import { IdleWorkspace, type NeedsSlot } from "../features/call/components/IdleWorkspace";
 import type { NeedsQuestion } from "../features/coach/ReviewQueueCard";
 import type { MeetingCandidate } from "../features/crm/api";
-import { HomeScreen, nextLine } from "../features/home/HomeScreen";
 import { SETUP_STEPS, setupFor } from "../features/home/setup";
+import { nextLine } from "../features/home/upNext";
 import { t } from "../lib/i18n";
 import { LocaleProvider } from "../lib/locale";
 import { DEFAULT_PREFS, setPrefs } from "../lib/prefs";
@@ -89,18 +90,12 @@ function signedIn(
   };
 }
 
-type Slot = Parameters<typeof HomeScreen>[0] extends infer P
-  ? P extends { today?: infer T }
-    ? T
-    : never
-  : never;
-
-const wrap = (role: ViewRole, locale: "en" | "ar" = "en", today?: Slot) =>
+const wrap = (role: ViewRole, locale: "en" | "ar" = "en", today?: NeedsSlot) =>
   render(
     <LocaleProvider initial={locale}>
       <RoleProvider initial={role}>
         <UIProvider direction={locale === "ar" ? "rtl" : "ltr"}>
-          <HomeScreen today={today} />
+          <IdleWorkspace computer onStart={jest.fn()} today={today} />
         </UIProvider>
       </RoleProvider>
     </LocaleProvider>,
@@ -267,10 +262,11 @@ describe("agent and staff Home (UX-25, UX2-10, draft D-050 (backlog))", () => {
       },
     ];
     await wrap("agent");
-    const row = screen.getByTestId("home-last-call");
-    expect(row).toHaveTextContent(/Last call · Morning call/);
+    const row = screen.getByTestId("home-recent-c-old");
+    expect(row).toHaveTextContent(/Morning call/);
+    expect(row).not.toHaveTextContent(/Last call/);
     expect(row).toHaveTextContent(/14 Nov, 09:46 · 1 card(?!s)/);
-    expect(row).not.toHaveTextContent(/AM|PM|11\/14/);
+    expect(row).not.toHaveTextContent(/AM|PM|11\/14|0\.90 s/);
   });
 
   it.each(["admin", "manager"] as const)(
@@ -324,15 +320,26 @@ describe("today's orientation comes before old calls (UX-003)", () => {
       .spyOn(ReactNative.Dimensions, "get")
       .mockReturnValue({ width, height: 800, scale: 1, fontScale: 1 });
     signedIn("admin");
+    mockCalls = [
+      {
+        id: "c1",
+        started_at: Date.now() - 60_000,
+        ended_at: Date.now(),
+        title: "Acme",
+        cards: 1,
+        p95_ms: 900,
+        transcript: [],
+      },
+    ];
     await wrap("admin", "en", today);
     const ids = order();
-    expect(ids.indexOf("today-slot")).toBeGreaterThan(ids.indexOf("home-start"));
+    expect(ids.indexOf("today-slot")).toBeGreaterThan(ids.indexOf("start-call"));
     expect(ids.indexOf("today-slot")).toBeLessThan(ids.indexOf("home-recent"));
     jest.restoreAllMocks();
   });
 });
 
-describe("recent calls (UX2-10)", () => {
+describe("recent calls (UX2-10, D-154)", () => {
   const call = (i: number) => ({
     id: `c${i}`,
     started_at: Date.now() - i * 3_600_000,
@@ -343,16 +350,16 @@ describe("recent calls (UX2-10)", () => {
     transcript: [],
   });
 
-  it("no See all with five calls or fewer", async () => {
+  it("no See all with three calls or fewer", async () => {
     signedIn("agent");
-    mockCalls = [0, 1, 2, 3, 4].map(call);
+    mockCalls = [0, 1, 2].map(call);
     await wrap("agent");
     expect(screen.queryByTestId("home-see-all")).toBeNull();
   });
 
-  it("See all opens History once there are more than five calls, in Arabic too", async () => {
+  it("See all opens History once there are more than three calls, in Arabic too", async () => {
     signedIn("agent");
-    mockCalls = [0, 1, 2, 3, 4, 5].map(call);
+    mockCalls = [0, 1, 2, 3].map(call);
     await wrap("agent", "ar");
     expect(screen.getByTestId("home-see-all")).toHaveTextContent("عرض الكل");
     await fireEvent.press(screen.getByTestId("home-see-all"));
@@ -405,10 +412,11 @@ describe("Next: … at … (UX-43b)", () => {
     );
   });
 
-  it("says it is ready when there is no meeting, instead of a greeting", async () => {
+  it("omits idle-next when there is no meeting, and nextLine falls back to ready without a greeting", async () => {
+    expect(nextLine(tt("en"), "en", null, sameDay)).toBe("Ready for your next call");
     signedIn("agent");
     await wrap("agent");
-    expect(screen.getByTestId("home-next")).toHaveTextContent("Ready for your next call");
+    expect(screen.queryByTestId("idle-next")).toBeNull();
     expect(allText()).not.toMatch(/Good (morning|afternoon|evening)/);
   });
 });

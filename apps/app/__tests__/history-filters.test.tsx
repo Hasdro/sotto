@@ -133,6 +133,7 @@ describe("history screen (UX2-06)", () => {
     serve(Array.from({ length: 23 }, (_, i) => summary(i)));
     const r = await renderRouter(routes, { initialUrl: "/history" });
     await screen.findByTestId("history-filters");
+    expect(screen.queryByText("Your recent calls with their transcripts and cards.")).toBeNull();
     expect(rows()).toHaveLength(10);
     expect(screen.getByTestId("history-count")).toHaveTextContent("Showing 1–10 of 23 calls");
     expect(screen.getByTestId("history-pager-label")).toHaveTextContent("Page 1 of 3");

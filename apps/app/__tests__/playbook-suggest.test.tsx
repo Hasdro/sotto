@@ -2,11 +2,29 @@
  * records it; nothing changes without a decision. */
 import { UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import PlaybookScreen from "../app/playbook";
 import { Suggestions } from "../features/playbook/Suggestions";
 import { LocaleProvider } from "../lib/locale";
+import { setPrefs } from "../lib/prefs";
 
 const mockApi = jest.fn();
-jest.mock("../lib/cloud", () => ({ cloudApi: (...a: unknown[]) => mockApi(...a) }));
+let mockCloudActive = false;
+const CLOUD_OFF = { status: "off" };
+const CLOUD_ON = {
+  status: "signed_in",
+  me: { user: { id: "u1", role: "admin" }, features: {} },
+  bundle: { playbook: [], prompts: {} },
+};
+jest.mock("../lib/cloud", () => ({
+  ...jest.requireActual("../lib/cloud"),
+  cloudActive: () => mockCloudActive,
+  cloudApi: (...a: unknown[]) => mockApi(...a),
+  cloudState: () => (mockCloudActive ? CLOUD_ON : CLOUD_OFF),
+  sampleDataAllowed: () => false,
+}));
+jest.mock("../lib/useTabParam", () => ({
+  useTabParam: () => ["answers", jest.fn()] as const,
+}));
 
 const CARD = {
   id: "s1",
@@ -32,6 +50,7 @@ const wrap = (onApproved = jest.fn()) =>
 
 describe("playbook suggestions", () => {
   beforeEach(() => {
+    mockCloudActive = false;
     mockApi.mockReset();
     let open = true;
     mockApi.mockImplementation(async (path: string) => {
@@ -70,5 +89,28 @@ describe("playbook suggestions", () => {
       }),
     );
     expect(onApproved).not.toHaveBeenCalled();
+  });
+
+  it("Playbook wraps Suggestions in one Disclosure 'Suggestions (n)' only when n > 0 (D-154)", async () => {
+    setPrefs({ playbookHelpSeen: true });
+    mockCloudActive = true;
+    mockApi.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/playbook/suggestions") return { items: [CARD], open: 1 };
+      if (path === "/api/v1/playbook/bootstrap")
+        return { consent: true, domains: [], zoho: false, drafts: [] };
+      return { entries: [] };
+    });
+    await render(
+      <LocaleProvider initial="en">
+        <UIProvider direction="ltr">
+          <PlaybookScreen />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    const disc = await screen.findByTestId("playbook-suggestions-disclosure");
+    expect(disc).toHaveTextContent("Suggestions (1)");
+    expect(screen.queryByTestId("playbook-suggestions")).toBeNull();
+    await fireEvent.press(screen.getByTestId("playbook-suggestions-disclosure-toggle"));
+    expect(await screen.findByTestId("playbook-suggestions")).toBeOnTheScreen();
   });
 });

@@ -49,11 +49,11 @@ describe("start screen (UX-20)", () => {
     expect(startPlan(false, null)).toEqual({ primary: "mic", secondary: null, detected: false });
   });
 
-  it("a detected call app: one primary 'Start listening' on the computer's sound", async () => {
+  it("a detected call app: one primary 'Start call' on the computer's sound", async () => {
     const onStart = jest.fn();
     await wrap(<ListenStart computer callApp="us.zoom.xos" onStart={onStart} />);
     expect(screen.getByTestId("start-title")).toHaveTextContent("Zoom call detected");
-    expect(screen.getAllByRole("button", { name: "Start listening" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Start call" })).toHaveLength(1);
     expect(screen.getByTestId("start-source-trigger")).toHaveTextContent("Listening to: Zoom");
     await fireEvent.press(screen.getByTestId("start-call"));
     expect(onStart).toHaveBeenLastCalledWith("computer");
@@ -64,7 +64,7 @@ describe("start screen (UX-20)", () => {
     expect(onStart).toHaveBeenLastCalledWith("mic");
   });
 
-  it("no call app: the microphone is primary; every start says 'Start listening'", async () => {
+  it("no call app: the microphone is primary; every start says 'Start call'", async () => {
     const onStart = jest.fn();
     await wrap(<ListenStart computer callApp={null} onStart={onStart} />);
     await fireEvent.press(screen.getByTestId("start-call"));
@@ -81,7 +81,7 @@ describe("start screen (UX-20)", () => {
     expect(screen.queryByText(/Practice/)).toBeNull();
   });
 
-  it("one primary start; Test audio and practice are outline buttons in their own row (UI-006)", async () => {
+  it("one primary start; Practice, Test audio and Context are ghost buttons in their own row (D-154)", async () => {
     await wrap(
       <ListenStart
         computer
@@ -89,18 +89,16 @@ describe("start screen (UX-20)", () => {
         onStart={() => {}}
         onCheck={() => {}}
         onPractice={() => {}}
+        onOpenContext={() => {}}
       />,
     );
-    for (const id of ["check-audio-open", "practice-open"]) {
-      expect(screen.getByTestId(id)).toHaveStyle({ borderColor: themes.light.color.borderStrong });
+    for (const id of ["practice-open", "check-audio-open", "idle-context-open"]) {
+      expect(screen.getByTestId(id)).toHaveStyle({ backgroundColor: "transparent" });
+      expect(screen.getByTestId("start-tools")).toContainElement(screen.getByTestId(id));
     }
     expect(screen.getByTestId("start-call")).toHaveStyle({
       backgroundColor: themes.light.color.primary,
     });
-    // The tools sit in their own row under the starts.
-    expect(screen.getByTestId("start-tools")).toContainElement(
-      screen.getByTestId("check-audio-open"),
-    );
     expect(screen.getByTestId("start-tools")).not.toContainElement(
       screen.getByTestId("start-call"),
     );
@@ -108,8 +106,9 @@ describe("start screen (UX-20)", () => {
 
   it("speaks Arabic", async () => {
     await wrap(<ListenStart computer callApp={null} onStart={() => {}} />, "ar");
-    expect(screen.getByText("ابدأ الاستماع")).toBeOnTheScreen();
+    expect(screen.getByText("ابدأ مكالمة")).toBeOnTheScreen();
     expect(screen.getByTestId("start-source-trigger")).toHaveTextContent("يستمع إلى: الميكروفون");
+    await fireEvent.press(screen.getByTestId("start-who-toggle"));
     expect(screen.getByText("ربط المكالمات السابقة محلياً")).toBeOnTheScreen();
   });
 });

@@ -8,7 +8,7 @@
 import { Button, Icon, Panel, Stack, space, Text, useTheme } from "@sotto/ui";
 import { router } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import { useFeature } from "../../components/FeatureGate";
 import { useI18n } from "../../lib/locale";
 import { useCloud } from "../../lib/useCloud";
@@ -137,10 +137,12 @@ export function NextMeeting({
   source,
   brief = zohoMeetingBrief,
   onLoaded,
+  style,
 }: {
   source?: MeetingSource;
   brief?: typeof zohoMeetingBrief;
   onLoaded?: (meetings: MeetingCandidate[]) => void;
+  style?: StyleProp<ViewStyle>;
 }) {
   const { t, locale } = useI18n();
   const { color } = useTheme();
@@ -191,7 +193,7 @@ export function NextMeeting({
       .finally(() => setBusy(false));
   };
   return (
-    <Panel testID="home-next-meeting">
+    <Panel testID="home-next-meeting" style={style}>
       <View style={styles.line}>
         <Icon name="calendar" size={20} color={color.textMuted} />
         <View style={styles.grow}>

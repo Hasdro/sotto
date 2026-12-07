@@ -34,10 +34,10 @@ import { Composer, type MicControl } from "../features/call/components/Composer"
 import { ConfirmEnd } from "../features/call/components/ConfirmEnd";
 import { ContextChat } from "../features/call/components/ContextChat";
 import { EndedView, endedWizardShown } from "../features/call/components/EndedView";
+import { IdleWorkspace } from "../features/call/components/IdleWorkspace";
 import { ListenBar } from "../features/call/components/ListenBar";
-import { ListenStart, PhoneCallsLater } from "../features/call/components/ListenStart";
+import { PhoneCallsLater } from "../features/call/components/ListenStart";
 import { PracticeStart } from "../features/call/components/PracticeStart";
-import { PreparedNote } from "../features/call/components/PreparedNote";
 import { ScenarioPicker } from "../features/call/components/ScenarioPicker";
 import { TalkMeter } from "../features/call/components/TalkMeter";
 import { TranscriptPane } from "../features/call/components/TranscriptPane";
@@ -75,9 +75,9 @@ function DemoCallScreen() {
     practice?: string;
   }>();
   const mock = __DEV__ && params.mock === "1"; // never in a release build (D-024)
-  // Home's "Prepare" (UX-03h): `/call?prepare=1` opens the rail on the brief editor.
-  // Home's "Test audio" (UX-10, ZC-08): `/call?check=audio` opens the level check.
-  // Home's "Try a practice call" (D-073): `/call?practice=1` opens the practice start.
+  // Idle workspace's "Prepare" (UX-03h): `/call?prepare=1` opens the rail on the Context chat.
+  // Idle workspace's "Test audio" (UX-10, ZC-08): `/call?check=audio` opens the level check.
+  // Idle workspace's "Practice call" (D-073): `/call?practice=1` opens the practice start.
   const opts = {
     prepare: params.prepare === "1",
     check: params.check === "audio",
@@ -388,20 +388,18 @@ export function CallView({
           onReal={() => setPracticing(false)}
         />
       ) : null}
-      {state.phase === "idle" && prepare && !wide && !railOpen && !practicing ? (
-        <PreparedNote onOpen={() => setRailOpen(true)} />
-      ) : null}
       {state.phase === "idle" && !scripted && !practicing ? (
         Platform.OS === "web" ? (
           checking ? (
             <AudioCheck computer={computerAudioAvailable()} onDone={() => setChecking(false)} />
           ) : (
-            <ListenStart
+            <IdleWorkspace
               computer={computerAudioAvailable()}
               callApp={callApp}
               onStart={session.startListening}
               onCheck={() => setChecking(true)}
               onPractice={script ? () => setPracticing(true) : undefined}
+              onOpenContext={() => setRailOpen(true)}
               lookup={mock ? mockLookup : undefined}
               perform={mock ? mockPerform : undefined}
             />
@@ -483,7 +481,11 @@ export function CallView({
                 {ended}
               </View>
             ) : (
-              <ScrollView contentContainerStyle={styles.mainWide}>{main}</ScrollView>
+              <ScrollView
+                contentContainerStyle={[styles.mainWide, idle ? styles.mainWideIdle : null]}
+              >
+                {main}
+              </ScrollView>
             )}
             {toast}
           </View>
@@ -558,6 +560,7 @@ const styles = StyleSheet.create({
     maxWidth: layout.contentMaxWidth - layout.transcriptWidth,
     alignSelf: "center",
   },
+  mainWideIdle: { maxWidth: 960 },
   mainNarrow: { padding: space.lg, gap: space.xl },
   railNarrow: { minHeight: 420 },
   panel: { flex: 1 },

@@ -35,12 +35,13 @@ async function drawerClosed() {
 }
 
 describe("mock screens", () => {
-  it("navigation lists the six sections (UX2-07)", async () => {
+  it("navigation lists the five sections (D-154)", async () => {
     await open("/history");
     await openMenu();
-    for (const name of ["Home", "Call", "History", "Playbook", "Insights", "Admin"]) {
+    for (const name of ["Call", "History", "Playbook", "Insights", "Admin"]) {
       expect(screen.getByRole("link", { name: new RegExp(`^${name}`) })).toBeOnTheScreen();
     }
+    expect(screen.queryByTestId("nav-home")).toBeNull();
   });
 
   it("the sample trial (9 days left, limits under 80 %) shows no trial banner (R3, UX2-10)", async () => {
@@ -209,7 +210,7 @@ describe("navigation shell (D-023)", () => {
     await openMenu();
     expect(screen.getByTestId("nav-drawer")).toBeOnTheScreen();
     expect(screen.getByTestId("menu-button")).toBeExpanded();
-    for (const name of ["Home", "Call", "History", "Playbook", "Insights", "Admin"]) {
+    for (const name of ["Call", "History", "Playbook", "Insights", "Admin"]) {
       expect(screen.getByRole("link", { name: new RegExp(`^${name}`) })).toBeOnTheScreen();
     }
     expect(screen.getByRole("link", { name: /^History/ })).toBeSelected();
