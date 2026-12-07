@@ -1,6 +1,7 @@
 """Routes for the owner platform (T-079): providers and keys, model routing, health board,
-prompt studio, BYO, Zoho clients, the sign-up queue and its Zoho Forms webhook; plus the app's
-failure report (ZC-06) and the company prompt routes (BYO only)."""
+prompt studio, BYO, Zoho clients, the sign-up queue and its Zoho Forms webhook, the naming
+registry (SS-401); plus the app's failure report (ZC-06) and the company prompt routes (BYO
+only)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qs
 
@@ -27,6 +29,8 @@ from sotto_worker.cloud.owner.prompt_check import ALLOWED_PLATFORM_VARIABLES, ch
 from sotto_worker.cloud.routing import job as routing_job
 from sotto_worker.cloud.routing import store as routing_store
 from sotto_worker.cloud.store import CloudError, CloudStore, Principal
+from sotto_worker.company import CLIENT_LLM_STAGES
+from sotto_worker.runtime import SEED
 
 Handler = Callable[[Request], Awaitable[Response]]
 Inner = Callable[[Request, Principal], Awaitable[Response]]
@@ -35,6 +39,55 @@ STT_TOKEN_VENDORS = ("assemblyai", "speechmatics")
 SIGNUP_HEADER = "x-agn-signup-secret"
 MAX_HOOK_BODY = 8 * 1024
 PROMPT_BODY_MAX = 64 * 1024
+REGISTRY_FILE = SEED / "registry.json"
+
+
+def load_registry(seed: Seed, path: Path = REGISTRY_FILE) -> dict[str, Any]:
+    """The naming registry (SS-401): `{id, name, description}` for every feature, prompt and
+    engine setting, from seed/registry.json. The ids stay the stable keys; only the owner
+    console's display uses the names. A stage parameter is named after its stage's catalogue
+    label, a per-prompt company setting after its prompt; a company's own integration source
+    (open-ended) matches an `engine_patterns` prefix."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    prompt_names = {str(p["id"]): str(p["name"]) for p in raw["prompts"]}
+    engine: list[dict[str, Any]] = [dict(e) for e in raw["engine_settings"]]
+    for stage in CLIENT_LLM_STAGES:
+        slot = seed.catalog.stages.get(stage)
+        for param in raw["stage_params"]:
+            engine.append(
+                {
+                    "id": f"stage_params.{stage}.{param['id']}",
+                    "name": f"{slot.label if slot else stage}: {param['name']}",
+                    "description": param["description"],
+                }
+            )
+    for key in sorted(seed.prompts):
+        for setting in raw["prompt_settings"]:
+            engine.append(
+                {
+                    "id": f"{setting['id']}.{key}",
+                    "name": f"{prompt_names.get(key, key)}: {setting['name']}",
+                    "description": setting["description"],
+                }
+            )
+    out: dict[str, Any] = {
+        "feature_groups": [str(g) for g in raw["feature_groups"]],
+        "features": [dict(f) for f in raw["features"]],
+        "prompts": [dict(p) for p in raw["prompts"]],
+        "engine_settings": engine,
+        "engine_patterns": [dict(p) for p in raw["engine_patterns"]],
+    }
+    for kind in ("features", "prompts", "engine_settings", "engine_patterns"):
+        seen: set[str] = set()
+        for e in out[kind]:
+            ident = str(e.get("id") or e.get("prefix") or "")
+            named = str(e.get("name", "")).strip() and str(e.get("description", "")).strip()
+            if not (ident and named):
+                raise ValueError(f"registry: {kind} {ident or '?'} needs a name and a description")
+            if ident in seen:
+                raise ValueError(f"registry: {kind} {ident} is listed twice")
+            seen.add(ident)
+    return out
 
 
 class BodyReader(Protocol):
@@ -65,6 +118,11 @@ def make_routes(
     metering = Metering(store, seed)
     bootstrap = BootstrapStore(store)
     vendor_ids = tuple(p.id for p in catalog.providers.values() if p.kind == "llm")
+    registry = load_registry(seed)
+
+    # --- naming registry (SS-401) ----------------------------------------------------------------
+    async def o_registry(_r: Request, _who: Principal) -> Response:
+        return JSONResponse(registry, headers=NO_STORE)
 
     # --- providers and keys ----------------------------------------------------------------------
     def key_test_view(provider: Any, test: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1044,6 +1102,7 @@ def make_routes(
 
     api = "/api/v1"
     return [
+        o("registry", o_registry),
         o("attention", o_attention),
         o("providers", o_providers),
         o("providers/{pid}/models/{mid:path}", o_provider_model_patch, "PATCH"),

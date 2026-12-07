@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Glossary — Owner Console</title>
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/owner/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/owner/tokens.css">
+  <link rel="stylesheet" href="/owner/fonts.css">
+  <link rel="stylesheet" href="/owner/components.css">
+  <link rel="stylesheet" href="/owner/owner.css">
+  <script type="module" src="/owner/shared.js"></script>
+  <script src="/owner/format.js" defer></script>
+  <script src="/owner/shell.js" defer></script>
+</head>
+<body>
+<div class="shell ss-shell">
+  <main class="ss-main"><div class="ss-page">
+    <div id="owner-shell" data-title="Glossary" data-lead="What the decision and requirement codes on the owner console mean. Each code on a console page links to its entry here. D codes are numbered decisions; R codes are product requirements."></div>
+    <div class="panel">
+      <section id="D-059" aria-labelledby="D-059-h">
+        <h2 id="D-059-h">D-059 · AGN runs keys, routing and prompts</h2>
+        <p>AGN runs the provider keys, the model routing and the prompt studio here in the owner console. A company admin sees and edits them only when AGN turns on “bring your own” for that company; company prompt overrides stay owner-only.</p>
+      </section>
+      <section id="D-060" aria-labelledby="D-060-h">
+        <h2 id="D-060-h">D-060 · AGN pays for AI usage</h2>
+        <p>AI and speech-to-text usage on AGN's platform keys is paid by AGN and included in each plan's minutes. Until a live replay measures the real cost, the Spend view shows an estimate from the synthetic replay and the seed price table.</p>
+      </section>
+      <section id="D-061" aria-labelledby="D-061-h">
+        <h2 id="D-061-h">D-061 · Shared platform keys with spend caps</h2>
+        <p>One set of AGN platform keys serves every company, and usage is metered per company against a monthly spend cap. An alert goes out at 80%; at 100% AGN's keys are withheld until the cap is raised or the month ends. A company without a cap shows “Cap not set”.</p>
+      </section>
+      <section id="D-064" aria-labelledby="D-064-h">
+        <h2 id="D-064-h">D-064 · One Zoho client for every data centre</h2>
+        <p>The server uses AGN's own Zoho API client in every Zoho data centre and picks the right one from the company's detected data centre. A company-specific Zoho client is an override the owner sets in the owner console.</p>
+      </section>
+      <section id="D-067" aria-labelledby="D-067-h">
+        <h2 id="D-067-h">D-067 · Weekly automatic model routing</h2>
+        <p>Once a week a job benchmarks candidate models for each live stage on the golden calls, tries the fastest one that meets the 1.5-second limit on AGN's demo company first, then promotes it to everyone or rolls it back. It runs only while the owner has set its monthly budget cap.</p>
+      </section>
+      <section id="D-068" aria-labelledby="D-068-h">
+        <h2 id="D-068-h">D-068 · Self-signup creates a trial company</h2>
+        <p>The sign-up form on the landing page creates a trial company and its first admin invite. Sign-ups are rate-limited and listed in the owner's sign-up queue, where AGN can suspend or delete them.</p>
+      </section>
+      <section id="D-082" aria-labelledby="D-082-h">
+        <h2 id="D-082-h">D-082 · The server resolves every endpoint</h2>
+        <p>A model route stores only the provider and the model. The server looks up the endpoint address from the provider record (the seed catalogue for built-in vendors, the database for custom providers), so an app never supplies an endpoint.</p>
+      </section>
+      <section id="D-095" aria-labelledby="D-095-h">
+        <h2 id="D-095-h">D-095 · Per-user owner overrides</h2>
+        <p>Features are switched on or off per company, never per user, with one exception: the platform owner alone can override call logs to GitHub, local text models and local voice models for a single user. Company admins and agents cannot set or see these overrides.</p>
+      </section>
+      <section id="R1" aria-labelledby="R1-h">
+        <h2 id="R1-h">R1 · A suggestion within 1.5 seconds</h2>
+        <p>From the moment the customer stops speaking to the first word of the suggestion on the agent's screen, the 95th-percentile delay (p95) must be 1,500 ms or less. A live stage only takes a model whose last benchmark met this limit; when no suggestion is ready in time, the agent sees the holding line.</p>
+      </section>
+      <section id="R4" aria-labelledby="R4-h">
+        <h2 id="R4-h">R4 · Listen only to the customer</h2>
+        <p>Only the customer's voice may trigger a suggestion; each side of the call is a separate audio track. The agent's own speech is context at most and never triggers a card, and a prompt version that lets it do so fails its test.</p>
+      </section>
+    </div>
+  </div></main>
+</div>
+</body>
+</html>

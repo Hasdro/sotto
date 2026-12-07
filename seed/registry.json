@@ -1,0 +1,459 @@
+{
+  "version": 1,
+  "about": "The naming registry for the owner console (SS-401): a human name and a one-line description for every feature, prompt and engine setting. The ids are the stable keys the code, the API and the audit log use; only the display changes. A description says what a thing is for, never a prompt's text. A stage parameter is named '<stage label>: <parameter>' from the stage labels in models/providers.yaml, and a per-prompt company setting '<prompt name>: <setting>'. A context source a company registers itself (integration:<name>) is named by engine_patterns.",
+  "feature_groups": ["Live call", "After-call & Coaching", "CRM & Messaging", "Admin & Platform"],
+  "features": [
+    {
+      "id": "call_state",
+      "name": "Call state",
+      "group": "Live call",
+      "description": "Tracks live call stage and intent."
+    },
+    {
+      "id": "talk_meter",
+      "name": "Talk meter",
+      "group": "Live call",
+      "description": "Live agent vs customer talk ratio."
+    },
+    {
+      "id": "card_style_v2",
+      "name": "Card tone",
+      "group": "Live call",
+      "description": "Company tone and banned phrases on live cards."
+    },
+    {
+      "id": "card_ratings",
+      "name": "Card ratings",
+      "group": "Live call",
+      "description": "Helpful / not helpful feedback on cards."
+    },
+    {
+      "id": "prep",
+      "name": "Call prep",
+      "group": "Live call",
+      "description": "Pre-call brief and meeting context."
+    },
+    {
+      "id": "prep_coach",
+      "name": "Prep coach",
+      "group": "Live call",
+      "description": "Interactive AI prep before a call."
+    },
+    {
+      "id": "call_review",
+      "name": "Call review",
+      "group": "After-call & Coaching",
+      "description": "Post-call rubric scores and summary."
+    },
+    {
+      "id": "postcall_wizard",
+      "name": "Post-call wizard",
+      "group": "After-call & Coaching",
+      "description": "Guided after-call wrap-up steps."
+    },
+    {
+      "id": "follow_up",
+      "name": "Follow-up drafts",
+      "group": "After-call & Coaching",
+      "description": "AI-drafted follow-up messages."
+    },
+    {
+      "id": "followup_plan",
+      "name": "Follow-up plan",
+      "group": "After-call & Coaching",
+      "description": "Scheduled follow-up steps after calls."
+    },
+    {
+      "id": "recordings",
+      "name": "Recordings",
+      "group": "After-call & Coaching",
+      "description": "Call audio upload and playback."
+    },
+    {
+      "id": "reports",
+      "name": "Reports",
+      "group": "After-call & Coaching",
+      "description": "Team call volume and skill reports."
+    },
+    {
+      "id": "voice_coach",
+      "name": "Voice coach",
+      "group": "After-call & Coaching",
+      "description": "Spoken post-call coaching sessions."
+    },
+    {
+      "id": "morning_brief",
+      "name": "Morning brief",
+      "group": "After-call & Coaching",
+      "description": "Daily 08:00 summary of today's meetings."
+    },
+    {
+      "id": "style_memory",
+      "name": "Style memory",
+      "group": "After-call & Coaching",
+      "description": "Per-agent writing and phrasing rules."
+    },
+    {
+      "id": "learned_instructions",
+      "name": "Learned instructions",
+      "group": "After-call & Coaching",
+      "description": "Auto-suggested rules from rated cards."
+    },
+    {
+      "id": "company_intelligence",
+      "name": "Company Intelligence",
+      "group": "After-call & Coaching",
+      "description": "Cross-call recurring questions, objection clusters, and playbook gaps."
+    },
+    {
+      "id": "integrations",
+      "name": "Integrations",
+      "group": "CRM & Messaging",
+      "description": "Master switch for CRM and messaging."
+    },
+    {
+      "id": "zoho",
+      "name": "Zoho CRM",
+      "group": "CRM & Messaging",
+      "description": "Read meetings/contacts and save call notes."
+    },
+    {
+      "id": "zoho_watch",
+      "name": "Zoho live sync",
+      "group": "CRM & Messaging",
+      "description": "Real-time Zoho webhook notifications."
+    },
+    {
+      "id": "gallabox",
+      "name": "Gallabox",
+      "group": "CRM & Messaging",
+      "description": "WhatsApp Business API integration."
+    },
+    {
+      "id": "whatsapp",
+      "name": "WhatsApp",
+      "group": "CRM & Messaging",
+      "description": "Send approved WhatsApp templates."
+    },
+    {
+      "id": "whatsapp_status",
+      "name": "WhatsApp status",
+      "group": "CRM & Messaging",
+      "description": "Track sent, delivered, and read receipts."
+    },
+    {
+      "id": "meeting_reminders",
+      "name": "Meeting reminders",
+      "group": "CRM & Messaging",
+      "description": "Automated WhatsApp meeting reminders."
+    },
+    {
+      "id": "email_send",
+      "name": "Send email",
+      "group": "CRM & Messaging",
+      "description": "Send follow-up emails via SMTP."
+    },
+    {
+      "id": "email_attachments",
+      "name": "Email attachments",
+      "group": "CRM & Messaging",
+      "description": "Attach company files to follow-up emails."
+    },
+    {
+      "id": "ai_knowledge",
+      "name": "AI knowledge",
+      "group": "Admin & Platform",
+      "description": "Company knowledge fed to AI cards."
+    },
+    {
+      "id": "playbook_bootstrap",
+      "name": "Playbook bootstrap",
+      "group": "Admin & Platform",
+      "description": "Generate initial playbook from website/Zoho."
+    },
+    {
+      "id": "setup_guide",
+      "name": "Setup guide",
+      "group": "Admin & Platform",
+      "description": "In-app onboarding checklist."
+    },
+    {
+      "id": "call_logs_github",
+      "name": "Call logs to GitHub",
+      "group": "Admin & Platform",
+      "description": "Owner-gated telemetry export to GitHub."
+    },
+    {
+      "id": "local_models_text",
+      "name": "Local text models",
+      "group": "Admin & Platform",
+      "description": "Owner-gated local LLM endpoint."
+    },
+    {
+      "id": "local_models_voice",
+      "name": "Local voice models",
+      "group": "Admin & Platform",
+      "description": "Owner-gated local STT/voice endpoint."
+    }
+  ],
+  "prompts": [
+    {
+      "id": "call_state",
+      "name": "Live call state",
+      "description": "Keeps a short running summary of the call (stage, needs, confirmed facts) for the live cards."
+    },
+    {
+      "id": "coach_prep",
+      "name": "Prep coach",
+      "description": "Helps the agent prepare for an upcoming call, using the CRM brief when there is one."
+    },
+    {
+      "id": "coach_review",
+      "name": "Voice coach review",
+      "description": "The spoken after-call coaching: what went well, what to improve, one better phrasing."
+    },
+    {
+      "id": "coaching_digest",
+      "name": "Weekly coaching email",
+      "description": "The weekly email to managers who opted in: numbers and themes, never call words."
+    },
+    {
+      "id": "company_dna_draft",
+      "name": "Company profile draft",
+      "description": "Drafts the company profile from its website or pitch material, without inventing facts."
+    },
+    {
+      "id": "context_intake",
+      "name": "Context chat intake",
+      "description": "Sorts a message the agent typed into the context chat and pulls out a few short facts."
+    },
+    {
+      "id": "context_merge",
+      "name": "Pre-call context merge",
+      "description": "Combines the company profile, CRM brief, earlier calls and the agent's note into one brief."
+    },
+    {
+      "id": "crm_brief",
+      "name": "CRM stage guidance (retired prompt)",
+      "description": "No longer sent on its own; still holds the one-line guidance for each CRM deal stage."
+    },
+    {
+      "id": "escalation_email",
+      "name": "Escalation email",
+      "description": "The email to the sales manager when the agent had no safe answer to a question."
+    },
+    {
+      "id": "followup",
+      "name": "Follow-up email",
+      "description": "Drafts the after-call follow-up email from the call and the company profile."
+    },
+    {
+      "id": "game_plan",
+      "name": "Pre-call game plan",
+      "description": "Builds the plan for the start of a call: goals, likely objections, questions to ask."
+    },
+    {
+      "id": "intelligence_extract",
+      "name": "Call intelligence",
+      "description": "Finds objections, recurring questions and playbook gaps in a call, personal data removed."
+    },
+    {
+      "id": "learned_extract",
+      "name": "Learned instructions from ratings",
+      "description": "Turns an agent's card ratings into short style instructions for the live suggestion."
+    },
+    {
+      "id": "learned_instructions",
+      "name": "Learned instructions (retired prompt)",
+      "description": "No longer sent on its own; learned style rules now go into the live suggestion."
+    },
+    {
+      "id": "memory_merge",
+      "name": "Style memory merge",
+      "description": "Merges an agent's feedback into their short style memory rules, without transcripts."
+    },
+    {
+      "id": "morning_brief",
+      "name": "Morning brief",
+      "description": "The daily 08:00 brief: today's meetings, one tip and the reviews waiting."
+    },
+    {
+      "id": "playbook_bootstrap",
+      "name": "Playbook bootstrap",
+      "description": "Drafts a first playbook from the company's own material; a manager reviews every entry."
+    },
+    {
+      "id": "playbook_suggest",
+      "name": "Playbook suggestion reason",
+      "description": "The reason line on a playbook suggestion that a manager reviews."
+    },
+    {
+      "id": "policy_watch",
+      "name": "Policy watch check",
+      "description": "Checks a possible policy breach by the agent in context and returns safe or a short warning."
+    },
+    {
+      "id": "quality_judge",
+      "name": "Live card quality judge",
+      "description": "Scores live suggestion cards on length, banned phrases, tone and coherence."
+    },
+    {
+      "id": "review",
+      "name": "After-call review",
+      "description": "The agent's after-call review: scores, chance of success, a tip and the next step."
+    },
+    {
+      "id": "suggest",
+      "name": "Live suggestion",
+      "description": "The suggestion card the agent sees during the call, after the customer speaks."
+    },
+    {
+      "id": "summary",
+      "name": "After-call summary",
+      "description": "The call summary saved to the CRM and to the agent's history."
+    }
+  ],
+  "engine_settings": [
+    {
+      "id": "verdicts.skip",
+      "name": "Allow staying silent",
+      "description": "The AI may show no card when the customer said nothing that needs one."
+    },
+    {
+      "id": "verdicts.say",
+      "name": "Allow Say cards",
+      "description": "The AI may suggest a line for the agent to say."
+    },
+    {
+      "id": "verdicts.tip",
+      "name": "Allow Tip cards",
+      "description": "The AI may give the agent a short cue that is not read aloud."
+    },
+    {
+      "id": "verdicts.warning",
+      "name": "Allow Warning cards",
+      "description": "The AI may warn the agent before a promise the company does not allow."
+    },
+    {
+      "id": "verdicts.agent_policy_watch",
+      "name": "Agent policy watch",
+      "description": "Warns the agent when their own words seem to break the never-promise rules; warnings only."
+    },
+    {
+      "id": "verdicts.no_safe_answer",
+      "name": "Allow 'no safe answer'",
+      "description": "With no safe answer, the agent gets the holding line and the manager gets the question."
+    },
+    {
+      "id": "context_sources.company_dna",
+      "name": "Company profile",
+      "description": "Adds the company profile (offer, buyers, proof, never-promise rules) to live cards."
+    },
+    {
+      "id": "context_sources.playbook",
+      "name": "Playbook answers",
+      "description": "Adds the matching playbook answers to live cards."
+    },
+    {
+      "id": "context_sources.call_state",
+      "name": "Live call state",
+      "description": "Adds the running call summary to live cards."
+    },
+    {
+      "id": "context_sources.agent_note",
+      "name": "Agent's call note",
+      "description": "Adds the note the agent wrote for this call."
+    },
+    {
+      "id": "context_sources.prior_calls",
+      "name": "Earlier calls",
+      "description": "Adds what earlier calls with this customer showed."
+    },
+    {
+      "id": "context_sources.game_plan",
+      "name": "Pre-call game plan",
+      "description": "Adds the call's game plan: goals, likely objections and questions to ask."
+    },
+    {
+      "id": "context_sources.crm:zoho",
+      "name": "Zoho CRM brief",
+      "description": "Adds the Zoho brief for this call: deal, contact and meeting."
+    },
+    {
+      "id": "timing.complete_silence_ms",
+      "name": "End-of-sentence silence",
+      "description": "Silence after a finished sentence before the customer's turn counts as over."
+    },
+    {
+      "id": "timing.mid_thought_silence_ms",
+      "name": "Mid-thought silence",
+      "description": "Longer silence allowed when the customer pauses mid-thought before the turn is over."
+    },
+    {
+      "id": "timing.flush_after_ms",
+      "name": "Last-words wait",
+      "description": "Longest wait for the last words of a turn before it is processed anyway."
+    },
+    {
+      "id": "timing.holding_at_ms",
+      "name": "Holding line after",
+      "description": "With no answer started by then, a question or objection gets the holding line."
+    },
+    {
+      "id": "timing.late_answer_until_ms",
+      "name": "Late answer window",
+      "description": "How long after the customer stops a slower answer may still arrive."
+    },
+    {
+      "id": "intelligence.min_calls",
+      "name": "Calls before a trend",
+      "description": "A question or objection becomes a confirmed trend once it appears in this many calls."
+    },
+    {
+      "id": "intelligence.min_confidence",
+      "name": "Confidence for a trend",
+      "description": "Lowest average confidence, from 0 to 1, a trend needs to count as confirmed."
+    }
+  ],
+  "stage_params": [
+    {
+      "id": "temperature",
+      "name": "Temperature",
+      "description": "How much the wording varies from one answer to the next; lower is steadier."
+    },
+    {
+      "id": "max_tokens",
+      "name": "Answer length limit",
+      "description": "Longest answer this stage may write, in tokens."
+    },
+    {
+      "id": "first_token_ms",
+      "name": "First-word deadline (ms)",
+      "description": "How long to wait for the model's first word before the backup takes over."
+    },
+    {
+      "id": "reasoning_effort",
+      "name": "Reasoning effort",
+      "description": "How much the model reasons before it answers; more is slower."
+    }
+  ],
+  "prompt_settings": [
+    {
+      "id": "prompt_mode",
+      "name": "Prompt mode",
+      "description": "Keep the platform prompt, add a company addendum to it, or replace it for this company."
+    },
+    {
+      "id": "company_prompt_addendum",
+      "name": "Company addendum",
+      "description": "Company rules added to the end of the platform prompt."
+    }
+  ],
+  "engine_patterns": [
+    {
+      "prefix": "context_sources.integration:",
+      "name": "Integration source",
+      "description": "Adds context from this connected integration to live cards."
+    }
+  ]
+}

@@ -2822,6 +2822,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             "memory.js",
             "setup.html",
             "setup.js",
+            "glossary.html",
+            "labels.js",
             "shell.js",
             "report-issue.js",
             "shared.js",

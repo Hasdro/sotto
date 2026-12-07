@@ -606,8 +606,13 @@ function renderAudit(resetOffset = false) {
     limit: AUDIT_LIMIT,
     offset: auditOffset,
   });
-  api(`/api/owner/audit?${params.toString()}`)
-    .then((data) => {
+  Promise.all([
+    api(`/api/owner/audit?${params.toString()}`),
+    window.Labels.load().catch(() => null),
+  ])
+    .then(([data, names]) => {
+      // SS-401: without the registry the details stay as logged.
+      const named = (a) => names && ((text) => window.Labels.auditSubject(names, a.action, text));
       const items = data.items || [];
       const sel = $("#auditAction");
       const keep = sel.value;
@@ -629,7 +634,7 @@ function renderAudit(resetOffset = false) {
                 h("td", {}, fmtWhen(a.at)),
                 h("td", {}, a.actor || "—"),
                 h("td", {}, a.action),
-                window.AuditView.detailCell(h, a.detail, fmtTime),
+                window.AuditView.detailCell(h, a.detail, fmtTime, named(a)),
                 window.AuditView.ipCell(h, a.ip),
               ),
             )
@@ -1660,7 +1665,9 @@ async function renderModels() {
       h(
         "p",
         { class: "note" },
-        "Name, endpoint and key. The endpoint is stored in the database and resolved by the server — the app never supplies one (D-082). Only chat-completions over Bearer is wired to calls this round; other formats are stored for later.",
+        window.Labels.codeLinks(
+          "Name, endpoint and key. The endpoint is stored in the database and resolved by the server — the app never supplies one (D-082). Only chat-completions over Bearer is wired to calls this round; other formats are stored for later.",
+        ),
       ),
       h(
         "div",
@@ -1978,10 +1985,23 @@ const COMPANY_ENGINE_TITLES = {
   intelligence: "Company Intelligence Thresholds",
 };
 
+// SS-401: each setting reads as its registry name (the server's label if the registry has none);
+// a logged prompt.<key> names that prompt.
+let compLabels = null;
+const compEngineEntry = (s) =>
+  compLabels?.engineEntry(s.key) || { name: s.label || s.key, description: "" };
+function loggedSetting(key) {
+  const entry = key.startsWith("prompt.")
+    ? compLabels?.promptEntry(key.slice("prompt.".length))
+    : compLabels?.engineEntry(key);
+  return entry ? { name: entry.name, description: "" } : null;
+}
+
 function companyEngineInput(s) {
   const inputId = `comp-eng-${s.key.replace(/[^a-z0-9_-]/gi, "_")}`;
+  const label = compEngineEntry(s).name;
   if (s.value_type === "boolean") {
-    const chk = h("input", { id: inputId, type: "checkbox", "aria-label": s.label });
+    const chk = h("input", { id: inputId, type: "checkbox", "aria-label": label });
     chk.checked = Boolean(s.effective_value);
     return { el: chk, read: () => chk.checked, write: (v) => (chk.checked = Boolean(v)) };
   }
@@ -1989,7 +2009,7 @@ function companyEngineInput(s) {
     const opts = s.bounds?.options || ["inherit", "addendum", "replace"];
     const sel = h(
       "select",
-      { id: inputId, "aria-label": s.label },
+      { id: inputId, "aria-label": label },
       ...opts.map((o) => h("option", { value: o }, o)),
     );
     if (s.effective_value !== null && s.effective_value !== undefined) {
@@ -2000,7 +2020,7 @@ function companyEngineInput(s) {
   const attrs = {
     id: inputId,
     type: "number",
-    "aria-label": s.label,
+    "aria-label": label,
     value: s.effective_value ?? "",
   };
   if (s.bounds) {
@@ -2032,7 +2052,10 @@ async function loadEngineConfig() {
   const box = $("#engineConfig");
   let data = null;
   try {
-    data = await api(`/api/owner/companies/${encodeURIComponent(id)}/engine-config`);
+    [data, compLabels] = await Promise.all([
+      api(`/api/owner/companies/${encodeURIComponent(id)}/engine-config`),
+      window.Labels.load(),
+    ]);
   } catch (err) {
     box.replaceChildren(h("p", { class: "note" }, err.message || "Unable to load engine config."));
     return;
@@ -2089,7 +2112,7 @@ function renderEngineConfig(data) {
               );
               await refreshCompanyAudit();
               renderEngineConfig(next);
-              toast(`Reset ${s.key} to platform default`);
+              toast(`Reset ${compEngineEntry(s).name} to platform default`);
             } catch (err) {
               toast(err.message);
             }
@@ -2100,7 +2123,7 @@ function renderEngineConfig(data) {
       return h(
         "tr",
         {},
-        h("th", { scope: "row" }, h("div", {}, s.label), h("div", { class: "note" }, s.key)),
+        h("th", { scope: "row" }, window.Labels.labelNodes(compEngineEntry(s), s.key)),
         h("td", {}, pill),
         h("td", {}, ctrl.el),
         h(
@@ -2208,7 +2231,9 @@ function renderEngineConfig(data) {
           engineAudits.map((a) => [
             fmtWhen(a.at),
             a.actor || "—",
-            a.setting_key || a.action,
+            a.setting_key
+              ? window.Labels.labelNodes(loggedSetting(a.setting_key), a.setting_key)
+              : a.action,
             `${a.previous_value ?? "unset"} → ${a.new_value ?? "reset"}`,
           ]),
         )
@@ -2235,7 +2260,7 @@ function renderEngineConfig(data) {
       renderEngineConfig(next);
       toast(
         keys.length === 1
-          ? `Saved ${keys[0]}`
+          ? `Saved ${compLabels?.engineEntry(keys[0])?.name || keys[0]}`
           : `Saved ${keys.length} ${plural(keys.length, "setting")}`,
       );
       return true;

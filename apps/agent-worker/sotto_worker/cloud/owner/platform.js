@@ -251,12 +251,16 @@ function renderRouting(data) {
                 h(
                   "span",
                   { class: "status warn" },
-                  `${unbenchmarked.length} live ${plural(unbenchmarked.length, "stage")} ${plural(unbenchmarked.length, "has", "have")} never been benchmarked against R1 (1,500 ms)`,
+                  window.Labels.codeSpan(
+                    `${unbenchmarked.length} live ${plural(unbenchmarked.length, "stage")} ${plural(unbenchmarked.length, "has", "have")} never been benchmarked against R1 (1,500 ms)`,
+                  ),
                 ),
                 h(
                   "span",
                   { class: "meta" },
-                  "Enable the weekly Routing job to verify live stages meet R1.",
+                  window.Labels.codeLinks(
+                    "Enable the weekly Routing job to verify live stages meet R1.",
+                  ),
                 ),
               ),
               btn("Open Routing job", () => show("routingjob"), "primary"),
@@ -308,8 +312,8 @@ function renderRouting(data) {
           "td",
           {},
           s.benchmark
-            ? status(s.benchmark.ok, benchText(s.benchmark))
-            : h("span", { class: "status warn" }, benchText(null)),
+            ? status(s.benchmark.ok, window.Labels.codeSpan(benchText(s.benchmark)))
+            : h("span", { class: "status warn" }, window.Labels.codeSpan(benchText(null))),
         ),
         h("td", { class: "pick-cell" }, pick, " ", model),
         h(
@@ -437,15 +441,21 @@ function activePromptSource(promptItem, scope, companyId, companyMode = "inherit
   };
 }
 
+// SS-401: the picker shows each prompt's registry name; its description and raw key sit under it.
+let promptLabels = null;
 async function loadPrompts() {
   const companyId = $("#promptScope").value === "company" ? promptCompanySel.getValue() : "";
   const url = companyId
     ? `/api/owner/prompts?company_id=${encodeURIComponent(companyId)}`
     : "/api/owner/prompts";
-  promptData = await api(url);
+  [promptData, promptLabels] = await Promise.all([api(url), window.Labels.load()]);
   const sel = $("#promptKey");
   const keep = sel.value;
-  sel.replaceChildren(...promptData.prompts.map((p) => h("option", { value: p.key }, p.key)));
+  sel.replaceChildren(
+    ...promptData.prompts.map((p) =>
+      h("option", { value: p.key }, promptLabels.promptEntry(p.key)?.name || p.key),
+    ),
+  );
   if (keep) sel.value = keep;
   ownerCompanies = (await api("/api/owner/companies")).companies;
   promptCompanySel.setOptions(ownerCompanies.map((c) => ({ value: c.id, label: c.name })));
@@ -626,6 +636,11 @@ function renderPrompt(resetBody, preserveMode = false) {
 
   const active = activePromptSource(p, scope, companyId, activeMode);
   $("#promptActiveBadge").textContent = active.label;
+  const about = promptLabels?.promptEntry(p.key);
+  $("#promptAbout").replaceChildren(
+    ...(about ? [h("span", { class: "label-desc" }, about.description)] : []),
+    h("span", { class: "raw-key" }, p.key),
+  );
   $("#promptVars").textContent = `Prompt variables: ${p.variables.join(", ") || "none"}`;
   $("#promptPlatVars").textContent = promptData.platform_variables?.length
     ? `Allowlisted platform variables: ${promptData.platform_variables.join(", ")}`
@@ -653,7 +668,11 @@ function renderPrompt(resetBody, preserveMode = false) {
               ? "Draft"
               : "Earlier",
         ),
-        h("td", {}, v.test ? status(v.test.passed, testText(v.test)) : "Not tested"),
+        h(
+          "td",
+          {},
+          v.test ? status(v.test.passed, window.Labels.codeSpan(testText(v.test))) : "Not tested",
+        ),
         h(
           "td",
           { class: "act" },
@@ -747,14 +766,24 @@ const ENGINE_CATEGORY_TITLES = {
   intelligence: "Company Intelligence Thresholds",
 };
 
+// SS-401: each setting reads as its registry name (the server's label if the registry has none).
+let platEngineLabels = null;
+const platEngineEntry = (s) =>
+  platEngineLabels?.engineEntry(s.key) || { name: s.label || s.key, description: "" };
 async function loadEngineDefaults() {
-  renderEngineDefaults(await api("/api/owner/engine-defaults"));
+  const [data, labels] = await Promise.all([
+    api("/api/owner/engine-defaults"),
+    window.Labels.load(),
+  ]);
+  platEngineLabels = labels;
+  renderEngineDefaults(data);
 }
 
 function buildEngineInput(setting) {
   const inputId = `plat-${setting.key.replace(/[^a-z0-9_-]/gi, "_")}`;
+  const label = platEngineEntry(setting).name;
   if (setting.value_type === "boolean") {
-    const chk = h("input", { id: inputId, type: "checkbox", "aria-label": setting.label });
+    const chk = h("input", { id: inputId, type: "checkbox", "aria-label": label });
     chk.checked = Boolean(setting.effective_value);
     return { el: chk, read: () => chk.checked, write: (v) => (chk.checked = Boolean(v)) };
   }
@@ -762,7 +791,7 @@ function buildEngineInput(setting) {
     const opts = setting.bounds?.options || ["low", "medium", "high"];
     const sel = h(
       "select",
-      { id: inputId, "aria-label": setting.label },
+      { id: inputId, "aria-label": label },
       ...opts.map((o) => h("option", { value: o }, o)),
     );
     if (setting.effective_value !== null && setting.effective_value !== undefined) {
@@ -773,7 +802,7 @@ function buildEngineInput(setting) {
   const attrs = {
     id: inputId,
     type: "number",
-    "aria-label": setting.label,
+    "aria-label": label,
     value: setting.effective_value ?? "",
   };
   if (setting.bounds) {
@@ -805,17 +834,20 @@ function renderEngineDefaults(data) {
       const ctrl = buildEngineInput(s);
       engineFields[s.key] = { read: ctrl.read, write: ctrl.write };
       const resetBtn = btn("Reset to default", () =>
-        run(async () => {
-          await api(`/api/owner/engine-defaults/${encodeURIComponent(s.key)}`, {
-            method: "DELETE",
-          });
-          await loadEngineDefaults();
-        }, `${s.key} reverted to seed default`),
+        run(
+          async () => {
+            await api(`/api/owner/engine-defaults/${encodeURIComponent(s.key)}`, {
+              method: "DELETE",
+            });
+            await loadEngineDefaults();
+          },
+          `${platEngineEntry(s).name} reverted to seed default`,
+        ),
       );
       return h(
         "tr",
         {},
-        h("th", { scope: "row" }, h("div", {}, s.label), h("div", { class: "note" }, s.key)),
+        h("th", { scope: "row" }, window.Labels.labelNodes(platEngineEntry(s), s.key)),
         h("td", {}, ctrl.el),
         h(
           "td",
@@ -833,7 +865,11 @@ function renderEngineDefaults(data) {
         h("div", { class: "engine-head" }, h("h2", {}, ENGINE_CATEGORY_TITLES[cat] || cat)),
         h(
           "section",
-          { class: "table-wrap", tabindex: "0", "aria-label": `${cat} defaults` },
+          {
+            class: "table-wrap",
+            tabindex: "0",
+            "aria-label": `${ENGINE_CATEGORY_TITLES[cat] || cat} defaults`,
+          },
           h(
             "table",
             {},
@@ -870,7 +906,8 @@ function renderEngineDefaults(data) {
         return false;
       }
       await loadEngineDefaults();
-      toast(keys.length === 1 ? `${keys[0]} updated` : `${keys.length} settings updated`);
+      const one = platEngineLabels?.engineEntry(keys[0])?.name || keys[0];
+      toast(keys.length === 1 ? `${one} updated` : `${keys.length} settings updated`);
       return true;
     },
   });
@@ -891,15 +928,18 @@ $("#engineIntegrationForm").addEventListener("submit", (e) => {
     : raw.startsWith("integration:")
       ? `context_sources.${raw}`
       : `context_sources.integration:${raw}`;
-  run(async () => {
-    await api("/api/owner/engine-defaults", {
-      method: "PATCH",
-      body: { [key]: true },
-    });
-    $("#engineIntegrationInput").value = "";
-    window.Validate.refreshAll();
-    await loadEngineDefaults();
-  }, `Registered ${key}`);
+  run(
+    async () => {
+      await api("/api/owner/engine-defaults", {
+        method: "PATCH",
+        body: { [key]: true },
+      });
+      $("#engineIntegrationInput").value = "";
+      window.Validate.refreshAll();
+      await loadEngineDefaults();
+    },
+    `Registered ${platEngineLabels?.engineEntry(key)?.name || key}`,
+  );
 });
 
 // --- health board (ZC-06) ------------------------------------------------------------------
