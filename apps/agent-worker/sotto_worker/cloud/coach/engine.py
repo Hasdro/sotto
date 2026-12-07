@@ -21,8 +21,41 @@ from sotto_worker.cloud.store import CloudError, Principal
 from sotto_worker.contracts import LLMAdapter, LLMRequest, Message
 
 MAX_REVIEW_SECONDS = 180  # V4: <= 3 minutes
+MAX_REVIEW_TRANSCRIPT_ITEMS = 1000
+MAX_REVIEW_TRANSCRIPT_CONTENT = 4000
+VALID_REVIEW_ROLES = ("user", "assistant")
 TURN_MARKER = "---turn---"
 DEFAULT_PROMPTS_DIR = Path(__file__).resolve().parents[5] / "seed" / "prompts"
+
+
+def validate_review_transcript(raw_tr: Any) -> list[dict[str, str]]:
+    """Validate SEC-12 review_complete transcript payload ({role, content}, bounded)."""
+    if raw_tr is None:
+        return []
+    if not isinstance(raw_tr, list):
+        raise CloudError("invalid", "transcript must be a list of messages")
+    if len(raw_tr) > MAX_REVIEW_TRANSCRIPT_ITEMS:
+        raise CloudError(
+            "invalid",
+            f"transcript must have at most {MAX_REVIEW_TRANSCRIPT_ITEMS} messages",
+        )
+    clean: list[dict[str, str]] = []
+    for entry in raw_tr:
+        if not isinstance(entry, dict):
+            raise CloudError("invalid", "transcript entries must be objects")
+        role = entry.get("role")
+        content = entry.get("content")
+        if not isinstance(role, str) or role not in VALID_REVIEW_ROLES:
+            raise CloudError("invalid", "transcript entries require role 'user' or 'assistant'")
+        if not isinstance(content, str):
+            raise CloudError("invalid", "transcript entries require string content")
+        if len(content) > MAX_REVIEW_TRANSCRIPT_CONTENT:
+            raise CloudError(
+                "invalid",
+                f"transcript content must be at most {MAX_REVIEW_TRANSCRIPT_CONTENT} characters",
+            )
+        clean.append({"role": role, "content": content})
+    return clean
 
 
 def load_prompt_body(key: str, *, prompts: dict[str, dict[str, Any]] | None = None) -> str:
@@ -299,15 +332,7 @@ class VoiceReviewEngine:
             raise CloudError("invalid", "duration_s must be a non-negative integer")
         if remember_note is not None and not isinstance(remember_note, str):
             raise CloudError("invalid", "remember_note must be a string")
-        clean_transcript: list[dict[str, str]] = []
-        for entry in transcript[:100]:
-            if not isinstance(entry, dict):
-                raise CloudError("invalid", "transcript entries must be objects")
-            role = entry.get("role")
-            content = entry.get("content")
-            if role not in ("user", "assistant") or not isinstance(content, str):
-                raise CloudError("invalid", "transcript entries require role and content")
-            clean_transcript.append({"role": role, "content": content[:4000]})
+        clean_transcript = validate_review_transcript(transcript)
         review = self.store.get_review(who, review_id, now=now)
         if voice:
             self.store.check_voice_cap(who.company, now=now)
