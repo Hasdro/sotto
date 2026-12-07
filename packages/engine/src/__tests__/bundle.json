@@ -1425,7 +1425,197 @@
  },
  "parity": [
   {
-   "name": "agent speech never triggers a card",
+   "name": "short statement within 4000 ms is stitched",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "We saw your ad.",
+     0,
+     2000
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     3000,
+     5000
+    ]
+   ],
+   "expect_turns": [
+    "We saw your ad.",
+    "We saw your ad. It was on Instagram last week."
+   ],
+   "turns": [
+    "We saw your ad.",
+    "We saw your ad. It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "gap of exactly 4000 ms still stitches",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "We saw your ad.",
+     0,
+     2000
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     6000,
+     8000
+    ]
+   ],
+   "expect_turns": [
+    "We saw your ad.",
+    "We saw your ad. It was on Instagram last week."
+   ],
+   "turns": [
+    "We saw your ad.",
+    "We saw your ad. It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "gap after 4000 ms is not stitched",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "We saw your ad.",
+     0,
+     2000
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     6001,
+     8000
+    ]
+   ],
+   "expect_turns": [
+    "We saw your ad.",
+    "It was on Instagram last week."
+   ],
+   "turns": [
+    "We saw your ad.",
+    "It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "a question before is not stitched",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "Is there parking?",
+     0,
+     1500
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     2000,
+     4000
+    ]
+   ],
+   "expect_turns": [
+    "Is there parking?",
+    "It was on Instagram last week."
+   ],
+   "turns": [
+    "Is there parking?",
+    "It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "answer",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "a long statement before is not stitched",
+   "reply": "SAY: Ask what caught their eye.",
+   "events": [
+    [
+     "customer",
+     "We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month.",
+     0,
+     2000
+    ],
+    [
+     "customer",
+     "It was on Instagram last week.",
+     3000,
+     5000
+    ]
+   ],
+   "expect_turns": [
+    "We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month.",
+    "It was on Instagram last week."
+   ],
+   "turns": [
+    "We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month. We looked at several towers across the marina and the creek this month.",
+    "It was on Instagram last week."
+   ],
+   "cards": [
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ],
+    [
+     "question",
+     "ai",
+     "Ask what caught their eye."
+    ]
+   ]
+  },
+  {
+   "name": "agent speech neither stitches nor triggers a card",
    "reply": "SAY: Ask what caught their eye.",
    "events": [
     [

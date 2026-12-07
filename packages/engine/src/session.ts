@@ -60,7 +60,8 @@ const CONTEXT_WINDOW_MS = 60_000;
 const RECENT_CARDS_WINDOW = 3;
 export const SUGGEST_VERDICT_KEYS = ["skip", "say", "tip", "warning", "no_safe_answer"] as const;
 /** A customer statement this close before a question is read with it ("My wife worries about the
- * noise. What would you tell her?"): the playbook, the AI and the manager see the whole ask. */
+ * noise. What would you tell her?"): the AI prompt and the manager escalation see the whole ask,
+ * while the playbook matches the current sentence alone (RED-01, D-148). */
 const LEAD_IN_GAP_MS = 4000;
 const LEAD_IN_MAX_CHARS = 300;
 const LANGUAGE_NAME: Record<string, string> = { en: "English", ar: "Arabic" };
@@ -102,6 +103,8 @@ type RecentCard = {
 type Turn = {
   turnId: string;
   event: TranscriptEvent;
+  /** The current sentence with any short preceding customer statement for the prompt & manager. */
+  promptText: string;
   kind: TurnKind;
   t0: number;
   sttFinalMs: number;
@@ -465,7 +468,8 @@ export class CallSession {
         : "";
     const turn: Turn = {
       turnId: newId(),
-      event: leadIn ? { ...event, text: `${leadIn} ${event.text.trim()}` } : event,
+      event,
+      promptText: leadIn ? `${leadIn} ${event.text.trim()}` : event.text,
       kind,
       t0,
       sttFinalMs: Math.max(this.clock.now() - t0, 0),
@@ -691,12 +695,12 @@ export class CallSession {
   }
 
   private escalate(turn: Turn): void {
-    const key = questionHash(turn.event.text);
+    const key = questionHash(turn.promptText);
     if (this.escalated.has(key)) return;
     this.escalated.add(key);
     this.deps.onEscalation({
       callId: this.callId,
-      question: turn.event.text,
+      question: turn.promptText,
       language: turn.language,
       transcriptExcerpt: this.context(turn.event.end_ms),
       at: turn.t0,
@@ -786,7 +790,7 @@ export class CallSession {
       "playbook.match": playbookVal,
       "transcript.last_60s": stripTurnMarker(this.context(turn.event.end_ms)),
       "turn.kind": turn.kind,
-      "turn.text": stripTurnMarker(turn.event.text),
+      "turn.text": stripTurnMarker(turn.promptText),
       "card.language": LANGUAGE_NAME[turn.language] ?? turn.language,
     };
     const rendered = renderPrompt(this.deps.prompt.body, variables);

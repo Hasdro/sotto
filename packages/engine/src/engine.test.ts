@@ -584,6 +584,103 @@ describe("local call (demo protocol, offline model)", () => {
     // The transcript still shows what was said, line by line.
     expect(msgs.filter((m) => m.type === "transcript")).toHaveLength(2);
   });
+  it("matches the playbook on the customer sentence alone while keeping lead-in for the model prompt (RED-01, D-148)", async () => {
+    const seen: LLMRequest[] = [];
+    const cards: { source: string; delta: string; done: boolean }[] = [];
+    const model: LLMAdapter = {
+      provider: "fake",
+      model: "scripted",
+      warm: async () => {},
+      async *stream(req) {
+        seen.push(req);
+        yield "SAY: Ask what matters most in the comparison.";
+      },
+    };
+    const prompt = bundle.prompts.suggest;
+    if (!prompt) throw new Error("fixture has the suggest prompt");
+    const session = new CallSession({
+      callId: "c-red01",
+      company: { ...bundle.company, ai_answers_allowed: true },
+      router: new ModelRouter(
+        { suggest: { provider: "fake", model: "scripted" } },
+        () => model,
+        realClock,
+      ),
+      prompt,
+      playbook: new PlaybookIndex(bundle.playbook),
+      clock: realClock,
+      onCard: (c) => cards.push(c as (typeof cards)[number]),
+      onEscalation: () => {},
+      onTiming: () => {},
+    });
+    // 1. Short statement within 4000 ms before a playbook question: playbook wins on sentence alone!
+    session.onTranscript(
+      {
+        speaker: "customer",
+        text: "We are comparing three different buildings right now and",
+        final: true,
+        start_ms: 0,
+        end_ms: 2000,
+      },
+      2000,
+    );
+    await session.drain();
+    const cardsBeforeQ = cards.length;
+    session.onTranscript(
+      {
+        speaker: "customer",
+        text: "What's the payment plan?",
+        final: true,
+        start_ms: 3000,
+        end_ms: 4500,
+      },
+      4500,
+    );
+    await session.drain();
+    const qCards = cards.slice(cardsBeforeQ).filter((c) => c.done);
+    expect(qCards.map((c) => c.source)).toEqual(["playbook"]);
+    expect(
+      cards
+        .slice(cardsBeforeQ)
+        .map((c) => c.delta)
+        .join(""),
+    ).toContain("Ten percent on booking");
+
+    // 2. Non-playbook question within 4000 ms: model prompt receives the stitched lead-in.
+    seen.length = 0;
+    session.onTranscript(
+      {
+        speaker: "customer",
+        text: "Our timeline is flexible.",
+        final: true,
+        start_ms: 10_000,
+        end_ms: 11_000,
+      },
+      11_000,
+    );
+    await session.drain();
+    session.onTranscript(
+      {
+        speaker: "customer",
+        text: "What is your policy on subletting?",
+        final: true,
+        start_ms: 12_000,
+        end_ms: 13_500,
+      },
+      13_500,
+    );
+    await session.drain();
+    const turnText =
+      /<customer_turn>\n([\s\S]*?)\n<\/customer_turn>/
+        .exec(
+          seen
+            .at(-1)
+            ?.messages.map((m) => m.content)
+            .join("\n") ?? "",
+        )?.[1]
+        ?.trim() ?? "";
+    expect(turnText).toBe("Our timeline is flexible. What is your policy on subletting?");
+  });
   it("turns keys into a live runtime with the backup only when its key exists", () => {
     const live = buildRuntime({ ...bundle, keys: { GROQ_API_KEY: "k" } });
     expect(live.mode).toBe("live");
