@@ -52,10 +52,68 @@ export function keyEnvOf(route: StageRoute): string | null {
   return null;
 }
 
-export function hasCredentials(route: StageRoute, keys: Record<string, string>): boolean {
+export function hasCredentials(
+  route: StageRoute,
+  keys: Record<string, string>,
+  keyStatus?: Record<string, number>,
+  proxyEnabled?: boolean,
+): boolean {
   if (route.provider === "fake") return true;
   const name = keyEnvOf(route);
-  return name === null || Boolean(keys[name]);
+  if (name === null) return true;
+  if (keys[name]) return true;
+  return Boolean(proxyEnabled && keyStatus?.[name]);
+}
+
+const LOCAL_HOST_RE =
+  /^(?:localhost|::1|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|.+\.local)$/;
+
+export type ProxyAdapterFactory = (stage: string, route: StageRoute) => LLMAdapter;
+
+/** True when `route` targets a local/LAN OpenAI-compatible server rather than a cloud vendor. */
+export function isLocalEndpoint(route: StageRoute): boolean {
+  if (route.provider !== "openai_compatible") return false;
+  if (!route.api_key_env) return true;
+  if (!route.base_url) return false;
+  try {
+    const u = new URL(route.base_url);
+    const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return u.protocol === "http:" || LOCAL_HOST_RE.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/** True when `stage` should route through `proxyFactory` instead of direct vendor HTTP. */
+export function shouldUseProxy(
+  route: StageRoute,
+  keys: Record<string, string>,
+  proxyFactory?: ProxyAdapterFactory,
+  proxyEnabled = true,
+): boolean {
+  if (!proxyFactory || !proxyEnabled || route.provider === "fake" || isLocalEndpoint(route)) {
+    return false;
+  }
+  const keyEnv = keyEnvOf(route);
+  return keyEnv !== null && !keys[keyEnv];
+}
+
+/** Resolves an adapter for `stage`, preferring `proxyFactory` for server-backed cloud routes. */
+export function makeStageLLM(
+  stage: string,
+  route: StageRoute,
+  opts: {
+    keys: Record<string, string>;
+    clock: Clock;
+    fetchFn?: Fetch | undefined;
+    proxyFactory?: ProxyAdapterFactory | undefined;
+    proxyEnabled?: boolean | undefined;
+  },
+): LLMAdapter {
+  if (shouldUseProxy(route, opts.keys, opts.proxyFactory, opts.proxyEnabled) && opts.proxyFactory) {
+    return opts.proxyFactory(stage, route);
+  }
+  return makeLLM(route, opts.keys, opts.clock, opts.fetchFn);
 }
 
 type Decoder = { decode(bytes?: Uint8Array, opts?: { stream?: boolean }): string };
@@ -85,15 +143,31 @@ export function makeDecoder(): Decoder {
   };
 }
 
+function abortReasonError(signal: AbortSignal): Error {
+  if (signal.reason instanceof Error) return signal.reason;
+  const err = new Error(typeof signal.reason === "string" ? signal.reason : "Aborted");
+  err.name = "AbortError";
+  return err;
+}
+
 /** Parses an SSE byte stream into `data:` payloads (one per event). */
-export async function* sseData(body: ReadableStream<Uint8Array>): AsyncIterable<string> {
+export async function* sseData(
+  body: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+): AsyncIterable<string> {
+  if (signal?.aborted) throw abortReasonError(signal);
   const reader = body.getReader();
+  const onAbort = () => {
+    void reader.cancel(signal?.reason).catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   const decoder = makeDecoder();
   let buffer = "";
   let data: string[] = [];
   try {
     for (;;) {
       const { value, done } = await reader.read();
+      if (signal?.aborted) throw abortReasonError(signal);
       buffer += done ? "\n" : decoder.decode(value, { stream: true });
       let nl = buffer.indexOf("\n");
       while (nl >= 0) {
@@ -113,6 +187,7 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncIterable<
       }
     }
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     reader.releaseLock();
   }
 }
@@ -328,8 +403,6 @@ export class AnthropicChat implements LLMAdapter {
       "content-type": "application/json",
       "x-api-key": this.key,
       "anthropic-version": ANTHROPIC_VERSION,
-      // The key belongs to the company's own account and is used from its agents' devices (D-022).
-      "anthropic-dangerous-direct-browser-access": "true",
     };
   }
 
@@ -456,14 +529,200 @@ export class DemoModel implements LLMAdapter {
     const isArabic = /\b(?:Target language:\s*Arabic|in Arabic)\b/i.test(prompt);
     const text = isObjection
       ? isArabic
-        ? "ANSWER: أفهمك تماماً. ما الذي يجعل هذا القرار مريحاً لك؟"
-        : "ANSWER: I hear you. What would make this feel like the right decision for you?"
+        ? "SAY: أفهمك تماماً. ما الذي يجعل هذا القرار مريحاً لك؟"
+        : "SAY: I hear you. What would make this feel like the right decision for you?"
       : "NO_SAFE_ANSWER";
     const words = text.split(" ");
     for (let i = 0; i < words.length; i++) {
       if (i) await this.clock.sleep(this.chunkMs, signal);
       if (signal.aborted) return;
       yield i === 0 ? (words[i] as string) : ` ${words[i]}`;
+    }
+  }
+}
+
+export class ProxyHttpError extends ProviderHttpError {
+  readonly status: number;
+  readonly code: string | undefined;
+
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    bodyDetail = "",
+    retryAfterMs?: number,
+  ) {
+    super(message, status, bodyDetail, retryAfterMs);
+    this.name = "ProxyHttpError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export class ProxyStreamError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message?: string) {
+    super(message ?? `proxy stream error: ${code}`);
+    this.name = "ProxyStreamError";
+    this.code = code;
+  }
+}
+
+export type ProxyLLMAdapterOptions = {
+  url: string;
+  stage: string;
+  callId?: string | undefined;
+  fetchFn?: Fetch | undefined;
+  headers?: (() => Record<string, string> | Promise<Record<string, string>>) | undefined;
+  credentials?: NonNullable<RequestInit["credentials"]> | undefined;
+};
+
+type RawProxyUsage = {
+  input_tokens?: unknown;
+  output_tokens?: unknown;
+  cached_tokens?: unknown;
+  cache_read_input_tokens?: unknown;
+  cache_creation_input_tokens?: unknown;
+};
+
+function extractProxyUsage(raw: RawProxyUsage | null | undefined): LLMUsage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const promptTokens = Number(raw.input_tokens ?? 0) || 0;
+  const completionTokens = Number(raw.output_tokens ?? 0) || 0;
+  const cacheRead =
+    raw.cache_read_input_tokens !== undefined
+      ? Number(raw.cache_read_input_tokens) || 0
+      : undefined;
+  const cacheCreation =
+    raw.cache_creation_input_tokens !== undefined
+      ? Number(raw.cache_creation_input_tokens) || 0
+      : undefined;
+  const cachedTokens = Number(raw.cached_tokens ?? cacheRead ?? 0) || 0;
+  return {
+    prompt_tokens: promptTokens,
+    completion_tokens: completionTokens,
+    cached_tokens: cachedTokens,
+    ...(cacheRead !== undefined ? { cache_read_input_tokens: cacheRead } : {}),
+    ...(cacheCreation !== undefined ? { cache_creation_input_tokens: cacheCreation } : {}),
+  };
+}
+
+function proxySettings(raw: Record<string, unknown>): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = {};
+  if (raw.thinking != null) out.thinking = raw.thinking;
+  if (raw.reasoning_effort != null) out.reasoning_effort = raw.reasoning_effort;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+async function proxyFailure(res: Response): Promise<ProxyHttpError> {
+  let raw = "";
+  try {
+    raw = await res.text();
+  } catch {
+    /* body unreadable */
+  }
+  let code: string | undefined;
+  let detail = raw.slice(0, 200);
+  try {
+    const parsed = JSON.parse(raw) as { error?: unknown; code?: unknown } | null;
+    if (parsed && typeof parsed === "object") {
+      if (typeof parsed.code === "string" && parsed.code) code = parsed.code;
+      if (typeof parsed.error === "string" && parsed.error) detail = parsed.error.slice(0, 200);
+    }
+  } catch {
+    /* non-JSON error body */
+  }
+  const label = code ? `${res.status} (${code})` : `${res.status}`;
+  const message = `proxy answered ${label}${detail ? `: ${detail}` : ""}`;
+  return new ProxyHttpError(message, res.status, code, detail, parseRetryAfterHeader(res));
+}
+
+/** Streams completions through the server's `POST /api/v1/llm/stream` proxy (no client keys). */
+export class ProxyLLMAdapter implements LLMAdapter {
+  readonly provider = "proxy";
+  readonly model = "proxy";
+
+  private readonly url: string;
+  private readonly stage: string;
+  private readonly callId: string | undefined;
+  private readonly fetchFn: Fetch;
+  private readonly getHeaders:
+    | (() => Record<string, string> | Promise<Record<string, string>>)
+    | undefined;
+  private readonly credentials: NonNullable<RequestInit["credentials"]> | undefined;
+
+  constructor(opts: ProxyLLMAdapterOptions) {
+    this.url = opts.url;
+    this.stage = opts.stage;
+    this.callId = opts.callId;
+    this.fetchFn = opts.fetchFn ?? ((...a) => fetch(...a));
+    this.getHeaders = opts.headers;
+    this.credentials = opts.credentials;
+  }
+
+  async warm(): Promise<void> {}
+
+  async *stream(req: LLMRequest, signal: AbortSignal): AsyncIterable<string> {
+    for await (const chunk of this.streamChunks(req, signal)) {
+      if (chunk.text) yield chunk.text;
+    }
+  }
+
+  async *streamChunks(req: LLMRequest, signal: AbortSignal): AsyncIterable<LLMChunk> {
+    if (signal.aborted) throw abortReasonError(signal);
+    const extraHeaders = this.getHeaders ? await this.getHeaders() : undefined;
+    if (signal.aborted) throw abortReasonError(signal);
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...extraHeaders,
+    };
+    const settings = proxySettings(req.settings);
+    const body: Record<string, unknown> = {
+      stage: this.stage,
+      ...(this.callId !== undefined ? { call_id: this.callId } : {}),
+      system: req.system,
+      messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+      max_tokens: req.max_tokens,
+      temperature: req.temperature,
+      ...(req.cacheable_prefix !== undefined ? { cacheable_prefix: req.cacheable_prefix } : {}),
+      ...(settings ? { settings } : {}),
+    };
+    const init: RequestInit = {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal,
+      ...(this.credentials !== undefined ? { credentials: this.credentials } : {}),
+    };
+    const res = await this.fetchFn(this.url, init);
+    if (!res.ok) throw await proxyFailure(res);
+    if (!res.body) throw new ProxyHttpError(`proxy answered ${res.status}: empty body`, res.status);
+
+    for await (const data of sseData(res.body, signal)) {
+      if (data === "[DONE]") return;
+      let parsed: {
+        text?: unknown;
+        usage?: RawProxyUsage | null;
+        error?: unknown;
+      } | null;
+      try {
+        parsed = JSON.parse(data) as {
+          text?: unknown;
+          usage?: RawProxyUsage | null;
+          error?: unknown;
+        } | null;
+      } catch {
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object") continue;
+      if (typeof parsed.error === "string" && parsed.error) {
+        throw new ProxyStreamError(parsed.error);
+      }
+      const text = typeof parsed.text === "string" ? parsed.text : "";
+      const usage = extractProxyUsage(parsed.usage);
+      if (text) yield { text, ...(usage ? { usage } : {}) };
+      else if (usage) yield { text: "", usage };
     }
   }
 }

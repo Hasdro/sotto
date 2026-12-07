@@ -1,6 +1,8 @@
+import httpx2
 import pytest
 
 from sotto_worker.adapters.factory import (
+    COMPATIBLE_KEY_HOSTS,
     MissingCredentials,
     demo_fake_text,
     has_credentials,
@@ -395,3 +397,52 @@ def test_server_runtimes_share_model_clients_until_the_key_or_model_changes() ->
     assert rotated.router.adapter_for("suggest", company) is not first.router.adapter_for(
         "suggest", company
     )
+
+
+def test_cerebras_key_host_mapping_and_validation() -> None:
+    assert COMPATIBLE_KEY_HOSTS["CEREBRAS_API_KEY"] == "api.cerebras.ai"
+    route = StageRoute(
+        "openai_compatible",
+        "m",
+        base_url="https://api.cerebras.ai/v1",
+        api_key_env="CEREBRAS_API_KEY",
+    )
+    llm = make_llm(route, clock=FakeClock(), env={"CEREBRAS_API_KEY": "csk-test"})
+    assert isinstance(llm, OpenAILLM)
+    assert llm._client.api_key == "csk-test"
+
+    hostile = StageRoute(
+        "openai_compatible",
+        "m",
+        base_url="https://evil.example/v1",
+        api_key_env="CEREBRAS_API_KEY",
+    )
+    with pytest.raises(ValueError, match=r"only be sent to api\.cerebras\.ai"):
+        make_llm(hostile, clock=FakeClock(), env={"CEREBRAS_API_KEY": "csk-test"})
+
+
+def test_make_llm_passes_shared_http_client_or_defaults_to_none() -> None:
+    clock = FakeClock()
+    env = {"ANTHROPIC_API_KEY": "a", "OPENAI_API_KEY": "o", "GROQ_API_KEY": "g"}
+    shared = httpx2.AsyncClient()
+
+    ant = make_llm(StageRoute("anthropic", "m"), clock=clock, env=env, http_client=shared)
+    oai = make_llm(StageRoute("openai", "m"), clock=clock, env=env, http_client=shared)
+    compat = make_llm(GROQ, clock=clock, env=env, http_client=shared)
+    fake = make_llm(StageRoute("fake", "f"), clock=clock, env=env, http_client=shared)
+
+    assert isinstance(ant, AnthropicLLM)
+    assert isinstance(oai, OpenAILLM)
+    assert isinstance(compat, OpenAILLM)
+    assert isinstance(fake, FakeLLM)
+    assert ant._client._client is shared
+    assert oai._client._client is shared
+    assert compat._client._client is shared
+
+    # When http_client is omitted (None), each adapter creates its own keepalive client.
+    ant_default = make_llm(StageRoute("anthropic", "m"), clock=clock, env=env)
+    oai_default = make_llm(StageRoute("openai", "m"), clock=clock, env=env)
+    assert isinstance(ant_default, AnthropicLLM)
+    assert isinstance(oai_default, OpenAILLM)
+    assert ant_default._client._client is not shared
+    assert oai_default._client._client is not shared

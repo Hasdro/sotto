@@ -197,7 +197,7 @@ export function InstructionsScreen() {
           testID="review-switch"
           label={t("learning.review")}
           description={t("learning.reviewBody")}
-          value={data?.review_before_apply ?? false}
+          value={data?.review_before_apply ?? true}
           onValueChange={(on) => {
             if (!busy) run(learningApi.setReview(on), false);
           }}

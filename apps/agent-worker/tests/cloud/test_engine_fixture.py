@@ -14,3 +14,19 @@ def test_engine_fixture_is_up_to_date() -> None:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.main(["--check"]) == 0, "run `pnpm gen`"
+
+
+def test_parity_cases_cover_verdicts() -> None:
+    import json
+
+    from sotto_worker.runtime import REPO_ROOT
+
+    path = REPO_ROOT / "packages" / "engine" / "src" / "__tests__" / "bundle.json"
+    cases = {c["name"]: c for c in json.loads(path.read_text(encoding="utf-8"))["parity"]}
+    assert cases["SKIP shows no card"]["cards"] == []
+    assert cases["agent speech never triggers a card"]["turns"] == [
+        "We saw your ad.",
+        "It was on Instagram last week.",
+    ]
+    for case in cases.values():
+        assert case["turns"] == case["expect_turns"]

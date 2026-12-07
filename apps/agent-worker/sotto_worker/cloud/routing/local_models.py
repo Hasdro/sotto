@@ -12,13 +12,12 @@
 from __future__ import annotations
 
 import ipaddress
-import socket
-import time
+import math
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
-from urllib.parse import urlparse
-
-import httpx
+from urllib.parse import unquote, urlparse
 
 from sotto_worker.cloud.obs import store as obs_store
 from sotto_worker.cloud.obs.log import log_event
@@ -27,9 +26,13 @@ from sotto_worker.cloud.store import CloudError, CloudStore, Principal, now_ms
 EndpointKind = Literal["text", "stt", "tts"]
 VALID_KINDS: tuple[str, ...] = ("text", "stt", "tts")
 R1_LIMIT_MS = 1500
+MAX_MEASURED_MS = 60_000
 SLOW_BADGE = "local model \u2013 slower"
 HOLDING_LINE_MS = 1500
 _BLOCKED_METADATA_HOSTS = frozenset({"metadata.google.internal", "metadata"})
+_RFC1123_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_HEX_INT_RE = re.compile(r"0x[0-9a-f]+")
+_NUMERIC_LABEL_RE = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS local_model_company_policy (
@@ -52,14 +55,6 @@ CREATE TABLE IF NOT EXISTS local_model_user_endpoints (
   PRIMARY KEY (company_id, user_id, kind)
 );
 """
-
-
-def ensure_schema(store: CloudStore) -> None:
-    obs_store.ensure_schema(store)
-    with store._tx() as db:
-        for stmt in SCHEMA.split(";"):
-            if stmt.strip():
-                db.execute(stmt)
 
 
 def _require_owner(actor: Principal) -> None:
@@ -95,35 +90,44 @@ def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> b
     # Block AWS/cloud IPv6 metadata ULA fd00:ec2::254
     if str(ip_obj).lower() == "fd00:ec2::254":
         return True
-    # L6 allows only localhost or private LAN addresses, never public internet IPs.
-    return not (ip_obj.is_loopback or ip_obj.is_private)
+    # L6 allows only localhost or private LAN addresses, never link-local or public internet IPs.
+    return ip_obj.is_link_local or not (ip_obj.is_loopback or ip_obj.is_private)
+
+
+def _parse_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        return None
 
 
 def _check_hostname(host: str) -> None:
     low = host.strip().rstrip(".").strip("[]").lower()
     if not low or low in _BLOCKED_METADATA_HOSTS or low.startswith("169.254."):
         raise CloudError("invalid", "cloud metadata and unspecified endpoints are not allowed")
-    # Block alternate integer/hex/octal IP encodings (e.g. 2852039166 or 0xa9fea9fe)
-    if low.isdigit() or (low.startswith("0x") and all(c in "0123456789abcdef" for c in low[2:])):
-        raise CloudError("invalid", "enter a standard hostname or dotted IP address")
-    try:
-        ip_obj = ipaddress.ip_address(low)
-    except ValueError:
-        # Resolve DNS for hostnames when available (best effort for non-existent LAN names)
-        try:
-            infos = socket.getaddrinfo(low, None)
-        except OSError:
+    if len(low) > 253:
+        raise CloudError("invalid", "endpoint hostname is too long")
+    ip_obj = _parse_ip(low)
+    if ip_obj is None:
+        if ":" in low:
+            raise CloudError("invalid", "enter a standard hostname or dotted IP address")
+        if low == "localhost":
             return
-        for info in infos:
-            addr = str(info[4][0]).split("%", 1)[0]
-            try:
-                if _is_forbidden_ip(ipaddress.ip_address(addr)):
-                    raise CloudError("invalid", "endpoint resolves to a disallowed address")
-            except ValueError:
-                continue
-    else:
-        if _is_forbidden_ip(ip_obj):
-            raise CloudError("invalid", "endpoint address is not allowed for local models")
+        labels = low.split(".")
+        if any(not _RFC1123_LABEL_RE.fullmatch(lbl) for lbl in labels):
+            raise CloudError("invalid", "enter a standard hostname or dotted IP address")
+        # Reject alternate octal/hex/integer IP encodings (e.g. 0177.0.0.1, 0x7f000001, 2130706433)
+        if (
+            labels[-1].isdigit()
+            or _HEX_INT_RE.fullmatch(labels[-1]) is not None
+            or all(_NUMERIC_LABEL_RE.fullmatch(lbl) is not None for lbl in labels)
+        ):
+            raise CloudError("invalid", "enter a standard hostname or dotted IP address")
+        return
+    if str(ip_obj) != low:
+        raise CloudError("invalid", "enter a canonical IP address")
+    if _is_forbidden_ip(ip_obj):
+        raise CloudError("invalid", "endpoint address is not allowed for local models")
 
 
 def validate_local_url(url: str) -> str:
@@ -131,12 +135,31 @@ def validate_local_url(url: str) -> str:
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
         raise CloudError("invalid", "enter a valid http:// or https:// endpoint URL")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise CloudError("invalid", "invalid port in endpoint URL") from exc
     if parsed.username is not None or parsed.password is not None:
         raise CloudError("invalid", "credentials are not allowed inside the endpoint URL")
     if parsed.query or parsed.fragment:
         raise CloudError(
             "invalid", "query parameters and fragments are not allowed in endpoint URL"
         )
+    raw_path = parsed.path or ""
+    decoded_path = unquote(raw_path)
+    twice_decoded = unquote(decoded_path)
+    if (
+        parsed.params
+        or "\\" in raw_path
+        or "\\" in decoded_path
+        or "\\" in twice_decoded
+        or any(
+            seg in (".", "..")
+            for path_variant in (raw_path, decoded_path, twice_decoded)
+            for seg in path_variant.split("/")
+        )
+    ):
+        raise CloudError("invalid", "path traversal is not allowed in endpoint URL")
     _check_hostname(parsed.hostname)
     return cleaned
 
@@ -153,7 +176,6 @@ def set_company_policy(
 ) -> dict[str, Any]:
     """Owner sets per-company local model switches and Allow cloud backup (default on)."""
     _require_owner(owner)
-    ensure_schema(store)
     store.company_row(company_id)
     cur = get_company_policy(store, company_id)
     next_text = cur["text_enabled"] if text_enabled is None else text_enabled
@@ -193,7 +215,6 @@ def get_company_policy(
 ) -> dict[str, Any]:
     if actor is not None:
         _require_tenant(actor, company_id)
-    ensure_schema(store)
     rows = store._q(
         "SELECT text_enabled, voice_enabled, allow_cloud_backup"
         " FROM local_model_company_policy WHERE company_id = ?",
@@ -217,7 +238,6 @@ def get_company_policy(
 
 def is_local_enabled(store: CloudStore, company_id: str, user_id: str, kind: EndpointKind) -> bool:
     """Effective L6 switch: user override (D-095) wins, else company policy (default off)."""
-    ensure_schema(store)
     feature_id = "local_models_text" if kind == "text" else "local_models_voice"
     overrides = obs_store.user_overrides_for(store, company_id, user_id)
     if feature_id in overrides:
@@ -235,90 +255,106 @@ class BenchmarkResult:
     detail: str
 
 
-async def probe_local_endpoint(
+def clamp_measured_ms(raw_ms: Any) -> int | None:
+    if raw_ms is None:
+        return None
+    if isinstance(raw_ms, bool) or not isinstance(raw_ms, (int, float)):
+        raise CloudError("invalid", "measured_ms must be an integer or null")
+    if not math.isfinite(raw_ms):
+        raise CloudError("invalid", "measured_ms must be finite")
+    return max(0, min(MAX_MEASURED_MS, int(raw_ms)))
+
+
+def benchmark_from_telemetry(
     base_url: str,
     kind: EndpointKind,
     *,
-    transport: httpx.AsyncBaseTransport | None = None,
-    timeout_s: float = 5.0,
+    reachable: bool = False,
+    measured_ms: int | float | None = None,
+    detail: str = "",
 ) -> BenchmarkResult:
-    """Check reachability and run a short latency benchmark against a local model server (L6)."""
+    """Validate URL and normalize client-measured probe telemetry (zero server I/O)."""
     _require_kind(kind)
-    cleaned = validate_local_url(base_url)
-    probe_path = "/v1/models" if kind == "text" else "/health"
-    t0 = time.monotonic()
-    try:
-        async with httpx.AsyncClient(
-            base_url=cleaned,
-            transport=transport,
-            timeout=timeout_s,
-            follow_redirects=False,
-        ) as client:
-            r = await client.get(probe_path)
-            if r.status_code >= 400:
-                return BenchmarkResult(
-                    reachable=False,
-                    status_label="Local model: unreachable",
-                    measured_ms=None,
-                    meets_r1=False,
-                    detail=f"endpoint returned HTTP {r.status_code}",
-                )
-            # Test transport may provide deterministic simulated timing via header
-            sim_ms = r.headers.get("x-bench-ms") if transport is not None else None
-            if sim_ms is not None and sim_ms.isdigit():
-                measured_ms = int(sim_ms)
-            else:
-                measured_ms = max(1, int((time.monotonic() - t0) * 1000))
-                if kind == "text" and transport is None:
-                    # Measure a 1-token chat completion when a model is listed (real latency).
-                    model_id = _first_model_id(r)
-                    if model_id:
-                        t_inf = time.monotonic()
-                        cr = await client.post(
-                            "/v1/chat/completions",
-                            json={
-                                "model": model_id,
-                                "messages": [{"role": "user", "content": "Say ok"}],
-                                "max_tokens": 1,
-                            },
-                        )
-                        if cr.status_code < 400:
-                            measured_ms = max(1, int((time.monotonic() - t_inf) * 1000))
-    except httpx.HTTPError:
+    validate_local_url(base_url)
+    if not isinstance(reachable, bool):
+        raise CloudError("invalid", "reachable must be a boolean")
+    if not isinstance(detail, str):
+        raise CloudError("invalid", "detail must be a string")
+    clamped_ms = clamp_measured_ms(measured_ms) if reachable else None
+    clean_detail = detail.strip()[:240]
+    if not reachable:
         return BenchmarkResult(
             reachable=False,
             status_label="Local model: unreachable",
             measured_ms=None,
             meets_r1=False,
-            detail="could not connect to local endpoint",
+            detail=clean_detail or "could not connect to local endpoint",
         )
-    meets = measured_ms <= R1_LIMIT_MS
+    meets = clamped_ms is not None and clamped_ms <= R1_LIMIT_MS
+    default_detail = (
+        f"connected ✓ ({clamped_ms} ms — meets 1.5 s live budget)"
+        if meets and clamped_ms is not None
+        else (
+            f"connected ✓ ({clamped_ms} ms — slower than 1.5 s; slow jobs only unless opted in)"
+            if clamped_ms is not None
+            else "connected ✓"
+        )
+    )
     return BenchmarkResult(
         reachable=True,
         status_label="Local model: connected ✓",
-        measured_ms=measured_ms,
+        measured_ms=clamped_ms,
         meets_r1=meets,
-        detail=(
-            f"connected ✓ ({measured_ms} ms — meets 1.5 s live budget)"
-            if meets
-            else (
-                f"connected ✓ ({measured_ms} ms — slower than 1.5 s;"
-                " slow jobs only unless opted in)"
-            )
-        ),
+        detail=clean_detail or default_detail,
     )
 
 
-def _first_model_id(response: httpx.Response) -> str | None:
-    try:
-        data = response.json()
-    except ValueError:
-        return None
-    items = data.get("data") if isinstance(data, dict) else None
-    if isinstance(items, list) and items and isinstance(items[0], dict):
-        mid = str(items[0].get("id") or "").strip()
-        return mid or None
-    return None
+def benchmark_from_payload(
+    base_url: str,
+    kind: EndpointKind,
+    data: Mapping[str, Any],
+    *,
+    default_reachable: bool = False,
+) -> BenchmarkResult:
+    """Parse and validate client probe telemetry from an API request payload."""
+    raw_reachable = data.get("reachable", default_reachable)
+    if not isinstance(raw_reachable, bool):
+        raise CloudError("invalid", "reachable must be a boolean")
+    raw_ms = data.get("measured_ms")
+    if raw_ms is not None:
+        clamp_measured_ms(raw_ms)
+    raw_detail = data.get("detail")
+    if raw_detail is None:
+        detail = ""
+    elif isinstance(raw_detail, str):
+        detail = raw_detail
+    else:
+        raise CloudError("invalid", "detail must be a string")
+    return benchmark_from_telemetry(
+        base_url,
+        kind,
+        reachable=raw_reachable,
+        measured_ms=raw_ms,
+        detail=detail,
+    )
+
+
+async def probe_local_endpoint(
+    base_url: str,
+    kind: EndpointKind,
+    *,
+    reachable: bool = False,
+    measured_ms: int | float | None = None,
+    detail: str = "",
+) -> BenchmarkResult:
+    """Validate URL and normalize client-reported probe telemetry (zero server network I/O)."""
+    return benchmark_from_telemetry(
+        base_url,
+        kind,
+        reachable=reachable,
+        measured_ms=measured_ms,
+        detail=detail,
+    )
 
 
 def save_user_endpoint(
@@ -335,7 +371,6 @@ def save_user_endpoint(
     _require_kind(kind)
     obs_store._require_tenant_user(actor, company_id, user_id)
     obs_store._assert_user_belongs_to_company(store, company_id, user_id)
-    ensure_schema(store)
     cleaned = validate_local_url(base_url)
     status = "connected" if bench.reachable else "unreachable"
     t = now_ms()
@@ -386,7 +421,6 @@ def get_user_endpoints(
     store: CloudStore, actor: Principal, company_id: str, user_id: str
 ) -> list[dict[str, Any]]:
     obs_store._require_tenant_user(actor, company_id, user_id)
-    ensure_schema(store)
     rows = store._q(
         "SELECT * FROM local_model_user_endpoints"
         " WHERE company_id = ? AND user_id = ? ORDER BY kind",
@@ -400,7 +434,6 @@ def delete_user_endpoint(
 ) -> bool:
     _require_kind(kind)
     obs_store._require_tenant_user(actor, company_id, user_id)
-    ensure_schema(store)
     with store._tx() as db:
         cur = db.execute(
             "DELETE FROM local_model_user_endpoints"
@@ -442,7 +475,6 @@ def decide_live_route(
         obs_store._require_tenant_user(actor, company_id, user_id)
     if not is_local_enabled(store, company_id, user_id, kind):
         return LocalRouteDecision("cloud", None, None, None, False, None)
-    ensure_schema(store)
     rows = store._q(
         "SELECT base_url, status, measured_ms, meets_r1, live_opt_in"
         " FROM local_model_user_endpoints WHERE company_id = ? AND user_id = ? AND kind = ?",

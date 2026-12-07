@@ -8,14 +8,32 @@ the public attachment URL the server minted for it (D-085)."""
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
+import httpx2
 
 from sotto_worker.cloud.store import CloudError, CloudStore
 
 GITHUB_API = "https://api.github.com"
 TIMEOUT_S = 10
+
+
+@contextlib.asynccontextmanager
+async def _github_session(
+    transport: httpx.AsyncBaseTransport | None,
+    http_client: httpx.AsyncClient | httpx2.AsyncClient | None,
+) -> AsyncIterator[tuple[httpx.AsyncClient | httpx2.AsyncClient, str]]:
+    """Use the caller's pooled client when no per-call mock transport is provided."""
+    if transport is not None or http_client is None:
+        async with httpx.AsyncClient(
+            transport=transport, timeout=TIMEOUT_S, base_url=GITHUB_API
+        ) as client:
+            yield client, ""
+    else:
+        yield http_client, GITHUB_API
 
 
 def issue_markdown(body: str, page_url: str, screenshot_url: str | None) -> str:
@@ -36,6 +54,7 @@ async def create_issue(
     page_url: str = "",
     screenshot_url: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    http_client: httpx.AsyncClient | httpx2.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Creates one issue in the configured repo. Returns {issue_url, issue_number}."""
     saved = store.github_token()
@@ -47,11 +66,9 @@ async def create_issue(
         raise CloudError("invalid", "title must be 1 to 200 characters")
     if len(body) > 8000:
         raise CloudError("invalid", "description is too long (max 8000 characters)")
-    async with httpx.AsyncClient(
-        transport=transport, timeout=TIMEOUT_S, base_url=GITHUB_API
-    ) as client:
+    async with _github_session(transport, http_client) as (client, base):
         r = await client.post(
-            f"/repos/{repo}/issues",
+            f"{base}/repos/{repo}/issues",
             headers={
                 "Authorization": f"Bearer {token}",
                 "Accept": "application/vnd.github+json",
@@ -70,7 +87,10 @@ async def create_issue(
 
 
 async def test_repo(
-    store: CloudStore, *, transport: httpx.AsyncBaseTransport | None
+    store: CloudStore,
+    *,
+    transport: httpx.AsyncBaseTransport | None,
+    http_client: httpx.AsyncClient | httpx2.AsyncClient | None,
 ) -> dict[str, Any]:
     """Validates the saved repo + token without creating anything."""
     saved = store.github_token()
@@ -78,18 +98,16 @@ async def test_repo(
         return {"ok": False, "detail": "no GitHub repo is connected yet"}
     repo, token = saved
     try:
-        async with httpx.AsyncClient(
-            transport=transport, timeout=TIMEOUT_S, base_url=GITHUB_API
-        ) as client:
+        async with _github_session(transport, http_client) as (client, base):
             r = await client.get(
-                f"/repos/{repo}",
+                f"{base}/repos/{repo}",
                 headers={
                     "Authorization": f"Bearer {token}",
                     "Accept": "application/vnd.github+json",
                     "X-GitHub-Api-Version": "2022-11-28",
                 },
             )
-    except httpx.HTTPError:
+    except (httpx.HTTPError, httpx2.HTTPError):
         return {"ok": False, "detail": "GitHub could not be reached"}
     if r.status_code == 200:
         return {"ok": True, "detail": f"connected to {repo}"}

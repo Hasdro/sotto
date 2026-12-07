@@ -4,14 +4,13 @@
  * (ports 8081/19006) and on native, it uses EXPO_PUBLIC_DEMO_BRIDGE_URL or the local default.
  */
 import { DEMO_DEFAULT_PORT } from "@sotto/shared";
-import { CloudError, cloudActive, cloudOrigin, DEFAULT_TIMEOUT_MS, RETRY_DELAYS_MS } from "./cloud";
+import { CloudError, cloudActive, cloudOrigin } from "./cloud";
 import { CompatError, cloudCompat } from "./cloudCompat";
+import { errorMessage, HttpNetworkError, httpFetch, readJson } from "./http";
 import { logEvent } from "./obs";
 
 export const DEFAULT_SOCKET_URL = `ws://127.0.0.1:${DEMO_DEFAULT_PORT}/ws`;
 const EXPO_DEV_PORTS = new Set(["8081", "19006"]);
-const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "PUT", "DELETE", "OPTIONS"]);
-const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
 
 type LocationLike = { protocol: string; host: string; port: string };
 
@@ -49,10 +48,6 @@ export class ApiError extends Error {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export type ApiInit = {
   method?: string;
   body?: unknown;
@@ -78,69 +73,41 @@ export async function api<T>(
       throw new ApiError(status, err instanceof Error ? err.message : "request failed");
     }
   }
-  const method = (init.method ?? "GET").toUpperCase();
-  const canRetry = init.idempotent ?? IDEMPOTENT_METHODS.has(method);
-  const delays = canRetry ? (init.retryDelaysMs ?? RETRY_DELAYS_MS).slice(0, 2) : [];
-  const timeoutMs = init.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-
-  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
-    const controller = typeof AbortController === "function" ? new AbortController() : null;
-    let timedOut = false;
-    const timer =
-      controller && timeoutMs > 0
-        ? setTimeout(() => {
-            timedOut = true;
-            controller.abort();
-          }, timeoutMs)
-        : null;
-    try {
-      const response = await fetcher(`${apiOrigin()}${path}`, {
-        method,
-        credentials: "include",
-        headers: init.body === undefined ? {} : { "content-type": "application/json" },
-        body: init.body === undefined ? undefined : JSON.stringify(init.body),
-        signal: controller?.signal,
-      });
-      if (timer) clearTimeout(timer);
-      const data: unknown = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        if (attempt < delays.length && RETRYABLE_STATUS.has(response.status)) {
-          logEvent("net.server", "retry", {
-            level: "warn",
-            status: response.status,
-            attempt: attempt + 1,
-          });
-          await sleep(delays[attempt] ?? 0);
-          continue;
-        }
-        const message =
-          typeof data === "object" && data !== null && "error" in data
-            ? String((data as { error: unknown }).error)
-            : response.status >= 500
-              ? "The server hit a temporary problem. Please try again in a moment."
-              : `HTTP ${response.status}`;
-        throw new ApiError(response.status, message);
-      }
-      return data as T;
-    } catch (err) {
-      if (timer) clearTimeout(timer);
-      if (err instanceof ApiError) throw err;
-      if (attempt < delays.length) {
-        logEvent("net.server", "retry_network", {
+  let response: Response;
+  try {
+    response = await httpFetch(`${apiOrigin()}${path}`, {
+      method: init.method,
+      credentials: "include",
+      headers: init.body === undefined ? {} : { "content-type": "application/json" },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      timeoutMs: init.timeoutMs,
+      idempotent: init.idempotent,
+      retryDelaysMs: init.retryDelaysMs,
+      fetcher,
+      onRetry: (info) =>
+        logEvent("net.server", info.reason === "status" ? "retry" : "retry_network", {
           level: "warn",
-          timed_out: timedOut,
-          attempt: attempt + 1,
-        });
-        await sleep(delays[attempt] ?? 0);
-        continue;
-      }
-      throw new ApiError(
-        0,
-        timedOut
-          ? "The request took too long. Check your connection and try again."
-          : "Cannot reach the Sales Shield server. Check your connection.",
-      );
-    }
+          ...(info.reason === "status" ? { status: info.status } : { timed_out: info.timedOut }),
+          attempt: info.attempt,
+        }),
+    });
+  } catch (err) {
+    throw new ApiError(
+      0,
+      err instanceof HttpNetworkError && err.timedOut
+        ? "The request took too long. Check your connection and try again."
+        : "Cannot reach the Sales Shield server. Check your connection.",
+    );
   }
-  throw new ApiError(0, "Cannot reach the Sales Shield server. Check your connection.");
+  const data = await readJson(response);
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      errorMessage(data) ??
+        (response.status >= 500
+          ? "The server hit a temporary problem. Please try again in a moment."
+          : `HTTP ${response.status}`),
+    );
+  }
+  return data as T;
 }

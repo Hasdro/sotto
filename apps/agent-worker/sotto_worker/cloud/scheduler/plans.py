@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import secrets
 import sqlite3
-import weakref
 from typing import Any, cast
 
 from sotto_worker.cloud.store import CloudError, CloudStore, Principal
@@ -58,15 +57,6 @@ MAX_STEPS = 5
 MAX_AHEAD_MS = 60 * 24 * 3600 * 1000
 MAX_PREPARED = 24_000
 DAY_MS = 24 * 3600 * 1000
-_ready: weakref.WeakSet[CloudStore] = weakref.WeakSet()
-
-
-def ensure(store: CloudStore) -> None:
-    if store in _ready:
-        return
-    with store._lock:
-        store._db.executescript(SCHEMA)
-    _ready.add(store)
 
 
 def step_idem(step_id: str) -> str:
@@ -115,7 +105,6 @@ def check_step_key(store: CloudStore, who: Principal, idem: str) -> None:
     it first and block the step (tenancy review, T-081)."""
     if not idem.startswith("fu-"):
         return
-    ensure(store)
     rows = store._q(
         "SELECT 1 FROM followup_steps WHERE id = ? AND company_id = ? AND user_id = ?",
         (idem[3:], who.company, who.user_id),
@@ -127,7 +116,6 @@ def check_step_key(store: CloudStore, who: Principal, idem: str) -> None:
 class PlanStore:
     def __init__(self, store: CloudStore) -> None:
         self.s = store
-        ensure(store)
 
     # --- creating ------------------------------------------------------------------------------
     def create(

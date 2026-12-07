@@ -3,6 +3,7 @@
  * Slice 7): runs automatically on finished non-practice calls >= 30 s without any MIN_RATINGS
  * gate, gated cleanly behind `P2_BACKGROUND` quota checks (`QuotaGovernor`).
  */
+import spec from "../../shared/schema/redaction.json" with { type: "json" };
 import { formatCompanyDna } from "./context.ts";
 import { renderPrompt, splitTurn, stripTurnMarker } from "./prompts.ts";
 import { QuotaShedError } from "./quota.ts";
@@ -117,28 +118,14 @@ export function shouldRunStyleMemory(opts: {
   return !opts.isPractice && (opts.ratingsCount > 0 || Boolean(opts.hasExplicitNegativeSignal));
 }
 
-const KEY_RE =
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|sk-ant-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|AIza[0-9A-Za-z_-]{20,}|(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,})\b/gi;
-const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const URL_RE = /\bhttps?:\/\/\S+|\bwww\.\S+/gi;
-const CARD_RE =
-  /(?<!\d)(?:\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{1,7}|\d{4}[\s-]?\d{6}[\s-]?\d{4,5})(?!\d)/g;
-const EMIRATES_ID_RE = /\b784[-\s]?\d{4}[-\s]?\d{7}[-\s]?\d\b/g;
-const SSN_RE = /\b\d{3}[-\s]\d{2}[-\s]\d{4}\b/g;
-const ACCOUNT_ID_RE =
-  /\b(?:[A-Z]{2}\d{2}[A-Z0-9]{10,28}|(?:acct|cust|acc|user)_[A-Za-z0-9]{4,}|(?:account|acct|id)\s*(?:(?:#|:|no\.)\s*[A-Za-z0-9-]{4,}|(?:number|no)?\s+(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{4,}))\b/gi;
-const STREET_ADDRESS_RE =
-  /\b\d{1,5}[A-Za-z]?\s+(?:[A-Z][a-zA-Z0-9.'-]+\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Way|Parkway|Pkwy|Terrace|Square|Sq)\b\.?/g;
-const PRICE_RE =
-  /(?:[$€£¥₹]|(?<![\p{L}\p{N}_])(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR|درهم|دراهم|ريال|ريالات|دولار|دولارات|دينار|دنانير|د\.إ|ر\.س))\s*\d[\d,]*(?:\.\d+)?[kKmM]?(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])\d[\d,]*(?:\.\d+)?[kKmM]?\s*(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR|dollars?|dirhams?|euros?|pounds?|درهم|دراهم|ريال|ريالات|دولار|دولارات|دينار|دنانير|د\.إ|ر\.س)(?![\p{L}\p{N}_])/giu;
-const PHONE_RE =
-  /(?<![\w-])(?!\d{4}-\d{2}-\d{2}\b)(?![0-9a-f]{8}-[0-9a-f]{4}-)(?:(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}|\+?\d{7,15})(?![\w-])/gi;
-const HONORIFIC_NAME_RE =
-  /\b(?:Mr|Mrs|Ms|Miss|Dr|Eng|Sheikh)\.?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\b/g;
-const LABELED_NAME_RE =
-  /\b([Cc]ustomer|[Cc]lient|[Pp]rospect|[Ll]ead|[Cc]ontact)\s+([A-Z][a-z]{1,20}(?:\s+[A-Z][a-z]{1,20})?)\b/g;
-const AR_HONORIFIC_RE =
-  /(?:السيد[ةه]?|الأستاذ[ةه]?|الاستاذ[ةه]?|المهندس[ةه]?|الدكتور[ةه]?|الشيخ|العميل[ةه]?|الزبون[ةه]?)\s+[\u0621-\u064a]+(?:\s+[\u0621-\u064a]+)?/gu;
+/** Compiles the canonical `pii` profile (`redaction.json`, RED-02) once at load. */
+const PII_RULES = spec.profiles.pii.order.map((name) => {
+  const pat = (
+    spec.patterns as Record<string, { source: string; flags: string; replacement: string }>
+  )[name];
+  if (!pat) throw new Error(`redaction spec: unknown pattern ${name}`);
+  return { re: new RegExp(pat.source, `g${pat.flags}`), replacement: pat.replacement };
+});
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -155,20 +142,8 @@ export function scrubIntelligenceText(
 ): string {
   const collapsed = raw.replace(/\s+/g, " ").trim();
   if (!collapsed) return "";
-  let out = collapsed
-    .replace(KEY_RE, "[redacted-key]")
-    .replace(EMAIL_RE, "[redacted-email]")
-    .replace(URL_RE, "[redacted-url]")
-    .replace(EMIRATES_ID_RE, "[redacted-id]")
-    .replace(SSN_RE, "[redacted-ssn]")
-    .replace(CARD_RE, "[redacted-card]")
-    .replace(ACCOUNT_ID_RE, "[redacted-id]")
-    .replace(STREET_ADDRESS_RE, "[redacted-address]")
-    .replace(PRICE_RE, "[redacted-price]")
-    .replace(PHONE_RE, "[redacted-phone]")
-    .replace(HONORIFIC_NAME_RE, "[redacted-name]")
-    .replace(LABELED_NAME_RE, "$1 [redacted-name]")
-    .replace(AR_HONORIFIC_RE, "[redacted-name]");
+  let out = collapsed;
+  for (const { re, replacement } of PII_RULES) out = out.replace(re, replacement);
   for (const name of opts?.knownNames ?? []) {
     const clean = name.trim();
     if (clean.length >= 2) {

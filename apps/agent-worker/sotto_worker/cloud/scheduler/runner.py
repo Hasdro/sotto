@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from sotto_worker.cloud.outbox import CloudOutbox
 from sotto_worker.cloud.scheduler.plans import PlanStore
 from sotto_worker.cloud.store import CloudStore, now_ms
 
@@ -46,14 +47,14 @@ class Scheduler:
         *,
         clock: Callable[[], int] = now_ms,
         log: Callable[[str], None] = lambda _l: None,
+        outbox: CloudOutbox | None = None,
     ) -> None:
         self.store = store
+        self.outbox = outbox
         self.plans = PlanStore(store)
         self.clock = clock
         self.log = log
         self.jobs: dict[str, Job] = {}
-        with store._lock:
-            store._db.executescript(SCHEMA)
 
     def register(self, name: str, every_ms: int, run: Callable[[int], Awaitable[Any]]) -> None:
         if name in self.jobs:
@@ -76,6 +77,11 @@ class Scheduler:
 
     async def tick(self, now: int | None = None) -> dict[str, Any]:
         t = self.clock() if now is None else now
+        if self.outbox is not None:  # REL-01: due mail and call logs go first
+            try:
+                await self.outbox.drain(t)
+            except Exception as e:
+                self.log(f"scheduler: outbox drain failed: {type(e).__name__}")
         due = self.plans.tick(t)
         ran: list[str] = []
         for job in self.jobs.values():

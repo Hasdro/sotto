@@ -358,3 +358,50 @@ async def test_openai_caches_stream_options_fallback_and_handles_422() -> None:
     assert "".join([c.text async for c in llm.stream(REQ)]) == "ANSWER: Yes."
     assert len(seen) == 3
     assert "stream_options" not in seen[2]
+
+
+async def test_shared_http_client_used_across_openai_compatible_and_anthropic() -> None:
+    urls: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        urls.append(str(request.url))
+        body = ANTHROPIC_BODY if "anthropic.com" in str(request.url) else OPENAI_BODY
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body)
+
+    shared = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
+    openai_llm = OpenAILLM(model="gpt-test", api_key="k1", http_client=shared)
+    compat_llm = OpenAILLM(
+        model="m",
+        api_key="k2",
+        base_url="https://api.cerebras.ai/v1",
+        provider="openai_compatible",
+        http_client=shared,
+    )
+    anthropic_llm = AnthropicLLM(model="claude-test", api_key="k3", http_client=shared)
+
+    assert "".join([c.text async for c in openai_llm.stream(REQ)]) == "ANSWER: Yes."
+    assert "".join([c.text async for c in compat_llm.stream(REQ)]) == "ANSWER: Yes."
+    ant_text = "".join([c.text async for c in anthropic_llm.stream(REQ)])
+    assert ant_text == "ANSWER: One space per unit."
+    assert urls == [
+        "https://api.openai.com/v1/chat/completions",
+        "https://api.cerebras.ai/v1/chat/completions",
+        "https://api.anthropic.com/v1/messages",
+    ]
+
+
+def test_adapters_create_keepalive_client_when_http_client_is_none() -> None:
+    from sotto_worker.adapters.llm import anthropic as anthropic_adapter
+    from sotto_worker.adapters.llm import openai as openai_adapter
+
+    o1 = OpenAILLM(model="gpt-test", api_key="k")
+    o2 = OpenAILLM(model="gpt-test", api_key="k", http_client=None)
+    a1 = AnthropicLLM(model="claude-test", api_key="k")
+    a2 = AnthropicLLM(model="claude-test", api_key="k", http_client=None)
+
+    assert o1._client._client is not o2._client._client
+    assert a1._client._client is not a2._client._client
+    assert isinstance(o1._client._client._transport, httpx2.AsyncHTTPTransport)
+    assert isinstance(a1._client._client._transport, httpx2.AsyncHTTPTransport)
+    assert o1._client._client._transport._pool._keepalive_expiry == openai_adapter.KEEPALIVE_S
+    assert a1._client._client._transport._pool._keepalive_expiry == anthropic_adapter.KEEPALIVE_S

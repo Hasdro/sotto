@@ -16,14 +16,19 @@ The withholding and the scheduled `check_all` are wired by the master at merge (
 
 from __future__ import annotations
 
+import sqlite3
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Literal
 
-from sotto_worker.cloud.metering.prices import PriceTable, call_cost
+from sotto_worker.cloud.metering.prices import Price, PriceTable, audio_cost
 from sotto_worker.cloud.store import CloudError, CloudStore, Principal, now_ms
-from sotto_worker.server.catalog import apply_overrides
+from sotto_worker.router import RoutingConfig
+from sotto_worker.runtime import SEED
+from sotto_worker.server.catalog import Catalog
 
 if TYPE_CHECKING:
     from sotto_worker.cloud.bundle import Seed
@@ -44,7 +49,33 @@ CREATE TABLE IF NOT EXISTS spend_alerts (
   spend_usd REAL NOT NULL,
   at INTEGER NOT NULL,
   PRIMARY KEY (company_id, month, level)
-)
+);
+CREATE TABLE IF NOT EXISTS llm_usage_ledger (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  call_id TEXT,
+  stage TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  key_source TEXT NOT NULL CHECK (key_source IN ('platform', 'company')),
+  input_tokens INTEGER NOT NULL,
+  output_tokens INTEGER NOT NULL,
+  cost_usd REAL NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS llm_usage_ledger_company_created
+  ON llm_usage_ledger(company_id, created_at)
+"""
+
+MONTHLY_SPEND_SCHEMA = """
+CREATE TABLE IF NOT EXISTS company_monthly_spend (
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  month TEXT NOT NULL,
+  usd_total REAL NOT NULL DEFAULT 0.0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (company_id, month)
+);
 """
 
 Send = Callable[[str, str], Awaitable[None]]  # (subject, text) to the owner
@@ -59,47 +90,337 @@ def month_start(t_ms: int) -> int:
     return int(datetime(d.year, d.month, 1, tzinfo=UTC).timestamp() * 1000)
 
 
+def _month_bounds(month: str) -> tuple[int, int]:
+    parts = month.split("-")
+    if len(parts) != 2 or len(parts[0]) != 4 or len(parts[1]) != 2:
+        raise ValueError(f"invalid month {month!r}; expected YYYY-MM")
+    year = int(parts[0])
+    mon = int(parts[1])
+    if not 1 <= mon <= 12:
+        raise ValueError(f"invalid month {month!r}; expected YYYY-MM")
+    start = datetime(year, mon, 1, tzinfo=UTC)
+    next_year, next_mon = (year + 1, 1) if mon == 12 else (year, mon + 1)
+    end = datetime(next_year, next_mon, 1, tzinfo=UTC)
+    return int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+
+
+@lru_cache(maxsize=1)
+def _default_pricing() -> tuple[RoutingConfig, Catalog, PriceTable]:
+    return (
+        RoutingConfig.load(SEED / "models" / "default.yaml"),
+        Catalog.load(SEED / "models" / "providers.yaml"),
+        PriceTable.load(),
+    )
+
+
+def _stt_price_for_company_tx(
+    db: sqlite3.Connection,
+    company_id: str,
+    *,
+    seed_routing: RoutingConfig,
+    catalog: Catalog,
+    table: PriceTable,
+) -> Price | None:
+    """Resolve the active AGN STT price for `company_id` inside `db`, or None if BYO STT."""
+    byo = (
+        db.execute("SELECT 1 FROM company_byo WHERE company_id = ?", (company_id,)).fetchone()
+        is not None
+    )
+    crow = db.execute(
+        "SELECT provider_id, model FROM company_routes WHERE company_id = ? AND stage = 'stt'",
+        (company_id,),
+    ).fetchone()
+    if byo and crow is not None:
+        return None
+
+    override: tuple[str, str] | None = None
+    if crow is not None:
+        override = (str(crow["provider_id"]), str(crow["model"]))
+    else:
+        canary = db.execute(
+            "SELECT c.provider_id, c.model FROM routing_canaries c"
+            " JOIN model_benchmarks b"
+            "   ON b.provider_id = c.provider_id AND b.model = c.model AND b.stage = c.stage"
+            " WHERE c.stage = 'stt' AND c.company_id = ? AND b.ok != 0",
+            (company_id,),
+        ).fetchone()
+        if canary is not None:
+            override = (str(canary["provider_id"]), str(canary["model"]))
+        else:
+            prow = db.execute(
+                "SELECT provider_id, model FROM platform_routes WHERE stage = 'stt'"
+            ).fetchone()
+            if prow is not None:
+                override = (str(prow["provider_id"]), str(prow["model"]))
+
+    stt_route = (
+        catalog.route_for("stt", override[0], override[1], seed_routing.stages.get("stt"))
+        if override is not None
+        else seed_routing.stages.get("stt")
+    )
+    return table.for_route(catalog, stt_route)
+
+
+def _compute_month_spend_tx(
+    db: sqlite3.Connection,
+    company_id: str,
+    month: str,
+    *,
+    seed_routing: RoutingConfig,
+    catalog: Catalog,
+    table: PriceTable,
+) -> float:
+    start_ms, end_ms = _month_bounds(month)
+    llm_row = db.execute(
+        "SELECT COALESCE(SUM(cost_usd), 0.0) AS total FROM llm_usage_ledger"
+        " WHERE company_id = ? AND key_source = 'platform'"
+        " AND created_at >= ? AND created_at < ?",
+        (company_id, start_ms, end_ms),
+    ).fetchone()
+    llm_usd = float(llm_row["total"]) if llm_row is not None else 0.0
+
+    stt_price = _stt_price_for_company_tx(
+        db, company_id, seed_routing=seed_routing, catalog=catalog, table=table
+    )
+    if stt_price is None:
+        return llm_usd
+
+    tracks = table.usage.get("stt_tracks", 1)
+    rows = db.execute(
+        "SELECT duration_s FROM usage WHERE company_id = ? AND started_at >= ? AND started_at < ?"
+        " AND source != 'practice'",
+        (company_id, start_ms, end_ms),
+    ).fetchall()
+    stt_usd = sum(audio_cost(stt_price, int(r["duration_s"]) / 3600 * tracks) or 0.0 for r in rows)
+    return llm_usd + stt_usd
+
+
+def _recompute_month_tx(
+    db: sqlite3.Connection,
+    company_id: str,
+    month: str,
+    *,
+    updated_at: int,
+    seed_routing: RoutingConfig,
+    catalog: Catalog,
+    table: PriceTable,
+) -> float:
+    total = _compute_month_spend_tx(
+        db, company_id, month, seed_routing=seed_routing, catalog=catalog, table=table
+    )
+    if db.execute("SELECT 1 FROM companies WHERE id = ?", (company_id,)).fetchone() is None:
+        return total
+    db.execute(
+        "INSERT INTO company_monthly_spend(company_id, month, usd_total, updated_at)"
+        " VALUES (?,?,?,?)"
+        " ON CONFLICT(company_id, month) DO UPDATE SET"
+        " usd_total = excluded.usd_total, updated_at = excluded.updated_at",
+        (company_id, month, total, updated_at),
+    )
+    return total
+
+
+def _increment_or_init_month_tx(
+    db: sqlite3.Connection,
+    *,
+    company_id: str,
+    month: str,
+    delta: float,
+    updated_at: int,
+    seed_routing: RoutingConfig,
+    catalog: Catalog,
+    table: PriceTable,
+) -> None:
+    cur = db.execute(
+        "UPDATE company_monthly_spend SET usd_total = usd_total + ?, updated_at = ?"
+        " WHERE company_id = ? AND month = ?",
+        (delta, updated_at, company_id, month),
+    )
+    if cur.rowcount == 0:
+        _recompute_month_tx(
+            db,
+            company_id,
+            month,
+            updated_at=updated_at,
+            seed_routing=seed_routing,
+            catalog=catalog,
+            table=table,
+        )
+
+
+def record_usage_spend(
+    db: sqlite3.Connection,
+    *,
+    company_id: str,
+    started_at: int,
+    duration_s: int,
+    source: str,
+    updated_at: int,
+) -> None:
+    """Increment `company_monthly_spend` inside the caller's `_tx()` for a new `usage` row."""
+    seed_routing, catalog, table = _default_pricing()
+    if source == "practice":
+        delta = 0.0
+    else:
+        stt_price = _stt_price_for_company_tx(
+            db, company_id, seed_routing=seed_routing, catalog=catalog, table=table
+        )
+        if stt_price is None:
+            delta = 0.0
+        else:
+            tracks = table.usage.get("stt_tracks", 1)
+            delta = audio_cost(stt_price, int(duration_s) / 3600 * tracks) or 0.0
+    _increment_or_init_month_tx(
+        db,
+        company_id=company_id,
+        month=month_of(started_at),
+        delta=delta,
+        updated_at=updated_at,
+        seed_routing=seed_routing,
+        catalog=catalog,
+        table=table,
+    )
+
+
 class Metering:
     def __init__(self, store: CloudStore, seed: Seed, table: PriceTable | None = None) -> None:
         self.s = store
         self.seed = seed
         self.table = table or PriceTable.load()
-        with store._tx() as db:
-            for stmt in SCHEMA.split(";"):
-                if stmt.strip():
-                    db.execute(stmt)
 
     # --- spend -----------------------------------------------------------------------------------
+    def record_llm_usage(
+        self,
+        company_id: str,
+        user_id: str,
+        stage: str,
+        provider: str,
+        model: str,
+        key_source: Literal["platform", "company"],
+        input_tokens: int,
+        output_tokens: int,
+        *,
+        call_id: str | None = None,
+        created_at: int | None = None,
+    ) -> float:
+        """Record one server-observed LLM request in `llm_usage_ledger`; returns USD cost."""
+        if key_source not in ("platform", "company"):
+            raise ValueError(f"invalid key_source {key_source!r}")
+        if (
+            isinstance(input_tokens, bool)
+            or isinstance(output_tokens, bool)
+            or input_tokens < 0
+            or output_tokens < 0
+        ):
+            raise ValueError("token counts must be non-negative integers")
+        in_tok = int(input_tokens)
+        out_tok = int(output_tokens)
+        cost_usd = (
+            self.table.token_cost(provider, model, in_tok, out_tok)
+            if key_source == "platform"
+            else 0.0
+        )
+        ts = now_ms() if created_at is None else int(created_at)
+        updated = now_ms()
+        row_id = str(uuid.uuid4())
+        with self.s._tx() as db:
+            db.execute(
+                "INSERT INTO llm_usage_ledger"
+                "(id, company_id, user_id, call_id, stage, provider, model, key_source,"
+                " input_tokens, output_tokens, cost_usd, created_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    row_id,
+                    company_id,
+                    user_id,
+                    call_id,
+                    stage,
+                    provider,
+                    model,
+                    key_source,
+                    in_tok,
+                    out_tok,
+                    cost_usd,
+                    ts,
+                ),
+            )
+            _increment_or_init_month_tx(
+                db,
+                company_id=company_id,
+                month=month_of(ts),
+                delta=cost_usd,
+                updated_at=updated,
+                seed_routing=self.seed.routing,
+                catalog=self.seed.catalog,
+                table=self.table,
+            )
+        return cost_usd
+
+    def recompute_month(self, company_id: str, month: str) -> float:
+        """Recompute and persist `(company_id, month)` in `company_monthly_spend` from raw rows."""
+        with self.s._tx() as db:
+            return _recompute_month_tx(
+                db,
+                company_id,
+                month,
+                updated_at=now_ms(),
+                seed_routing=self.seed.routing,
+                catalog=self.seed.catalog,
+                table=self.table,
+            )
+
     def spend(self, company_id: str, t: int | None = None) -> float:
-        """This month's estimated spend on AGN's keys: a BYO company's own routes are its own
-        spend; the stages it leaves on AGN's routes still count."""
+        """This month's spend on AGN's keys: read from `company_monthly_spend` (lazily
+        initialized from `llm_usage_ledger` and `usage` when absent)."""
         from sotto_worker.cloud.owner import platform
 
         t = now_ms() if t is None else t
-        own = (
-            frozenset(self.s.routes(company_id))
-            if platform.byo_on(self.s, company_id)
-            else frozenset()
-        )
-        routing = apply_overrides(
-            self.seed.routing, self.seed.catalog, platform.effective_routes(self.s, company_id)
-        )
+        month = month_of(t)
         rows = self.s._q(
-            "SELECT duration_s, ai_cards FROM usage WHERE company_id = ? AND started_at >= ?"
-            " AND source != 'practice'",
-            (company_id, month_start(t)),
+            "SELECT usd_total FROM company_monthly_spend WHERE company_id = ? AND month = ?",
+            (company_id, month),
         )
-        return sum(
-            call_cost(
-                self.table,
-                self.seed.catalog,
-                routing,
-                duration_s=int(r["duration_s"]),
-                ai_cards=int(r["ai_cards"]),
-                skip=own,
+        if not rows:
+            start_ms, end_ms = _month_bounds(month)
+            has_history = self.s._q(
+                "SELECT 1 WHERE EXISTS ("
+                "  SELECT 1 FROM llm_usage_ledger"
+                "  WHERE company_id = ? AND key_source = 'platform'"
+                "    AND created_at >= ? AND created_at < ?"
+                ") OR EXISTS ("
+                "  SELECT 1 FROM usage"
+                "  WHERE company_id = ? AND started_at >= ? AND started_at < ?"
+                "    AND source != 'practice'"
+                ")",
+                (company_id, start_ms, end_ms, company_id, start_ms, end_ms),
             )
-            for r in rows
-        )
+            if not has_history:
+                return 0.0
+            return self.recompute_month(company_id, month)
+
+        usd_total = float(rows[0]["usd_total"])
+        if (
+            usd_total > 0.0
+            and platform.byo_on(self.s, company_id)
+            and "stt" in self.s.routes(company_id)
+        ):
+            start_ms, end_ms = _month_bounds(month)
+            has_usage = self.s._q(
+                "SELECT 1 FROM usage WHERE company_id = ? AND started_at >= ? AND started_at < ?"
+                " AND source != 'practice' AND duration_s > 0 LIMIT 1",
+                (company_id, start_ms, end_ms),
+            )
+            if has_usage:
+                llm_rows = self.s._q(
+                    "SELECT COALESCE(SUM(cost_usd), 0.0) AS total FROM llm_usage_ledger"
+                    " WHERE company_id = ? AND key_source = 'platform'"
+                    " AND created_at >= ? AND created_at < ?",
+                    (company_id, start_ms, end_ms),
+                )
+                llm_usd = float(llm_rows[0]["total"])
+                if abs(llm_usd - usd_total) > 1e-12:
+                    return self.recompute_month(company_id, month)
+        return usd_total
 
     def cap(self, company_id: str) -> float | None:
         rows = self.s._q("SELECT cap_usd FROM spend_caps WHERE company_id = ?", (company_id,))

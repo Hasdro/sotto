@@ -1,0 +1,62 @@
+{
+  "log": [
+    { "input": "mail bob@acme.com now", "expected": "mail [REDACTED_EMAIL] now" },
+    { "input": "key sk-1234567890abcdef1234 end", "expected": "key [REDACTED_KEY] end" },
+    { "input": "tenant sa_abcdefghijkl1234 done", "expected": "tenant [REDACTED_KEY] done" },
+    { "input": "tenant sr_abcdefghijkl1234 done", "expected": "tenant [REDACTED_KEY] done" },
+    { "input": "token xoxb-1234567890-abcdef", "expected": "token [REDACTED_KEY]" },
+    { "input": "Authorization: Bearer abcdefghijklmnop12345", "expected": "Authorization: [REDACTED_KEY]" },
+    { "input": "call +971 50 123 4567 today", "expected": "call [REDACTED_PHONE] today" },
+    { "input": "call (555) 123-4567 today", "expected": "call [REDACTED_PHONE] today" },
+    {
+      "input": "https://x.test/cb?code=abc123&state=ok",
+      "expected": "https://x.test/cb?code=[REDACTED_KEY]&state=ok"
+    },
+    { "input": "GET /a?api_key=zzz999&b=1", "expected": "GET /a?api_key=[REDACTED_KEY]&b=1" },
+    {
+      "input": "stage ok in 120 ms on 2026-11-20 id 3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+      "expected": "stage ok in 120 ms on 2026-11-20 id 3f2504e0-4f89-11d3-9a0c-0305e82c3301"
+    },
+    { "input": "Pipeline reconnected after a timeout", "expected": "Pipeline reconnected after a timeout" }
+  ],
+  "pii": [
+    {
+      "input": "Email jane@acme.com or call +971 50 123 4567",
+      "expected": "Email [redacted-email] or call [redacted-phone]"
+    },
+    { "input": "use sk-1234567890abcdef1234 now", "expected": "use [redacted-key] now" },
+    { "input": "tenant sa_abcdefghijkl1234 done", "expected": "tenant [redacted-key] done" },
+    { "input": "tenant sr_abcdefghijkl1234 done", "expected": "tenant [redacted-key] done" },
+    { "input": "see https://acme.test/x?token=abc now", "expected": "see [redacted-url] now" },
+    { "input": "open page?token=abc123 later", "expected": "open page?token=[redacted-key] later" },
+    { "input": "Budget is $45,000 or AED5000 total", "expected": "Budget is [redacted-price] or [redacted-price] total" },
+    { "input": "about 2,500 USD per seat", "expected": "about [redacted-price] per seat" },
+    { "input": "card 4111-2222-3333-4444 ok", "expected": "card [redacted-card] ok" },
+    { "input": "eid 784-1990-1234567-1 ok", "expected": "eid [redacted-id] ok" },
+    { "input": "ssn 123-45-6789 ok", "expected": "ssn [redacted-ssn] ok" },
+    { "input": "ref acct_987654 ok", "expected": "ref [redacted-id] ok" },
+    { "input": "iban DE89370400440532013000 ok", "expected": "iban [redacted-id] ok" },
+    { "input": "visit 120 King Road today", "expected": "visit [redacted-address] today" },
+    { "input": "Mr. John Smith asked", "expected": "[redacted-name] asked" },
+    { "input": "customer Sara Ali wants", "expected": "customer [redacted-name] wants" },
+    { "input": "Client Omar agreed", "expected": "Client [redacted-name] agreed" },
+    { "input": "السيد أحمد محمد طلب", "expected": "[redacted-name] طلب" },
+    { "input": "حضرت الدكتورة ليلى.", "expected": "حضرت [redacted-name]." },
+    {
+      "input": "Our account no longer needs USED500 CRM API.",
+      "expected": "Our account no longer needs USED500 CRM API."
+    },
+    {
+      "input": "call 3f2504e0-4f89-11d3-9a0c-0305e82c3301 on 2026-11-20",
+      "expected": "call 3f2504e0-4f89-11d3-9a0c-0305e82c3301 on 2026-11-20"
+    },
+    {
+      "input": "The client asks about rollout timeline and Arabic support",
+      "expected": "The client asks about rollout timeline and Arabic support"
+    }
+  ],
+  "blocked_keys": {
+    "blocked": ["transcript", "Email", "api_key", "set_cookie", "x_customer_name", "userPhone", "my_secret_value", "token"],
+    "allowed": ["duration_ms", "stage", "count", "model_family", "status"]
+  }
+}

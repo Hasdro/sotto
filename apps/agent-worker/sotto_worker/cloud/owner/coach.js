@@ -2,7 +2,7 @@
   const statusEl = document.getElementById("coach-status");
   const rowsEl = document.getElementById("coach-rows");
 
-  async function api(path, opts = {}) {
+  async function coachRequest(path, opts = {}) {
     const res = await fetch(path, {
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -84,7 +84,7 @@
       };
       statusEl.textContent = `Saving ${c.name}…`;
       try {
-        await api(`/api/owner/coach/companies/${encodeURIComponent(c.id)}`, {
+        await coachRequest(`/api/owner/coach/companies/${encodeURIComponent(c.id)}`, {
           method: "PUT",
           body: JSON.stringify(payload),
         });
@@ -99,7 +99,7 @@
 
   async function load() {
     try {
-      const data = await api("/api/owner/coach/companies");
+      const data = await coachRequest("/api/owner/coach/companies");
       rowsEl.replaceChildren();
       for (const c of data.companies || []) {
         rowsEl.appendChild(renderRow(c));

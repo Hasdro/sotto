@@ -61,9 +61,9 @@ def test_v1_health_endpoint_cors_and_stage_readiness(
 ) -> None:
     """FUNC-001-server: authenticated tenant health check with CORS and stage readiness."""
     s = sign_up("Health Co", "admin@health.test")
-    r0 = client.get("/api/v1/health", headers=s["auth"])
+    r0 = client.get("/api/v1/health", headers={**s["auth"], "origin": ORIGIN})
     assert r0.status_code == 200
-    assert r0.headers.get("access-control-allow-origin") == "*"
+    assert r0.headers.get("access-control-allow-origin") == ORIGIN
     body0 = r0.json()
     assert body0["ok"] is True
     assert body0["stages"]["suggest"]["ready"] is False
@@ -90,8 +90,8 @@ def test_devices_include_user_and_os_label_and_audit_filters_noise(
 
     # Trigger keys.delivered and zoho.read audit rows + a real settings change.
     owner.put("/api/owner/keys/GROQ_API_KEY", json={"value": "gsk_" + "y" * 24}, headers=SAME)
-    client.get("/api/v1/bundle", headers=s["auth"])
     with store._tx() as db:
+        store.audit(db, "keys.delivered", "GROQ_API_KEY", company_id=s["company"]["id"])
         store.audit(db, "zoho.read", "lookup", company_id=s["company"]["id"])
     client.put("/api/v1/company/settings", json={"card_language": "en"}, headers=s["auth"])
 

@@ -29,6 +29,7 @@ import {
   saveDeviceCall,
   setDeviceReview,
 } from "../../lib/deviceHistory";
+import { makeProxyFactory } from "../../lib/llmProxy";
 import {
   agentNote,
   agentNoteSource,
@@ -70,10 +71,15 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
   // D-073: the practice script plays on the same engine; the hello list never offers it, so a
   // real account still shows the listen screen (call.tsx decides from `bundle.practice`).
   const practice = practiceScenario(bundle);
+  // SEC-01/06: cloud models run through the server proxy, bound to the running call. The gate
+  // settles once the server accepted the call; nothing is sent to STT or the proxy before then.
+  let proxyCallId: string | undefined;
+  let startGate: Promise<void> = Promise.resolve();
   const runtime = buildRuntime(
     practice ? { ...bundle, scenarios: [...bundle.scenarios, practice] } : bundle,
     undefined,
     fetchFn,
+    makeProxyFactory({ callId: () => proxyCallId, ready: () => startGate, fetchFn }),
   );
   let lastPriorKey = typeof crmContextKey === "function" ? crmContextKey() : "";
   let lastNote = typeof agentNote === "function" ? agentNote() : "";
@@ -142,20 +148,28 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     handlers.onMessage(msg);
     if (msg.type === "call_started") {
       setCallLive(true);
-      if (!practiceRun()) registerStart(msg.call_id); // practice minutes are not counted
+      // Practice minutes are not counted, and a practice call never reaches the proxy's call gate.
+      proxyCallId = practiceRun() ? undefined : msg.call_id;
+      startGate = practiceRun() ? Promise.resolve() : registerStart(msg.call_id);
+      startGate.catch(() => {}); // the refusal is shown by registerStart; requests re-throw it
     }
   };
-  // The server notes when the call began (minutes are capped by its own clock) and can still
-  // refuse it if the plan ended since the bundle was loaded.
-  const registerStart = (callId: string) => {
-    cloudApi("/api/v1/calls/start", { method: "POST", body: { call_id: callId } }).catch(
-      (err: unknown) => {
-        if (err instanceof CloudError && err.status === 402) {
-          emit({ type: "notice", message: `Calls are paused: ${err.message}. Ask your admin.` });
-          bridge.handle({ type: "end" });
-        }
-      },
-    );
+  // The server notes when the call began (minutes are capped by its own clock) and can refuse it
+  // (plan ended, not approved, feature off). Any refusal ends the call; only "server unreachable"
+  // (status 0) lets it go on, as the proxy then fails visibly on its own.
+  const registerStart = async (callId: string): Promise<void> => {
+    try {
+      await cloudApi("/api/v1/calls/start", { method: "POST", body: { call_id: callId } });
+    } catch (err) {
+      if (!(err instanceof CloudError) || err.status === 0) return;
+      if (err.status === 402 || err.status === 403) {
+        emit({ type: "notice", message: `Calls are paused: ${err.message}. Ask your admin.` });
+      } else {
+        emit({ type: "error", message: `The call could not start: ${err.message}` });
+      }
+      bridge.handle({ type: "end" });
+      throw err;
+    }
   };
   const remember = (msg: DemoServerMessage) => {
     if (msg.type === "call_started") {
@@ -275,11 +289,13 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
   const bridge = new LocalCallBridge({
     runtime,
     send: emit,
-    tokens: (vendor) =>
-      cloudApi<SttToken>(`/api/v1/stt-token/${encodeURIComponent(vendor)}`, {
+    tokens: async (vendor) => {
+      await startGate;
+      return cloudApi<SttToken>(`/api/v1/stt-token/${encodeURIComponent(vendor)}`, {
         method: "POST",
         timeoutMs: 2500,
-      }),
+      });
+    },
     onEscalation: (e) => {
       if (practiceRun()) return; // a practice question never reaches the manager
       escalations.push(e.question);

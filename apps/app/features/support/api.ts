@@ -6,6 +6,7 @@
  * owner console, and the queue screen says so.
  */
 import { cloudApi } from "../../lib/cloud";
+import { errorMessage, HttpNetworkError, httpFetch, readJson } from "../../lib/http";
 import { apiOrigin } from "../../lib/server";
 
 export type BugReportStatus = "new" | "reviewed" | "submitted" | "closed";
@@ -86,28 +87,22 @@ export class OwnerApiError extends Error {
  * owner console is a separate origin with its own cookie); it must never sign the user
  * out, so this is a plain fetch, not cloudApi. */
 async function ownerFetch<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), 15_000);
-  try {
-    const response = await fetch(`${apiOrigin()}${path}`, {
-      method: init?.method ?? "GET",
-      credentials: "include",
-      signal: stop.signal,
-      headers: init?.body === undefined ? {} : { "content-type": "application/json" },
-      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
-    });
-    const data: unknown = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const message =
-        typeof data === "object" && data !== null && "error" in data
-          ? String((data as { error: unknown }).error)
-          : `HTTP ${response.status}`;
-      throw new OwnerApiError(response.status, message);
-    }
-    return data as T;
-  } finally {
-    clearTimeout(timer);
+  const response = await httpFetch(`${apiOrigin()}${path}`, {
+    method: init?.method,
+    credentials: "include",
+    headers: init?.body === undefined ? {} : { "content-type": "application/json" },
+    body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+    timeoutMs: 15_000,
+    retryDelaysMs: [],
+  }).catch((err: unknown) => {
+    // Callers always saw the raw fetch failure here; keep that.
+    throw err instanceof HttpNetworkError ? (err.original ?? err) : err;
+  });
+  const data = await readJson<T>(response);
+  if (!response.ok) {
+    throw new OwnerApiError(response.status, errorMessage(data) ?? `HTTP ${response.status}`);
   }
+  return data;
 }
 
 /** The review queue, newest first. Throws OwnerApiError(401) outside the owner console. */

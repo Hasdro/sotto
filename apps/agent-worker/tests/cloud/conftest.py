@@ -13,7 +13,7 @@ from sotto_worker.cloud.app import CloudConfig, create_cloud_app
 from sotto_worker.cloud.bundle import Seed
 from sotto_worker.cloud.coach import register_coach_store
 from sotto_worker.cloud.memory import api as memory_api
-from sotto_worker.cloud.store import CloudStore
+from sotto_worker.cloud.store import CloudStore, now_ms
 from sotto_worker.server.vault import Vault
 
 SECRET = "c" * 40
@@ -59,10 +59,16 @@ SignUp = Callable[..., dict[str, Any]]
 
 
 @pytest.fixture
-def sign_up(client: TestClient) -> SignUp:
+def sign_up(client: TestClient, store: CloudStore) -> SignUp:
     """Signs up a company; returns the session body plus an `auth` header dict."""
 
-    def go(company: str = "Acme", email: str = "admin@acme.test", **device: Any) -> dict[str, Any]:
+    def go(
+        company: str = "Acme",
+        email: str = "admin@acme.test",
+        *,
+        approved: bool = True,
+        **device: Any,
+    ) -> dict[str, Any]:
         r = client.post(
             "/api/v1/auth/signup",
             json={
@@ -75,6 +81,12 @@ def sign_up(client: TestClient) -> SignUp:
         )
         assert r.status_code == 201, r.text
         body: dict[str, Any] = r.json()
+        if approved:
+            with store._tx() as db:
+                db.execute(
+                    "UPDATE signups SET approved_at = ? WHERE company_id = ?",
+                    (now_ms(), body["company"]["id"]),
+                )
         body["auth"] = {"authorization": f"Bearer {body['token']}"}
         return body
 

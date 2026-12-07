@@ -1,21 +1,8 @@
 // AGN Sales Shield owner console (D-022). Plain JS, no build step, served with a strict CSP (no inline code).
 
-const $ = (s, el = document) => el.querySelector(s);
 const DAY = 86400000;
 let companies = [];
 
-function h(tag, attrs = {}, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "class") el.className = v;
-    else el.setAttribute(k, v === true ? "" : String(v));
-  }
-  for (const kid of kids.flat())
-    if (kid !== null && kid !== undefined) el.append(kid instanceof Node ? kid : String(kid));
-  return el;
-}
 const fmtNum = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString());
 const fmtDateTime = (ms) => {
   if (!ms) return "—";
@@ -37,29 +24,12 @@ const fmtWhen = (t) => {
   if (d < DAY) return `${Math.round(d / 3600000)} h ago`;
   return `${Math.round(d / DAY)} days ago`;
 };
-function toast(msg) {
-  const t = $("#toast");
-  t.textContent = msg;
-  t.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.hidden = true), 2800);
-}
 
-async function api(path, { method = "GET", body } = {}) {
-  const res = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers: body !== undefined ? { "content-type": "application/json" } : {},
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== "/api/owner/login") {
-    showLogin();
-    throw new Error("signed out");
-  }
-  if (!res.ok) throw new Error(data.error || `request failed (${res.status})`);
-  return data;
-}
+api.onUnauthorized = (path) => {
+  if (path === "/api/owner/login") return false;
+  showLogin();
+  return true;
+};
 
 function showLogin() {
   $("#app").hidden = true;
@@ -1005,6 +975,27 @@ async function loadSmtp() {
     $("#smtpState").textContent = err.message;
   }
 }
+// RED-06: a typed mailbox address suggests the server; what the admin already typed stays.
+const smtpPresetHint = document.createElement("p");
+smtpPresetHint.className = "note";
+smtpPresetHint.setAttribute("role", "status");
+$("#smtpFrom").after(smtpPresetHint);
+$("#smtpFrom").addEventListener("change", async () => {
+  smtpPresetHint.textContent = "";
+  const email = $("#smtpFrom").value;
+  if (!email.includes("@")) return;
+  try {
+    const r = await api(`/api/owner/smtp/preset?email=${encodeURIComponent(email)}`);
+    if (r.found === "none") return;
+    if (!$("#smtpHost").value.trim()) {
+      $("#smtpHost").value = r.preset.host;
+      $("#smtpPort").value = String(r.preset.port);
+    }
+    smtpPresetHint.textContent = `Detected: ${r.preset.label}`;
+  } catch {
+    smtpPresetHint.textContent = "";
+  }
+});
 $("#smtpForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
@@ -1182,15 +1173,7 @@ $("#issueShot").addEventListener("change", async (e) => {
   if (!file) return;
   $("#issueShotState").textContent = "Uploading…";
   try {
-    const res = await fetch("/api/v1/issue-attachments", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "content-type": file.type },
-      body: file,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `upload failed (${res.status})`);
-    issueShotUrl = data.url;
+    issueShotUrl = await attachIssueShot(file);
     $("#issueShotState").textContent = "Screenshot attached.";
   } catch (err) {
     issueShotUrl = null;

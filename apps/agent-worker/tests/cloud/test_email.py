@@ -16,6 +16,8 @@ from starlette.testclient import TestClient
 from sotto_worker.adapters.email.smtp import Outgoing, SmtpAccount, send_mail
 from sotto_worker.cloud.app import CloudConfig, create_cloud_app
 from sotto_worker.cloud.bundle import Seed
+from sotto_worker.cloud.email import presets
+from sotto_worker.cloud.email.render import _inline, markdown_html, render
 from sotto_worker.cloud.store import CloudStore
 from tests.cloud.conftest import ORIGIN, OWNER_EMAIL, OWNER_PASSWORD, PASSWORD
 from tests.cloud.fake_smtp import FakeSmtp
@@ -271,6 +273,56 @@ def test_owner_smtp_route_needs_the_owner(mclient: TestClient) -> None:
     assert mclient.get("/api/owner/smtp").status_code == 401
     h = signup(mclient, "Acme", "admin@acme.test")
     assert mclient.get("/api/owner/smtp", headers=h).status_code == 401
+
+
+# --- SMTP presets (RED-06) ---------------------------------------------------------------------
+def preset_url(email: str) -> str:
+    return "/api/owner/smtp/preset?email=" + email
+
+
+def test_preset_route_needs_the_owner(mclient: TestClient) -> None:
+    assert mclient.get(preset_url("a@gmail.com")).status_code == 401
+    h = signup(mclient, "Acme", "admin@acme.test")
+    assert mclient.get(preset_url("a@gmail.com"), headers=h).status_code == 401
+
+
+def test_preset_route_known_mx_and_unknown_domains(
+    mclient: TestClient, store: CloudStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_mx(domain: str) -> list[str]:
+        return {"corp.example": ["aspmx.l.google.com."]}.get(domain, [])
+
+    monkeypatch.setattr(presets, "resolve_mx", fake_mx)
+    owner_login(mclient, store)
+
+    known = mclient.get(preset_url("sales@gmail.com")).json()
+    assert known["found"] == "known"
+    assert known["domain"] == "gmail.com"
+    assert known["preset"] == {
+        "id": "google",
+        "label": "Google Workspace",
+        "host": "smtp.gmail.com",
+        "port": 465,
+    }
+
+    mx = mclient.get(preset_url("sales@corp.example")).json()
+    assert (mx["found"], mx["preset"]["id"], mx["preset"]["host"]) == (
+        "mx",
+        "google",
+        "smtp.gmail.com",
+    )
+
+    unknown = mclient.get(preset_url("sales@nowhere.example")).json()
+    assert (unknown["found"], unknown["preset"]["id"], unknown["preset"]["host"]) == (
+        "none",
+        "other",
+        "",
+    )
+
+    bad = mclient.get(preset_url("not-an-email"))
+    assert bad.status_code == 200
+    assert bad.json()["found"] == "none"
+    assert mclient.get("/api/owner/smtp/preset").json()["found"] == "none"
 
 
 # --- sending -----------------------------------------------------------------------------------
@@ -552,3 +604,42 @@ def test_rich_format_sends_markdown_as_html(
     assert html is not None
     assert plain.get_content().replace("\r\n", "\n").strip() == preview["text"]
     assert "<strong>Best regards,</strong>" in html.get_content()
+
+
+def test_markdown_links_escape_once_without_double_escaping() -> None:
+    raw = '[Click & Go](https://example.com/?a=1&b=2 "x")'
+    expected_link = '<a href="https://example.com/?a=1&amp;b=2">Click &amp; Go</a>'
+    inline_out = _inline(raw)
+    assert inline_out == expected_link
+    assert "&amp;amp;" not in inline_out
+
+    html_out = markdown_html(raw)
+    assert html_out == f"<p>{expected_link}</p>"
+    assert "&amp;amp;" not in html_out
+
+    rendered = render({"opening": "", "signature": ""}, subject="Test", body=raw, values={})
+    assert rendered.html == f"<p>{expected_link}</p>"
+    assert "&amp;amp;" not in rendered.html
+    assert rendered.text == "Click & Go"
+
+    # Non-http schemes drop the anchor and escape label once; plain text & bold/italic escape once.
+    mixed = (
+        "A & B <tag> **bold & more** *it & less* "
+        "[Bad & Link](javascript:alert) "
+        "[Mail & Us](mailto:sales@acme.test?a=1&b=2) "
+        "[Plain & Query](https://example.com/?a=1&b=2)"
+    )
+    mixed_html = markdown_html(mixed)
+    assert "&amp;amp;" not in mixed_html
+    assert (
+        mixed_html == "<p>A &amp; B &lt;tag&gt; <strong>bold &amp; more</strong> "
+        "<em>it &amp; less</em> Bad &amp; Link "
+        '<a href="mailto:sales@acme.test?a=1&amp;b=2">Mail &amp; Us</a> '
+        '<a href="https://example.com/?a=1&amp;b=2">Plain &amp; Query</a></p>'
+    )
+    assert _inline("[Star & Link](https://example.com/?a=*1*&b=*2*)") == (
+        '<a href="https://example.com/?a=*1*&amp;b=*2*">Star &amp; Link</a>'
+    )
+    assert _inline(f"**See {raw}**") == f"<strong>See {expected_link}</strong>"
+    assert markdown_html(f"- {raw}") == f"<ul><li>{expected_link}</li></ul>"
+    assert _inline(f"SOTTOLINK0END {raw}") == f"SOTTOLINK0END {expected_link}"

@@ -96,8 +96,6 @@ def make_routes(
     owner_route: Wrap | None = None,
     origin_of: Callable[[Request], str] | None = None,
 ) -> list[Route]:
-    data.ensure(store)
-
     def http() -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=transport) if transport else httpx.AsyncClient()
 

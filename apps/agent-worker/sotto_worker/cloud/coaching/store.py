@@ -115,10 +115,6 @@ def _clip(value: object, n: int) -> str:
 class CoachingStore:
     def __init__(self, store: CloudStore) -> None:
         self.s = store
-        with store._tx() as db:
-            for stmt in SCHEMA.split(";"):
-                if stmt.strip():
-                    db.execute(stmt)
 
     # --- who sees whom ---------------------------------------------------------------------------
     def _people(self, who: Principal) -> list[sqlite3.Row]:
@@ -211,32 +207,37 @@ class CoachingStore:
                 (company, since),
             )
         ]
-        touched: set[str] = set()
+        matched: list[tuple[str, str]] = []
+        for item in raw_q:
+            question = _clip(item.get("question") if isinstance(item, dict) else item, 300)
+            words = topic_words(question)
+            if not words:
+                continue
+            best = max(known, key=lambda k: _jaccard(words, k[1]), default=None)
+            if best and _jaccard(words, best[1]) >= SAME_TOPIC:
+                key = best[0]
+            else:
+                key = " ".join(sorted(words))[:200]
+                known.append((key, frozenset(key.split())))
+            matched.append((key, question))
+        objections = sorted(set(raw_o))
+        touched = sorted({key for key, _ in matched})
+        if not objections and not matched:
+            return {"ok": True, "suggestions": []}
         with self.s._tx() as db:
-            for theme in set(raw_o):
+            for theme in objections:
                 db.execute(
                     "INSERT OR IGNORE INTO coaching_objections(company_id, user_id, call_id, theme,"
                     " at) VALUES (?,?,?,?,?)",
                     (company, who.user_id, call_id, theme, t),
                 )
-            for item in raw_q:
-                question = _clip(item.get("question") if isinstance(item, dict) else item, 300)
-                words = topic_words(question)
-                if not words:
-                    continue
-                best = max(known, key=lambda k: _jaccard(words, k[1]), default=None)
-                if best and _jaccard(words, best[1]) >= SAME_TOPIC:
-                    key = best[0]
-                else:
-                    key = " ".join(sorted(words))[:200]
-                    known.append((key, frozenset(key.split())))
+            for key, question in matched:
                 db.execute(
                     "INSERT OR IGNORE INTO coaching_signals(company_id, user_id, call_id,"
                     " topic_key, question, at) VALUES (?,?,?,?,?,?)",
                     (company, who.user_id, call_id, key, question, t),
                 )
-                touched.add(key)
-            made = [self._maybe_suggest(db, company, key, since, t) for key in sorted(touched)]
+            made = [self._maybe_suggest(db, company, key, since, t) for key in touched]
         return {"ok": True, "suggestions": [m for m in made if m]}
 
     def _maybe_suggest(
@@ -362,21 +363,35 @@ class CoachingStore:
     ) -> dict[str, Any]:
         """The manager's approval: the (edited) question and answer become one playbook entry."""
         who.require("admin", "manager")
-        row = self._open(who, sid)
-        question = data.get("question") or row["question"]
-        answer = data.get("answer") or row["answer"]
-        entry = self.s.add_entry(who, {"question": question, "answer": answer}, ip=ip)
+        t = now_ms()
         with self.s._tx() as db:
+            cur = db.execute(
+                "UPDATE playbook_suggestions SET status='approved', decided_at=?, decided_by=?"
+                " WHERE id=? AND company_id=? AND status='open'",
+                (t, who.user_id, sid, who.company),
+            )
+            if cur.rowcount == 0:
+                raise CloudError("not_found", "no such open suggestion")
+            row = db.execute(
+                "SELECT question, answer, escalation_id FROM playbook_suggestions"
+                " WHERE id=? AND company_id=?",
+                (sid, who.company),
+            ).fetchone()
+            if row is None:
+                raise CloudError("not_found", "no such open suggestion")
+            question = data.get("question") or row["question"]
+            answer = data.get("answer") or row["answer"]
+            entry = self.s._insert_playbook_entry(db, who, question=question, answer=answer, ip=ip)
             db.execute(
-                "UPDATE playbook_suggestions SET status='approved', answer=?, playbook_id=?,"
-                " decided_at=?, decided_by=? WHERE id=? AND company_id=?",
-                (str(answer), entry, now_ms(), who.user_id, sid, who.company),
+                "UPDATE playbook_suggestions SET answer=?, playbook_id=?"
+                " WHERE id=? AND company_id=?",
+                (str(answer), entry, sid, who.company),
             )
             if row["escalation_id"]:
                 db.execute(
                     "UPDATE escalations SET status='added', updated_at=? WHERE id=?"
                     " AND company_id=?",
-                    (now_ms(), row["escalation_id"], who.company),
+                    (t, row["escalation_id"], who.company),
                 )
             self.s.audit(
                 db,
@@ -390,13 +405,20 @@ class CoachingStore:
 
     def reject(self, who: Principal, sid: str, *, ip: str = "") -> dict[str, Any]:
         who.require("admin", "manager")
-        row = self._open(who, sid)
         with self.s._tx() as db:
-            db.execute(
+            cur = db.execute(
                 "UPDATE playbook_suggestions SET status='rejected', decided_at=?, decided_by=?"
-                " WHERE id=? AND company_id=?",
+                " WHERE id=? AND company_id=? AND status='open'",
                 (now_ms(), who.user_id, sid, who.company),
             )
+            if cur.rowcount == 0:
+                raise CloudError("not_found", "no such open suggestion")
+            row = db.execute(
+                "SELECT question FROM playbook_suggestions WHERE id=? AND company_id=?",
+                (sid, who.company),
+            ).fetchone()
+            if row is None:
+                raise CloudError("not_found", "no such open suggestion")
             self.s.audit(
                 db,
                 "playbook_suggestion.rejected",

@@ -26,7 +26,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from sotto_worker.adapters.email.smtp import Outgoing, SmtpAccount, SmtpSendError, send_mail
-from sotto_worker.cloud.email import attachments, data
+from sotto_worker.cloud.email import attachments, data, presets
 from sotto_worker.cloud.email.render import Rendered, render
 from sotto_worker.cloud.scheduler.plans import check_step_key
 from sotto_worker.cloud.store import CloudError, CloudStore, Principal
@@ -50,9 +50,6 @@ def make_routes(
     send_limit: Callable[[str], bool] = lambda _key: True,
     log: Callable[[str], None] = lambda _l: None,
 ) -> list[Route]:
-    data.ensure(store)
-    attachments.ensure(store)
-
     async def test_send(account: SmtpAccount | None, to: str) -> tuple[bool, Response]:
         """Sends the test email; returns (worked, response). The caller records the result."""
         if account is None:
@@ -86,6 +83,13 @@ def make_routes(
         ok, response = await test_send(data.account(store, data.PLATFORM), who.email)
         data.record_test(store, data.PLATFORM, ok)
         return response
+
+    async def o_preset(r: Request, _who: Principal) -> Response:
+        """Pre-fill for the mailbox form: nothing is stored, a bad address answers "none"."""
+        preset, found, domain = await presets.preset_for(r.query_params.get("email", ""))
+        return JSONResponse(
+            {"preset": preset.out(), "found": found, "domain": domain}, headers=NO_STORE
+        )
 
     # --- owner: the org's mailbox and one mailbox per user (round 2, D-078) ----------------------
     # The client no longer configures mail: the vendor sets the org mailbox and each user's
@@ -282,6 +286,7 @@ def make_routes(
     return [
         *attachments.make_routes(store=store, app_route=app_route, ip_of=ip_of),
         Route("/api/owner/smtp", owner_route(o_get)),
+        Route("/api/owner/smtp/preset", owner_route(o_preset)),
         Route("/api/owner/smtp", owner_route(o_put, mutating=True), methods=["PUT"]),
         Route("/api/owner/smtp", owner_route(o_delete, mutating=True), methods=["DELETE"]),
         Route("/api/owner/smtp/test", owner_route(o_test, mutating=True), methods=["POST"]),

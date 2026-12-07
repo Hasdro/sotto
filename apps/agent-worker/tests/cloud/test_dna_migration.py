@@ -318,8 +318,8 @@ def test_client_stages_needed_keys_and_ai_knowledge_withholding(
         "quality_judge",
         "summary",
     }
-    assert set(b["keys"]) == {"GROQ_API_KEY", "GEMINI_API_KEY"}
-    assert "ASSEMBLYAI_API_KEY" not in b["keys"]
+    assert b["keys"] == {}  # SEC-01: vendor keys stay on the server
+    assert {"GROQ_API_KEY", "GEMINI_API_KEY"} <= set(b["key_status"])
     assert "Enterprise solar batteries" in b["company"]["dna"]
     assert b["company"]["dna_fields"]["never_promise_rules"] == "Never promise same-day permits"
 
@@ -368,22 +368,22 @@ def test_client_stages_needed_keys_and_ai_knowledge_withholding(
     own_key(store, s, "DEEPSEEK_API_KEY", "sk-ds-" + "d" * 24)
 
     b_all = c2.get("/api/v1/bundle", headers=s["auth"]).json()
+    assert b_all["keys"] == {}
     assert {
         "GROQ_API_KEY",
         "GEMINI_API_KEY",
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
         "DEEPSEEK_API_KEY",
-    } <= set(b_all["keys"])
+    } <= set(b_all["key_status"])
     assert "context_merge" in b_all["stages"]
 
-    # Disabling call_state removes OPENAI_API_KEY; disabling call_review removes ANTHROPIC_API_KEY.
+    # Disabling call_state / call_review withdraws those stages from the bundle (the proxy
+    # refuses them too: see test_llm_proxy.py).
     c2.put("/api/v1/company/features/call_state", json={"enabled": False}, headers=s["auth"])
     c2.put("/api/v1/company/features/call_review", json={"enabled": False}, headers=s["auth"])
     b_gated = c2.get("/api/v1/bundle", headers=s["auth"]).json()
-    assert "OPENAI_API_KEY" not in b_gated["keys"]
-    assert "ANTHROPIC_API_KEY" not in b_gated["keys"]
-    assert "DEEPSEEK_API_KEY" in b_gated["keys"]
+    assert b_gated["keys"] == {}
     assert "call_state" not in b_gated["stages"]
 
 

@@ -157,10 +157,6 @@ class CoachStore:
     def __init__(self, store: CloudStore, *, clock: Callable[[], int] = now_ms) -> None:
         self.s = store
         self.clock = clock
-        with store._tx() as db:
-            for stmt in SCHEMA.split(";"):
-                if stmt.strip():
-                    db.execute(stmt)
 
     # --- Prep chat & Game plans (B2) -------------------------------------------------------------
 
@@ -306,13 +302,38 @@ class CoachStore:
             "updated_at": int(r["updated_at"]),
         }
 
+    def _manager_can_view_user(self, who: Principal, target_user_id: str) -> bool:
+        """Check CoachingStore._people visibility for a manager reading another user's game plan."""
+        if target_user_id == who.user_id:
+            return True
+        has_team_table = bool(
+            self.s._q(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='coaching_team' LIMIT 1"
+            )
+        )
+        if has_team_table:
+            assigned = self.s._q(
+                "SELECT agent_id FROM coaching_team WHERE company_id=? AND manager_id=?",
+                (who.company, who.user_id),
+            )
+            if assigned:
+                return target_user_id in {str(r["agent_id"]) for r in assigned}
+        return bool(
+            self.s._q(
+                "SELECT 1 FROM users WHERE company_id=? AND id=? AND active=1 AND role='agent'",
+                (who.company, target_user_id),
+            )
+        )
+
     def get_game_plan_for_user(self, who: Principal, call_id: str) -> dict[str, Any] | None:
         row = self.get_game_plan_raw(who.company, call_id)
         if row is None:
             return None
-        if who.role == "agent" and row["user_id"] != who.user_id:
-            return None
-        return row
+        if who.role == "admin" or row["user_id"] == who.user_id:
+            return row
+        if who.role == "manager" and self._manager_can_view_user(who, str(row["user_id"])):
+            return row
+        return None
 
     # --- Voice Coach Config & Monthly USD Cap (V2) -----------------------------------------------
 

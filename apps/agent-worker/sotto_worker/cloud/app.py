@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
+import dataclasses
 import hashlib
+import ipaddress
 import json
 import mimetypes
 import re
@@ -20,21 +23,30 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
+from urllib.parse import urlsplit
 
 import httpx
+import httpx2
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+    StreamingResponse,
+)
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from sotto_worker.adapters.email.smtp import Outgoing, send_mail
+from sotto_worker.adapters.factory import ENDPOINT_KEY, make_coach_tts, make_llm
 from sotto_worker.adapters.factory import key_env as route_key_env
-from sotto_worker.adapters.factory import make_coach_tts, make_llm
 from sotto_worker.clock import RealClock
 from sotto_worker.cloud import bugreports
 from sotto_worker.cloud import github as github_mod
+from sotto_worker.cloud.auth import ACCESS_TTL_MS, REFRESH_TTL_MS
 from sotto_worker.cloud.bundle import Seed, build_bundle
 from sotto_worker.cloud.cards.routes import card_tone_routes
 from sotto_worker.cloud.cards.store import CardToneStore
@@ -54,7 +66,7 @@ from sotto_worker.cloud.intelligence import IntelligenceStore
 from sotto_worker.cloud.intelligence import routes as intelligence_routes
 from sotto_worker.cloud.learning import routes as learning_routes
 from sotto_worker.cloud.learning.store import LearningStore
-from sotto_worker.cloud.mail import render_escalation, send_with_retries
+from sotto_worker.cloud.mail import render_escalation
 from sotto_worker.cloud.memory import api as memory_api
 from sotto_worker.cloud.memory import routes as memory_routes
 from sotto_worker.cloud.memory.merge import MergeRunner
@@ -62,6 +74,7 @@ from sotto_worker.cloud.memory.store import MemoryStore
 from sotto_worker.cloud.metering.store import Metering
 from sotto_worker.cloud.obs import call_logs as obs_call_logs
 from sotto_worker.cloud.obs import store as obs_store
+from sotto_worker.cloud.outbox import CloudOutbox, Handler
 from sotto_worker.cloud.owner import coach as owner_coach
 from sotto_worker.cloud.owner import local_models as owner_local_models
 from sotto_worker.cloud.owner import logs as owner_logs
@@ -69,6 +82,7 @@ from sotto_worker.cloud.owner import memory as owner_memory
 from sotto_worker.cloud.owner import platform
 from sotto_worker.cloud.owner import routes as owner_routes
 from sotto_worker.cloud.owner import setup as owner_setup
+from sotto_worker.cloud.ratelimit import PersistentRateLimit
 from sotto_worker.cloud.recordings import KINDS, Recordings
 from sotto_worker.cloud.routing import local_models as lm_mod
 from sotto_worker.cloud.routing.job import weekly as routing_weekly
@@ -80,22 +94,36 @@ from sotto_worker.cloud.zoho import lookup as zoho_lookup
 from sotto_worker.cloud.zoho import routes as zoho_routes
 from sotto_worker.cloud.zoho import webhooks as zoho_webhooks
 from sotto_worker.company import empty_dna, format_company_dna
-from sotto_worker.contracts import LLMAdapter, LLMRequest, Message
+from sotto_worker.contracts import LLMAdapter, LLMRequest, LLMUsage, Message
 from sotto_worker.outbox import EmailMessage, EmailSender
-from sotto_worker.server.catalog import apply_overrides
+from sotto_worker.router import StageRoute
+from sotto_worker.server.catalog import apply_overrides, endpoint_key_env
 
 MAX_BODY = 16 * 1024
 LARGE_BODY = 64 * 1024
 OWNER_COOKIE = "sotto_owner"
 OWNER_DIR = Path(__file__).parent / "owner"
 FONT_DIR = OWNER_DIR / "fonts"
-STT_TOKEN_TTL_S = 300
-# The web app calls AI and speech vendors directly from the browser (D-022), so its pages may
-# connect to any https/wss host. The owner dashboard only talks to this server.
+STT_TOKEN_TTL_S = 60
+APP_ACCESS_COOKIE = "sotto_app"
+APP_REFRESH_COOKIE = "sotto_refresh"
+APP_ACCESS_PATH = "/api/v1"
+APP_REFRESH_PATH = "/api/v1/auth/refresh"
+MUTATING = ("POST", "PUT", "PATCH", "DELETE")
+# SEC-10: the web app may connect to this server, the two speech vendors and local servers only;
+# a self-hosted LAN server is added through SOTTO_CSP_CONNECT_EXTRA. The owner dashboard only
+# talks to this server.
+APP_CONNECT_SRC = (
+    "'self' wss://streaming.assemblyai.com wss://*.speechmatics.com "
+    "http://127.0.0.1:* http://localhost:*"
+)
 APP_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: wss:; "
+    f"img-src 'self' data: blob:; font-src 'self' data:; connect-src {APP_CONNECT_SRC}; "
     "media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+)
+LOCAL_ORIGINS = tuple(
+    f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (8788, 8081, 19006)
 )
 OWNER_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -110,12 +138,41 @@ COMMON_HEADERS = {
 RECORDING_FIELDS = ("id", "started_at", "duration_s", "recording_bytes", "source", "email", "name")
 AFTER_CALL = ("call_review", "follow_up")  # features that use the after-call (summary) model
 MODEL_KEY = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+# SEC-01: the stages the LLM proxy serves, and what each needs besides a signed-in person.
+LLM_STAGES = frozenset(
+    {
+        "suggest",
+        "suggest_backup",
+        "call_state",
+        "context_merge",
+        "context_intake",
+        "summary",
+        "quality_judge",
+    }
+)
+LLM_OWN_CALL_STAGES = frozenset({"suggest", "suggest_backup"})  # need a call this person started
+LLM_MINUTES_STAGES = LLM_OWN_CALL_STAGES | {"call_state"}  # blocked when calls are blocked
+LLM_SUMMARY_FEATURES = (
+    "call_review",
+    "follow_up",
+    "learned_instructions",
+    "style_memory",
+    "playbook_bootstrap",
+    "ai_knowledge",
+)
+LLM_SETTINGS = ("thinking", "reasoning_effort")  # the only route settings a client may set
+LLM_MAX_BODY = 256 * 1024
+LLM_MAX_MESSAGES = 50
+LLM_MAX_CHARS = 200_000
+LLM_MAX_TOKENS = 4096
+LLM_MAX_TEMPERATURE = 1.5
 FIRST_PASSWORD_PATHS = {"/api/v1/me", "/api/v1/auth/password", "/api/v1/auth/logout"}
 OWNER_FIRST_PASSWORD_PATHS = {"/api/owner/me", "/api/owner/password", "/api/owner/logout"}
 CORS_HEADERS = {
-    "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Sotto-Platform",
+    "Access-Control-Allow-Headers": (
+        "Authorization, Content-Type, X-Sotto-Platform, X-Sotto-Transport, X-Sotto-Client"
+    ),
     "Access-Control-Max-Age": "600",
 }
 
@@ -169,6 +226,8 @@ class CloudConfig:
     static_dir: Path | None
     owner_origin: str | None = None  # the owner console's own origin, e.g. https://owner.…
     secure_cookies: bool = False
+    allowed_origins: tuple[str, ...] = ()  # SEC-10: CORS allowlist besides public_origin
+    csp_connect_extra: tuple[str, ...] = ()  # SOTTO_CSP_CONNECT_EXTRA: self-hosted LAN server
     stt_minter: Callable[[str, str], Awaitable[dict[str, Any]]] | None = None
     key_tester: Callable[[str, str, str], Awaitable[list[str]]] | None = None
     log: Callable[[str], None] = field(default=lambda _line: None)
@@ -178,15 +237,76 @@ class CloudConfig:
     smtp_sender: email_routes.Sender | None = None  # tests: a local fake SMTP server
     gallabox_transport: httpx.AsyncBaseTransport | None = None  # tests: a mocked Gallabox
     github_transport: httpx.AsyncBaseTransport | None = None  # tests: a mocked GitHub API
+    llm_transport: httpx2.AsyncBaseTransport | None = None  # tests: the mocked LLM vendors
     merge_runner: MergeRunner | None = None  # tests: fake style-memory merger
     run_scheduler: bool = False  # T-081: `serve` starts the in-process runner; tests tick by hand
     clock: Callable[[], int] = field(default=now_ms)  # ms; tests inject a fake clock
+    trusted_proxies: tuple[str, ...] = ("127.0.0.1", "::1")
 
 
-async def mint_stt_token(vendor: str, key: str) -> dict[str, Any]:
+def route_is_server_safe(route: StageRoute) -> bool:
+    """A route the proxy may call with a vendor key: a real provider on a public https host. Fake,
+    keyless OpenAI-compatible, local, private or link-local addresses are refused, so the proxy can
+    never be pointed at the server's own network (SEC-01)."""
+    if route.provider == "fake":
+        return False
+    if route.provider == "openai_compatible" and (not route.api_key_env or not route.base_url):
+        return False
+    if route.base_url is None:
+        return True
+    parts = urlsplit(route.base_url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host or parts.username is not None:
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        addr = None
+    if addr is not None:
+        return addr.is_global
+    local_suffixes = (".local", ".localhost", ".internal", ".lan", ".home.arpa")
+    return not (host == "localhost" or "." not in host or host.endswith(local_suffixes))
+
+
+def _raise_as_httpx_error(err: httpx2.HTTPError) -> NoReturn:
+    """Translate httpx2 exceptions to httpx equivalents for callers catching httpx.HTTPError."""
+    if isinstance(err, httpx2.HTTPStatusError):
+        req = httpx.Request(err.request.method, str(err.request.url))
+        resp = httpx.Response(err.response.status_code, request=req)
+        raise httpx.HTTPStatusError(str(err), request=req, response=resp) from err
+    if isinstance(err, httpx2.TimeoutException):
+        raise httpx.TimeoutException(str(err)) from err
+    if isinstance(err, httpx2.ConnectError):
+        raise httpx.ConnectError(str(err)) from err
+    raise httpx.HTTPError(str(err)) from err
+
+
+@contextlib.asynccontextmanager
+async def _outbound_session(
+    http_client: httpx2.AsyncClient | httpx.AsyncClient | None,
+) -> AsyncIterator[httpx2.AsyncClient | httpx.AsyncClient]:
+    """Use the shared pooled client when supplied; otherwise open and close a one-off client."""
+    if http_client is not None:
+        try:
+            yield http_client
+        except httpx2.HTTPError as err:
+            _raise_as_httpx_error(err)
+    else:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            yield client
+
+
+async def mint_stt_token(
+    vendor: str,
+    key: str,
+    *,
+    http_client: httpx2.AsyncClient | httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
     """A short-lived streaming token, so the vendor key never has to reach the browser (D-022).
     AssemblyAI v3 and Speechmatics both accept these on the WebSocket URL."""
-    async with httpx.AsyncClient(timeout=8) as client:
+    if vendor not in ("assemblyai", "speechmatics"):
+        raise CloudError("invalid", f"no short-lived tokens for {vendor}")
+    async with _outbound_session(http_client) as client:
         if vendor == "assemblyai":
             r = await client.get(
                 "https://streaming.assemblyai.com/v3/token",
@@ -195,19 +315,23 @@ async def mint_stt_token(vendor: str, key: str) -> dict[str, Any]:
             )
             r.raise_for_status()
             return {"token": r.json()["token"], "param": "token", "ttl_s": 60}
-        if vendor == "speechmatics":
-            r = await client.post(
-                "https://mp.speechmatics.com/v1/api_keys",
-                params={"type": "rt"},
-                headers={"Authorization": f"Bearer {key}"},
-                json={"ttl": STT_TOKEN_TTL_S},
-            )
-            r.raise_for_status()
-            return {"token": r.json()["key_value"], "param": "jwt", "ttl_s": STT_TOKEN_TTL_S}
-    raise CloudError("invalid", f"no short-lived tokens for {vendor}")
+        r = await client.post(
+            "https://mp.speechmatics.com/v1/api_keys",
+            params={"type": "rt"},
+            headers={"Authorization": f"Bearer {key}"},
+            json={"ttl": STT_TOKEN_TTL_S},
+        )
+        r.raise_for_status()
+        return {"token": r.json()["key_value"], "param": "jwt", "ttl_s": STT_TOKEN_TTL_S}
 
 
-async def list_models(provider_id: str, url: str, key: str) -> list[str]:
+async def list_models(
+    provider_id: str,
+    url: str,
+    key: str,
+    *,
+    http_client: httpx2.AsyncClient | httpx.AsyncClient | None = None,
+) -> list[str]:
     """ "Test" for a model key, run here so devices never need keys they do not use. The URL is
     the vendor's own models endpoint from the seed catalogue, never from the request."""
     headers = (
@@ -215,7 +339,7 @@ async def list_models(provider_id: str, url: str, key: str) -> list[str]:
         if provider_id == "anthropic"
         else {"Authorization": f"Bearer {key}"}
     )
-    async with httpx.AsyncClient(timeout=8) as client:
+    async with _outbound_session(http_client) as client:
         r = await client.get(url, headers=headers)
         r.raise_for_status()
         data = r.json().get("data") or []
@@ -225,41 +349,143 @@ async def list_models(provider_id: str, url: str, key: str) -> list[str]:
 def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Headers:
     # Only FAILED sign-ins count, so real users cannot be locked out by volume alone; the owner
     # has a limiter of its own, so a flood on the app login never locks the owner out.
-    login_limit = RateLimit(per_key=10, total=300, window_s=600)
-    owner_limit = RateLimit(per_key=10, total=50, window_s=600)
-    password_limit = RateLimit(per_key=5, total=500, window_s=600)
+    login_limit = PersistentRateLimit(store, "login", per_key=10, window_s=600, clock=config.clock)
+    owner_limit = PersistentRateLimit(store, "owner", per_key=10, window_s=600, clock=config.clock)
+    password_limit = PersistentRateLimit(
+        store, "password", per_key=5, window_s=600, clock=config.clock
+    )
     escalation_limit = RateLimit(per_key=60, total=5000, window_s=3600)
-    signup_limit = RateLimit(per_key=5, total=60, window_s=3600)
+    signup_limit = PersistentRateLimit(
+        store, "signup", per_key=5, window_s=3600, clock=config.clock
+    )
     token_limit = RateLimit(per_key=60, total=2000, window_s=3600)
-    refresh_limit = RateLimit(per_key=30, total=3000, window_s=600)  # failures only
+    refresh_limit = PersistentRateLimit(
+        store, "refresh", per_key=30, window_s=600, clock=config.clock
+    )  # failures only
     zoho_limit = RateLimit(per_key=60, total=6000, window_s=60)  # org's daily Zoho credits
     send_limit = RateLimit(per_key=10, total=600, window_s=60)  # email + WhatsApp sends
     coach_llm_limit = RateLimit(per_key=30, total=2000, window_s=600)
+    llm_stream_limit = RateLimit(per_key=120, total=100_000, window_s=60)
     intel_limit = RateLimit(per_key=35, total=2000, window_s=60)
     # UX-39 (draft D-053 (backlog)): reset requests, per address and per client (counted on every
     # request).
     # No small global cap: it would let anyone switch resets off for everyone (security review).
-    reset_limit = RateLimit(per_key=5, total=1_000_000, window_s=3600)  # per address
-    reset_client_limit = RateLimit(per_key=20, total=1_000_000, window_s=3600)  # per client
-    reset_guess_limit = RateLimit(per_key=5, total=1_000_000, window_s=3600)  # failed confirms
+    reset_limit = PersistentRateLimit(
+        store, "reset", per_key=5, window_s=3600, clock=config.clock
+    )  # per address
+    reset_client_limit = PersistentRateLimit(
+        store, "reset_client", per_key=20, window_s=3600, clock=config.clock
+    )  # per client
+    reset_guess_limit = PersistentRateLimit(
+        store, "reset_guess", per_key=5, window_s=3600, clock=config.clock
+    )  # failed confirms
     # ZC-06: each person reports failures at most this often; ZC-10: Zoho Forms sign-ups per
     # client address and in total (abuse cap: the owner rotates the secret if it leaks).
     failure_report_limit = RateLimit(per_key=30, total=20_000, window_s=3600)
     hook_limit = RateLimit(per_key=10, total=200, window_s=3600)
-    hook_secret_limit = RateLimit(per_key=10, total=1_000_000, window_s=3600)  # failures only
+    hook_secret_limit = PersistentRateLimit(
+        store, "hook_secret", per_key=10, window_s=3600, clock=config.clock
+    )  # failures only
     zoho_notify_limit = RateLimit(per_key=60, total=100_000, window_s=60)  # per Zoho channel
     # Round 3 (D-087): OTP requests and guesses, per address and per client (counted on every
     # request, like the reset flow); the CRM's new-company calls, per client address.
-    otp_limit = RateLimit(per_key=5, total=1_000_000, window_s=3600)  # per address
-    otp_client_limit = RateLimit(per_key=20, total=1_000_000, window_s=3600)  # per client
-    otp_guess_limit = RateLimit(per_key=5, total=1_000_000, window_s=3600)  # failed verifies
+    otp_limit = PersistentRateLimit(
+        store, "otp", per_key=5, window_s=3600, clock=config.clock
+    )  # per address
+    otp_client_limit = PersistentRateLimit(
+        store, "otp_client", per_key=20, window_s=3600, clock=config.clock
+    )  # per client
+    otp_guess_limit = PersistentRateLimit(
+        store, "otp_guess", per_key=5, window_s=3600, clock=config.clock
+    )  # failed verifies
     crm_limit = RateLimit(per_key=10, total=200, window_s=3600)
-    minter = config.stt_minter or mint_stt_token
+    attachment_limit = RateLimit(per_key=10, total=2000, window_s=3600)  # screenshot uploads
+    persistent_limits = (
+        login_limit,
+        owner_limit,
+        password_limit,
+        refresh_limit,
+        signup_limit,
+        reset_limit,
+        reset_client_limit,
+        reset_guess_limit,
+        otp_limit,
+        otp_client_limit,
+        otp_guess_limit,
+        hook_secret_limit,
+    )
+    # PERF-04: one pooled outbound client for the cloud app (closed in lifespan exit;
+    # non-lifespan requests use a request-scoped client closed before the response finishes).
+    lifespan_client: httpx2.AsyncClient | None = None
+    req_http_client: contextvars.ContextVar[list[httpx2.AsyncClient] | None] = (
+        contextvars.ContextVar("cloud_req_http_client", default=None)
+    )
+
+    def make_http_client() -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
+            transport=config.llm_transport,
+            timeout=10.0,
+            limits=httpx2.Limits(
+                max_connections=200, max_keepalive_connections=50, keepalive_expiry=120.0
+            ),
+        )
+
+    def get_http_client() -> httpx2.AsyncClient | None:
+        if lifespan_client is not None and not lifespan_client.is_closed:
+            return lifespan_client
+        box = req_http_client.get()
+        if box is None:
+            return None
+        if not box:
+            box.append(make_http_client())
+        return box[0]
+
+    @contextlib.asynccontextmanager
+    async def http_request_scope() -> AsyncIterator[None]:
+        if lifespan_client is not None and not lifespan_client.is_closed:
+            yield
+            return
+        box: list[httpx2.AsyncClient] = []
+        token = req_http_client.set(box)
+        try:
+            yield
+        finally:
+            req_http_client.reset(token)
+            if box:
+                await box[0].aclose()
+
+    async def default_minter(vendor: str, key: str) -> dict[str, Any]:
+        return await mint_stt_token(vendor, key, http_client=get_http_client())
+
+    async def default_tester(provider_id: str, url: str, key: str) -> list[str]:
+        return await list_models(provider_id, url, key, http_client=get_http_client())
+
+    minter = config.stt_minter or default_minter
     learning = LearningStore(store)
-    tester = config.key_tester or list_models
+    tester = config.key_tester or default_tester
     stt_key_env = {"assemblyai": "ASSEMBLYAI_API_KEY", "speechmatics": "SPEECHMATICS_API_KEY"}
     static_root = config.static_dir.resolve() if config.static_dir else None
-    scheduler = Scheduler(store, clock=config.clock, log=config.log)
+    # REL-01: mail and call logs wait in the SQLite outbox; the handlers are filled in below.
+    outbox_handlers: dict[str, Handler] = {}
+    outbox = CloudOutbox(store, outbox_handlers, log=config.log)
+    outbox_inflight: set[asyncio.Task[int]] = set()
+
+    def outbox_kick() -> None:
+        """Sends what is due right now (the 1-minute escalation SLA, R2); the scheduler retries
+        the rest. The task is tracked so shutdown waits for it."""
+
+        async def run() -> int:
+            try:
+                return await outbox.drain(config.clock())
+            except Exception as err:
+                config.log(f"outbox drain failed: {type(err).__name__}")
+                return 0
+
+        task = asyncio.create_task(run())
+        outbox_inflight.add(task)
+        task.add_done_callback(outbox_inflight.discard)
+
+    scheduler = Scheduler(store, clock=config.clock, log=config.log, outbox=outbox)
     coaching = CoachingStore(store)
     intel = IntelligenceStore(store)
     card_tone = CardToneStore(store)
@@ -320,6 +546,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     # ZC-12 (T-083 hub lines 1-4): spend caps are enforced on key and STT-token delivery, and
     # the owner gets one email per company, month and level (80 %, 100 %).
     metering = Metering(store, seed)
+    llm_tasks: set[asyncio.Task[Any]] = set()
 
     async def notify_owner(subject: str, text: str) -> None:
         if config.mailer is None:
@@ -327,13 +554,13 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             return
         key = hashlib.sha256(subject.encode()).hexdigest()[:16]
         for r in store._q("SELECT email FROM users WHERE role = 'owner'"):
-            try:
-                await config.mailer.send(
-                    EmailMessage(to=str(r["email"]), subject=subject, text=text),
-                    idempotency_key=f"spend-{key}",
-                )
-            except Exception as err:  # the alert row is recorded; the console shows the level
-                config.log(f"spend alert email failed: {type(err).__name__}")
+            outbox.enqueue(
+                "platform_mail",
+                idempotency_key=f"spend-{key}-{r['email']}",
+                payload={"to": str(r["email"]), "subject": subject, "text": text, "via": "mailer"},
+                now=config.clock(),
+            )
+        outbox_kick()
 
     def cap_withheld(company_id: str) -> bool:
         return metering.cap_reached(company_id)
@@ -361,6 +588,16 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     scheduler.register("routing_weekly", 7 * DAY_MS, routing_job)
     scheduler.register("key_rotation_purge", 3600 * 1000, purge_keys_job)
     scheduler.register("zoho_csv_weekly", 7 * DAY_MS, csv_export_job)
+
+    async def rate_limits_prune_job(now: int) -> None:
+        PersistentRateLimit.prune_all(store, persistent_limits, now)
+
+    scheduler.register("rate_limits_prune", 3600 * 1000, rate_limits_prune_job)
+
+    async def orphan_attachments_prune_job(now: int) -> None:
+        store.prune_orphan_issue_attachments(now - DAY_MS)
+
+    scheduler.register("orphan_attachments_prune", DAY_MS, orphan_attachments_prune_job)
 
     def _coach_llm_factory(company_id: str) -> LLMAdapter:
         routing = apply_overrides(
@@ -414,7 +651,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         try:
             res = await zoho_exposed["zoho_call"](target, _go)
             return list(res) if isinstance(res, list) else []
-        except Exception:
+        except Exception as err:
+            config.log(f"coach calendar fetch failed: {type(err).__name__}")
             return []
 
     async def _coach_send_email(to_addr: str, subject: str, body_text: str) -> None:
@@ -441,15 +679,57 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     scheduler.register("coach_morning_brief", 3600 * 1000, _coach_morning_brief_job)
     scheduler.register("coach_review_reminders", 3600 * 1000, _coach_review_reminders_job)
 
+    trusted_nets: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = tuple(
+        ipaddress.ip_network(entry.strip(), strict=False)
+        for entry in config.trusted_proxies
+        if entry.strip()
+    )
+
+    def _parse_ip(raw: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+        candidate = raw.strip()
+        if not candidate:
+            return None
+        try:
+            return ipaddress.ip_address(candidate)
+        except ValueError:
+            return None
+
+    def _is_trusted(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        if any(addr in net for net in trusted_nets):
+            return True
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            mapped = addr.ipv4_mapped
+            return any(mapped in net for net in trusted_nets)
+        return False
+
     def ip_of(request: Request) -> str:
-        return request.client.host if request.client else "?"
+        peer = request.client.host if request.client else ""
+        peer_addr = _parse_ip(peer)
+        if peer_addr is None or not _is_trusted(peer_addr):
+            return peer or "?"
+        real_ip = _parse_ip(request.headers.get("x-real-ip", ""))
+        if real_ip is not None:
+            return str(real_ip)
+        for header_val in reversed(request.headers.getlist("x-forwarded-for")):
+            for part in reversed(header_val.split(",")):
+                addr = _parse_ip(part)
+                if addr is not None and not _is_trusted(addr):
+                    return str(addr)
+        return peer or "?"
 
     def ip_key(request: Request) -> str:
         """Rate-limit key: the IPv4 address, or the /64 of an IPv6 address (one home or VM)."""
         ip = ip_of(request)
-        if ":" in ip:
-            return ":".join(ip.split(":")[:4]) + "::/64"
-        return ip
+        addr = _parse_ip(ip)
+        if addr is None:
+            return ip
+        if isinstance(addr, ipaddress.IPv6Address):
+            if addr.ipv4_mapped is not None:
+                return str(addr.ipv4_mapped)
+            plain_v6 = ipaddress.IPv6Address(int(addr))
+            net = ipaddress.IPv6Network(f"{plain_v6}/64", strict=False)
+            return f"{net.network_address}/64"
+        return str(addr)
 
     def fail(status: HTTPStatus, code: str, message: str) -> JSONResponse:
         return JSONResponse({"error": message, "code": code}, status_code=status)
@@ -474,6 +754,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     STATUS = {
         "forbidden": HTTPStatus.FORBIDDEN,
         "not_found": HTTPStatus.NOT_FOUND,
+        "conflict": HTTPStatus.CONFLICT,
         "email_taken": HTTPStatus.CONFLICT,
         "too_large": HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
         "no_seats": HTTPStatus.CONFLICT,
@@ -535,24 +816,98 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         return wrapped
 
     # --- app auth --------------------------------------------------------------------------------
-    def bearer(request: Request) -> Principal | None:
+    def request_origin(request: Request) -> str | None:
+        """The Origin header, else (non-GET only) the origin of the Referer."""
+        origin = request.headers.get("origin")
+        if origin is not None:
+            return origin.rstrip("/")
+        referer = request.headers.get("referer")
+        if referer and request.method != "GET":
+            parts = urlsplit(referer)
+            if parts.scheme and parts.netloc:
+                return f"{parts.scheme}://{parts.netloc}"
+        return None
+
+    def app_origin_ok(request: Request) -> bool:
+        """SEC-03: a cookie-authenticated mutation must come from the web app's own origin."""
+        origin = request_origin(request)
+        if origin is None:
+            return False
+        expected = config.public_origin.rstrip("/") if config.public_origin else own_origin(request)
+        return origin == expected
+
+    def wants_cookie_auth(request: Request) -> bool:
+        return request.headers.get("x-sotto-transport", "").lower() == "cookie"
+
+    def session_token(request: Request) -> tuple[str | None, str]:
+        """The app token of this request and how it came: a Bearer header wins over the cookie."""
         header = request.headers.get("authorization", "")
-        if not header.startswith("Bearer "):
-            return None
-        return store.principal(header[7:].strip(), kind="app")
+        if header.startswith("Bearer "):
+            return header[7:].strip(), "bearer"
+        return request.cookies.get(APP_ACCESS_COOKIE), "cookie"
+
+    def session_of(request: Request) -> tuple[Principal | None, str]:
+        token, via = session_token(request)
+        return (store.principal(token, kind="app") if token else None), via
+
+    def bearer(request: Request) -> Principal | None:
+        return session_of(request)[0]
+
+    def origin_refused() -> JSONResponse:
+        return fail(HTTPStatus.FORBIDDEN, "origin", "request from an untrusted origin")
+
+    def set_app_cookies(response: Response, tokens: dict[str, Any]) -> None:
+        for key, value, path, ttl in (
+            (APP_ACCESS_COOKIE, tokens["token"], APP_ACCESS_PATH, ACCESS_TTL_MS),
+            (APP_REFRESH_COOKIE, tokens["refresh_token"], APP_REFRESH_PATH, REFRESH_TTL_MS),
+        ):
+            response.set_cookie(
+                key,
+                str(value),
+                max_age=ttl // 1000,
+                path=path,
+                httponly=True,
+                secure=config.secure_cookies,
+                samesite="lax",
+            )
+
+    def clear_app_cookies(response: Response) -> None:
+        for key, path in (
+            (APP_ACCESS_COOKIE, APP_ACCESS_PATH),
+            (APP_REFRESH_COOKIE, APP_REFRESH_PATH),
+        ):
+            response.delete_cookie(
+                key,
+                path=path,
+                httponly=True,
+                secure=config.secure_cookies,
+                samesite="lax",
+            )
+
+    def tokens_response(
+        out: dict[str, Any], *, cookie: bool, status_code: int = HTTPStatus.OK
+    ) -> Response:
+        """Bearer clients get the tokens in the body, as before. The web app (cookie transport)
+        gets them only as HttpOnly cookies, never in the body (SEC-03)."""
+        headers = {"Cache-Control": "no-store"}
+        if not cookie:
+            return JSONResponse(out, status_code=status_code, headers=headers)
+        public = {k: v for k, v in out.items() if k not in ("token", "refresh_token")}
+        response = JSONResponse(public, status_code=status_code, headers=headers)
+        set_app_cookies(response, out)
+        return response
 
     def app_route(
         fn: Callable[[Request, Principal], Awaitable[Response]],
     ) -> Callable[[Request], Awaitable[Response]]:
         @handle
         async def wrapped(request: Request) -> Response:
-            who = bearer(request)
+            who, via = session_of(request)
             if who is None:
-                header = request.headers.get("authorization", "")
-                reason = store.ended_reason(
-                    header[7:].strip() if header.startswith("Bearer ") else None
-                )
-                return fail(HTTPStatus.UNAUTHORIZED, reason, "sign in again")
+                token, _ = session_token(request)
+                return fail(HTTPStatus.UNAUTHORIZED, store.ended_reason(token), "sign in again")
+            if via == "cookie" and request.method in MUTATING and not app_origin_ok(request):
+                return origin_refused()
             if who.must_change and request.url.path not in FIRST_PASSWORD_PATHS:
                 return fail(
                     HTTPStatus.FORBIDDEN, "change_password", "choose your own password first"
@@ -570,11 +925,13 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             raise CloudError("signed_out", "sign in again")
         return {**tokens, **store.me(principal)}
 
-    def open_app_session(user: Any, data: dict[str, Any]) -> dict[str, Any]:
+    def open_app_session(
+        user: Any, data: dict[str, Any], *, cookie: bool = False
+    ) -> dict[str, Any]:
         """0.3.0+ apps ask for a refresh-token pair (D-029); 0.2.0 apps, which send nothing,
         still get their one 30-day token so they keep working until they update."""
         device = data.get("device") if isinstance(data.get("device"), dict) else {}
-        if data.get("session") == "pair":
+        if data.get("session") == "pair" or cookie:
             return session_out(store.open_pair(user, device=device or {}))
         return session_out({"token": store.open_session(user, kind="app", device=device or {})})
 
@@ -583,11 +940,18 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if refresh_limit.blocked(ip_key(request)):
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many tries; wait")
         data = await body(request)
-        pair = store.refresh(str(data.get("refresh_token", "")), ip=ip_of(request))
+        token = str(data.get("refresh_token", ""))
+        from_cookie = not token and APP_REFRESH_COOKIE in request.cookies
+        if from_cookie:
+            token = request.cookies[APP_REFRESH_COOKIE]
+        cookie = from_cookie or wants_cookie_auth(request)
+        if cookie and not app_origin_ok(request):
+            return origin_refused()
+        pair = store.refresh(token, ip=ip_of(request))
         if isinstance(pair, str):
             refresh_limit.record(ip_key(request))
             return fail(HTTPStatus.UNAUTHORIZED, pair, "sign in again")
-        return JSONResponse(pair, headers={"Cache-Control": "no-store"})
+        return tokens_response(pair, cookie=cookie)
 
     @handle
     async def migrate(request: Request) -> Response:
@@ -643,8 +1007,6 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         data = await body(request)
         return JSONResponse(store.set_company_defaults(who, data, ip=ip_of(request)))
 
-    pending_resets: set[asyncio.Task[None]] = set()
-
     async def send_reset(user: Any, token: str, origin: str) -> None:
         """The reset email, from the org's mailbox, else the platform's (the existing path)."""
         link = f"{origin}/reset-password#token={token}"  # a fragment: never in server logs
@@ -654,80 +1016,101 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             f"Choose a new password here (the link works once, for 30 minutes):\n{link}\n\n"
             "If it was not you, ignore this email; your password stays the same."
         )
-        try:
-            scope = email_data.active_scope(store, str(user["company_id"]))
-            account = email_data.account(store, scope) if scope else None
-            if account is not None:
-                await (config.smtp_sender or send_mail)(
-                    account,
-                    Outgoing(
-                        to=(str(user["email"]),),
-                        cc=(),
-                        subject=subject,
-                        text=text,
-                        message_id_seed=f"reset-{token[:12]}",
-                    ),
-                )
-            elif config.mailer is not None:
-                await config.mailer.send(
-                    EmailMessage(to=str(user["email"]), subject=subject, text=text),
-                    idempotency_key=f"reset-{token[:12]}",
-                )
-            else:
-                config.log("password reset: no mailbox is set up")
-        except Exception as err:  # the person can ask again; never leak why
-            config.log(f"password reset email failed: {type(err).__name__}")
+        scope = email_data.active_scope(store, str(user["company_id"]))
+        account = email_data.account(store, scope) if scope else None
+        if account is not None:
+            await (config.smtp_sender or send_mail)(
+                account,
+                Outgoing(
+                    to=(str(user["email"]),),
+                    cc=(),
+                    subject=subject,
+                    text=text,
+                    message_id_seed=f"reset-{token[:12]}",
+                ),
+            )
+        elif config.mailer is not None:
+            await config.mailer.send(
+                EmailMessage(to=str(user["email"]), subject=subject, text=text),
+                idempotency_key=f"reset-{token[:12]}",
+            )
+        else:
+            config.log("password reset: no mailbox is set up")
 
-    async def reset_in_background(email: str, ip: str) -> None:
-        found = await asyncio.to_thread(store.reset_request, email, ip=ip)
+    async def deliver_reset(payload: dict[str, Any], _key: str) -> None:
+        """One attempt: look-up, a fresh token, the mail. The token is never stored in the
+        outbox; a retry mints another (the earlier unused one stops working)."""
+        found = await asyncio.to_thread(
+            store.reset_request, str(payload["email"]), ip=str(payload["ip"])
+        )
         if found is not None:
             # The link uses the configured public origin, never the request's Host header.
             await send_reset(found[1], found[0], config.public_origin or "http://localhost:8788")
 
-    # --- Round 3: platform mail (D-087/D-089) ----------------------------------------------------
-    async def send_platform_mail(
-        to_email: str, subject: str, text: str, *, idempotency_key: str
-    ) -> bool:
-        """Sends from the platform mailbox: the DB platform SMTP scope first (the canonical
-        sender, D-089), else the legacy file-based mailer. Returns False when no mailbox is
-        set up; never raises — a missing mailbox must not break a signup."""
-        try:
-            account = email_data.account(store, email_data.PLATFORM)
-            if account is not None:
-                await (config.smtp_sender or send_mail)(
-                    account,
-                    Outgoing(
-                        to=(to_email,),
-                        cc=(),
-                        subject=subject,
-                        text=text,
-                        message_id_seed=idempotency_key[:60],
-                    ),
-                )
-                return True
-            if config.mailer is not None:
-                await config.mailer.send(
-                    EmailMessage(to=to_email, subject=subject, text=text),
-                    idempotency_key=idempotency_key[:60],
-                )
-                return True
-            config.log(f"platform mail (no mailbox): {subject} -> {to_email}")
-            return False
-        except Exception as err:  # the person can ask again; never leak why
-            config.log(f"platform mail failed: {type(err).__name__}")
-            return False
+    outbox_handlers["scoped_mail"] = deliver_reset
 
-    async def send_otp_email(email: str, code: str) -> bool:
-        """The 6-digit sign-in code, from the platform sender. The idempotency key is random:
-        the code itself must never appear in a Message-ID or a mail log."""
-        return await send_platform_mail(
+    # --- Round 3: platform mail (D-087/D-089) ----------------------------------------------------
+    def mailbox_ready() -> bool:
+        return email_data.account(store, email_data.PLATFORM) is not None or (
+            config.mailer is not None
+        )
+
+    async def deliver_platform_mail(payload: dict[str, Any], key: str) -> None:
+        """One attempt, from the platform mailbox: the DB platform SMTP scope first (the
+        canonical sender, D-089), else the legacy file-based mailer. Raises on failure so the
+        outbox retries; "via": "mailer" keeps manager and spend mail on the legacy mailer."""
+        to_email, subject, text = str(payload["to"]), str(payload["subject"]), str(payload["text"])
+        if payload.get("via") == "mailer":
+            if config.mailer is None:
+                raise RuntimeError("no mailbox")
+            await config.mailer.send(
+                EmailMessage(to=to_email, subject=subject, text=text), idempotency_key=key
+            )
+            return
+        account = email_data.account(store, email_data.PLATFORM)
+        if account is not None:
+            await (config.smtp_sender or send_mail)(
+                account,
+                Outgoing(
+                    to=(to_email,), cc=(), subject=subject, text=text, message_id_seed=key[:60]
+                ),
+            )
+        elif config.mailer is not None:
+            await config.mailer.send(
+                EmailMessage(to=to_email, subject=subject, text=text), idempotency_key=key[:60]
+            )
+        else:
+            raise RuntimeError("no mailbox")
+
+    outbox_handlers["platform_mail"] = deliver_platform_mail
+
+    def queue_platform_mail(
+        to_email: str, subject: str, text: str, *, key: str, company_id: str | None = None
+    ) -> None:
+        """Queues one platform mail and sends it now; a missing mailbox never breaks a signup."""
+        if not mailbox_ready():
+            config.log(f"platform mail (no mailbox): {subject}")
+            return
+        outbox.enqueue(
+            "platform_mail",
+            idempotency_key=key,
+            payload={"to": to_email, "subject": subject, "text": text},
+            company_id=company_id,
+            now=config.clock(),
+        )
+        outbox_kick()
+
+    def queue_otp_email(email: str, code: str) -> None:
+        """The 6-digit sign-in code, from the platform sender. The code is in the queued mail
+        until it is sent or given up; it never appears in the key (so not in a Message-ID)."""
+        queue_platform_mail(
             email,
             "Your AGN Sales Shield sign-in code",
             "Your AGN Sales Shield sign-in code is:\n\n"
             f"{code}\n\n"
             "It works once, for 10 minutes. Enter it in the app to sign in.\n\n"
             "If it was not you, ignore this email.",
-            idempotency_key=f"otp-{secrets.token_hex(8)}",
+            key=f"otp-{email}-{config.clock()}",
         )
 
     def welcome_subject(language: str) -> str:
@@ -773,27 +1156,23 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             "— AGN Sales Shield"
         )
 
-    pending_welcome: set[asyncio.Task[Any]] = set()
-
-    async def send_welcome_in_background(
-        email: str, name: str, company: str, *, otp_code: str | None, language: str
+    def welcome_later(
+        email: str,
+        name: str,
+        company: str,
+        *,
+        company_id: str,
+        otp_code: str | None,
+        language: str,
     ) -> None:
-        await send_platform_mail(
+        """Queues the welcome email; a missing mailbox never blocks signup."""
+        queue_platform_mail(
             email,
             welcome_subject(language),
             welcome_text(name, company, otp_code=otp_code, language=language),
-            idempotency_key=f"welcome-{email}",
+            key=f"welcome-{company_id}-{email}",
+            company_id=company_id,
         )
-
-    def welcome_later(
-        email: str, name: str, company: str, *, otp_code: str | None, language: str
-    ) -> None:
-        """Sends the welcome email in the background; a missing mailbox never blocks signup."""
-        task = asyncio.create_task(
-            send_welcome_in_background(email, name, company, otp_code=otp_code, language=language)
-        )
-        pending_welcome.add(task)
-        task.add_done_callback(pending_welcome.discard)
 
     @handle
     async def reset_request(request: Request) -> Response:
@@ -805,9 +1184,13 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         if EMAIL_SHAPE.match(email):
             # Look-up, token and mail all happen in the background, so a known address answers
             # exactly like an unknown one (no timing difference; security review).
-            task = asyncio.create_task(reset_in_background(email, ip_of(request)))
-            pending_resets.add(task)
-            task.add_done_callback(pending_resets.discard)
+            outbox.enqueue(
+                "scoped_mail",
+                idempotency_key=f"reset-{email}-{config.clock()}",
+                payload={"email": email, "ip": ip_of(request)},
+                now=config.clock(),
+            )
+            outbox_kick()
         return JSONResponse(
             {"ok": True, "message": "If that address has an account, we sent a reset link."},
             headers={"Cache-Control": "no-store"},
@@ -844,28 +1227,43 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     async def signup(request: Request) -> Response:
         if not signup_limit.hit(ip_key(request)):
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many sign-ups; wait")
+        cookie = wants_cookie_auth(request)
+        if cookie and not app_origin_ok(request):
+            return origin_refused()
         data = await body(request)
-        store.signup(
-            company=str(data.get("company", "")),
-            name=str(data.get("name", "")),
-            email=str(data.get("email", "")),
-            password=str(data.get("password", "")),
+        company = str(data.get("company", ""))
+        name = str(data.get("name", ""))
+        email = str(data.get("email", ""))
+        password = str(data.get("password", ""))
+        store.prepare_signup(company=company, name=name, email=email, password=password)
+        pw_hash = await asyncio.to_thread(store.hash_new_password, password)
+        signed_up_company, signed_up_user = store.signup(
+            company=company,
+            name=name,
+            email=email,
+            password=password,
+            pw_hash=pw_hash,
             ip=ip_of(request),
             examples=seed.examples,
         )
-        user = store.check_login(str(data.get("email", "")), str(data.get("password", "")))
+        user = store.user_row(signed_up_user)
         if user is None:
             raise CloudError("bad_login", "account created; sign in")
         # Round 3 (D-087): the welcome email, in the background; a missing mailbox never
         # blocks the signup. Self-signup already has a password, so no OTP is mentioned.
         welcome_later(
-            str(data.get("email", "")),
-            str(data.get("name", "")),
-            str(data.get("company", "")),
+            email,
+            name,
+            company,
+            company_id=signed_up_company,
             otp_code=None,
             language="ar" if str(data.get("language", "")) == "ar" else "en",
         )
-        return JSONResponse(open_app_session(user, data), status_code=HTTPStatus.CREATED)
+        return tokens_response(
+            open_app_session(user, data, cookie=cookie),
+            cookie=cookie,
+            status_code=HTTPStatus.CREATED,
+        )
 
     # --- Round 3: the CRM's new-company API + OTP (D-087) ---------------------------------------
     @handle
@@ -907,12 +1305,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
                 email,
                 str(data.get("admin_name", "")),
                 str(data.get("company_name", "")),
+                company_id=company_id,
                 otp_code=code,
                 language=language,
             )
-            task = asyncio.create_task(send_otp_email(email, code))
-            pending_welcome.add(task)
-            task.add_done_callback(pending_welcome.discard)
+            queue_otp_email(email, code)
         return JSONResponse(
             {
                 "company_id": company_id,
@@ -921,9 +1318,6 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             },
             status_code=HTTPStatus.CREATED,
         )
-
-    async def otp_in_background(email: str, code: str) -> None:
-        await send_otp_email(email, code)
 
     @handle
     async def otp_request(request: Request) -> Response:
@@ -945,9 +1339,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             # is the shape that works in both.)
             code = store.request_otp(email, purpose, ip=ip_of(request))
             if code is not None:
-                task = asyncio.create_task(otp_in_background(email, code))
-                pending_resets.add(task)
-                task.add_done_callback(pending_resets.discard)
+                queue_otp_email(email, code)
         return JSONResponse(
             {"ok": True, "message": "If that address has an account, we sent a code."},
             headers={"Cache-Control": "no-store"},
@@ -955,6 +1347,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
 
     @handle
     async def otp_verify(request: Request) -> Response:
+        cookie = wants_cookie_auth(request)
+        if cookie and not app_origin_ok(request):
+            return origin_refused()
         data = await body(request)
         email = str(data.get("email", "")).strip().lower()
         key = ip_key(request) + "|" + email
@@ -971,28 +1366,38 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             if e.code == "otp_invalid":
                 otp_guess_limit.record(key)  # guessing codes costs the client
             raise
-        out = open_app_session(user, data)
+        out = open_app_session(user, data, cookie=cookie)
         out["must_change"] = bool(user["must_change_pw"])
-        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+        return tokens_response(out, cookie=cookie)
 
     @handle
     async def login(request: Request) -> Response:
+        cookie = wants_cookie_auth(request)
+        if cookie and not app_origin_ok(request):
+            return origin_refused()
         data = await body(request)
         email = str(data.get("email", "")).strip().lower()
         keys = (ip_key(request), "email:" + email)
         if any(login_limit.blocked(k) for k in keys):
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many tries; wait 10 min")
-        user = store.check_login(email, str(data.get("password", "")))
+        candidate = store.lookup_login_user(email)
+        user = await asyncio.to_thread(
+            store.verify_login_user, candidate, str(data.get("password", ""))
+        )
         if user is None or user["role"] == "owner":
             for k in keys:
                 login_limit.record(k)
             return fail(HTTPStatus.UNAUTHORIZED, "bad_login", "wrong email or password")
-        return JSONResponse(open_app_session(user, data))
+        return tokens_response(open_app_session(user, data, cookie=cookie), cookie=cookie)
 
     @app_route
     async def logout(request: Request, who: Principal) -> Response:
-        store.close_session(request.headers["authorization"][7:].strip())
-        return JSONResponse({"ok": True})
+        token, _ = session_token(request)
+        if token:
+            store.close_session(token)
+        response = JSONResponse({"ok": True})
+        clear_app_cookies(response)
+        return response
 
     @app_route
     async def me(_request: Request, who: Principal) -> Response:
@@ -1004,7 +1409,13 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many tries; wait 10 min")
         data = await body(request)
         password_limit.record(who.user_id)
-        store.change_password(who, str(data.get("current", "")), str(data.get("new", "")))
+        current = str(data.get("current", ""))
+        new = str(data.get("new", ""))
+        stored_hash = store.stored_password_hash(who.user_id)
+        new_hash = await asyncio.to_thread(
+            store.prepare_password_change, who, current, new, stored_hash
+        )
+        store.apply_password_change(who, new_hash)
         return JSONResponse({"ok": True})
 
     # --- Round 3: client billing + bug reports (D-086/D-090) -------------------------------------
@@ -1041,27 +1452,37 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024
     ATTACHMENT_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 
-    @handle
-    async def attachment_upload(request: Request) -> Response:
-        """A screenshot for an issue/bug report, from a signed-in app user or the owner. The
-        answer is a public, unguessable URL — that is what goes into the GitHub issue."""
-        who = bearer(request)
-        if who is None:
-            cookie = request.cookies.get(OWNER_COOKIE)
-            owner = store.principal(cookie, kind="owner") if cookie else None
-            if owner is None or not owner.is_owner:
-                return fail(HTTPStatus.UNAUTHORIZED, "signed_out", "sign in again")
+    def has_image_magic(content_type: str, head: bytes) -> bool:
+        if content_type == "image/png":
+            return head[:8] == b"\x89PNG\r\n\x1a\n"
+        if content_type == "image/jpeg":
+            return head[:3] == b"\xff\xd8\xff"
+        if content_type == "image/gif":
+            return head[:6] in (b"GIF87a", b"GIF89a")
+        if content_type == "image/webp":
+            return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+        return False
+
+    async def save_issue_attachment(
+        request: Request, user_id: str, *, owner: bool = False
+    ) -> Response:
+        """Validate, store, and return the public URL JSON for one uploaded screenshot."""
         content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
         if content_type not in ATTACHMENT_TYPES:
             raise CloudError("invalid", "send a PNG, JPEG, WebP or GIF image")
-        data = b""
+        if not attachment_limit.hit(user_id):
+            return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many uploads; wait")
+        buf = bytearray()
         async for chunk in request.stream():
-            data += chunk
-            if len(data) > ATTACHMENT_MAX_BYTES:
+            buf += chunk
+            if len(buf) > ATTACHMENT_MAX_BYTES:
                 raise CloudError("too_large", "screenshot is too large (max 5 MB)")
-        if not data:
+        if not buf:
             raise CloudError("invalid", "send an image")
-        token = secrets.token_hex(16)
+        if not has_image_magic(content_type, bytes(buf[:12])):
+            raise CloudError("invalid", "send a valid PNG, JPEG, WebP or GIF image")
+        data = bytes(buf)
+        token = ("o-" if owner else "") + secrets.token_hex(16)
         store.save_issue_attachment(token, content_type, data)
         origin = (config.public_origin or "http://localhost:8788").rstrip("/")
         return JSONResponse(
@@ -1070,11 +1491,26 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         )
 
     @handle
+    async def attachment_upload(request: Request) -> Response:
+        """A screenshot for an issue/bug report, from a signed-in app user or the owner. The
+        answer is a public, unguessable URL — that is what goes into the GitHub issue."""
+        who, via = session_of(request)
+        if who is not None and via == "cookie" and not app_origin_ok(request):
+            return origin_refused()
+        if who is None:
+            cookie = request.cookies.get(OWNER_COOKIE)
+            owner = store.principal(cookie, kind="owner") if cookie else None
+            if owner is None or not owner.is_owner:
+                return fail(HTTPStatus.UNAUTHORIZED, "signed_out", "sign in again")
+            who = owner
+        return await save_issue_attachment(request, who.user_id)
+
+    @handle
     async def attachment_get(request: Request) -> Response:
         """Serves one attachment, no sign-in: the 32-hex token is the whole secret, and there
         is no listing. Image bytes only, immutable."""
         token = request.path_params["token"]
-        if not re.fullmatch(r"[a-f0-9]{32}", token):
+        if not re.fullmatch(r"(o-)?[a-f0-9]{32}", token):
             return PlainTextResponse("not found\n", status_code=404)
         found = store.issue_attachment(token)
         if found is None:
@@ -1083,34 +1519,12 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         return Response(
             content=blob,
             media_type=content_type,
-            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+                "Content-Disposition": "inline",
+            },
         )
-
-    def needed_keys(who: Principal) -> set[str]:
-        """The model keys the company's current routes use. Speech keys never leave the server:
-        devices get short-lived tokens for them instead (security review H1). Feature-gated
-        live/after-call stage keys go only to people whose org/role may use them (D-036, D-140)."""
-        cseed = platform.company_seed(store, seed, who.company)
-        routing = apply_overrides(
-            cseed.routing, cseed.catalog, platform.effective_routes(store, who.company)
-        )
-        stages = ["suggest", "suggest_backup", "context_merge", "context_intake"]
-        if store.feature_state(who, "call_state").state == "available":
-            stages.append("call_state")
-        if any(store.feature_state(who, f).state == "available" for f in AFTER_CALL):
-            stages.append("summary")
-        if store.feature_state(who, "call_review").state == "available":
-            stages.append("quality_judge")
-        names: set[str] = set()
-        for stage in stages:
-            route = routing.stages.get(stage)
-            if route is None:
-                continue
-            if route.provider == "openai_compatible" and route.api_key_env:
-                names.add(route.api_key_env)
-            elif route.provider in MODEL_KEY:
-                names.add(MODEL_KEY[route.provider])
-        return names - set(stt_key_env.values())
 
     @app_route
     async def bundle(_request: Request, who: Principal) -> Response:
@@ -1150,16 +1564,8 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             dna=store.dna_row(who.company) if ai_knowledge_on else None,
             engine_config=store.effective_engine_config(who.company, routing=eff_routing),
             company_addendum=store.effective_company_addenda(who.company),
-            keys=(
-                store.keys_for_call(
-                    who,
-                    needed_keys(who),
-                    ip=ip_of(_request),
-                    platform_withheld=cap_withheld(who.company),
-                )
-                if state["can_call"]
-                else None
-            ),
+            keys={},  # SEC-01: no vendor key ever reaches a device; LLM calls use the proxy
+            llm_proxy=True,
         )
         out["plan"] = state
         out["key_status"] = store.key_status(who)
@@ -1209,8 +1615,10 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
                 raise CloudError("plan_blocked", "this month's AI budget is used up")
             raise CloudError("no_key", f"no {vendor} key is set up; ask AGN support")
         try:
-            return JSONResponse(await minter(vendor, key), headers={"Cache-Control": "no-store"})
-        except httpx.HTTPError as e:
+            token = await minter(vendor, key)
+            store.record_stt_mint(who)
+            return JSONResponse(token, headers={"Cache-Control": "no-store"})
+        except (httpx.HTTPError, httpx2.HTTPError) as e:
             config.log(f"stt token {vendor}: {type(e).__name__}")
             return fail(HTTPStatus.BAD_GATEWAY, "vendor", f"{vendor} refused the key; test it")
 
@@ -1226,30 +1634,254 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             store.start_call(who, str(call_id))
         return JSONResponse({"ok": True, "plan": state})
 
-    pending_obs: set[asyncio.Task[Any]] = set()
+    def parse_llm_request(data: dict[str, Any]) -> dict[str, Any]:
+        stage = data.get("stage")
+        if not isinstance(stage, str) or stage not in LLM_STAGES:
+            raise CloudError("invalid", "unknown stage")
+        system = data.get("system", "")
+        prefix = data.get("cacheable_prefix", "")
+        if not isinstance(system, str) or not isinstance(prefix, str):
+            raise CloudError("invalid", "system and cacheable_prefix must be text")
+        raw_messages = data.get("messages")
+        if (
+            not isinstance(raw_messages, list)
+            or not raw_messages
+            or len(raw_messages) > LLM_MAX_MESSAGES
+        ):
+            raise CloudError("invalid", f"send 1 to {LLM_MAX_MESSAGES} messages")
+        messages: list[Message] = []
+        chars = len(system) + len(prefix)
+        for m in raw_messages:
+            if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+                raise CloudError("invalid", "each message needs a role of user or assistant")
+            content = m.get("content")
+            if not isinstance(content, str):
+                raise CloudError("invalid", "each message needs text content")
+            chars += len(content)
+            messages.append(Message(role=m["role"], content=content))
+        if chars > LLM_MAX_CHARS:
+            raise CloudError("invalid", "the prompt is too long")
+
+        def number(key: str, default: float) -> float:
+            v = data.get(key, default)
+            if isinstance(v, bool) or not isinstance(v, int | float):
+                raise CloudError("invalid", f"{key} must be a number")
+            return float(v)
+
+        max_tokens = min(max(int(number("max_tokens", 300)), 1), LLM_MAX_TOKENS)
+        temperature = min(max(number("temperature", 0.2), 0.0), LLM_MAX_TEMPERATURE)
+        raw_settings = data.get("settings", {})
+        if raw_settings is None:
+            raw_settings = {}
+        if not isinstance(raw_settings, dict) or set(raw_settings) - set(LLM_SETTINGS):
+            raise CloudError("invalid", f"settings may only carry {', '.join(LLM_SETTINGS)}")
+        if len(json.dumps(raw_settings)) > 1000:
+            raise CloudError("invalid", "settings are too large")
+        call_id = data.get("call_id")
+        if call_id is not None and (not isinstance(call_id, str) or not 0 < len(call_id) <= 64):
+            raise CloudError("invalid", "call_id must be text of 1 to 64 characters")
+        return {
+            "stage": stage,
+            "call_id": call_id,
+            "settings": dict(raw_settings),
+            "chars": chars,
+            "request": LLMRequest(
+                system=system,
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                cacheable_prefix=prefix,
+            ),
+        }
+
+    @app_route
+    async def llm_stream(request: Request, who: Principal) -> Response:
+        """SEC-01: every cloud LLM call. All checks run before the vendor is contacted; the vendor
+        key never leaves this process; the server writes the spend ledger itself."""
+        parsed = parse_llm_request(await body(request, max_bytes=LLM_MAX_BODY))
+        stage: str = parsed["stage"]
+        call_id: str | None = parsed["call_id"]
+        if platform.pending_signup(store, who.company):
+            raise CloudError("plan_blocked", "account pending approval")
+        state = plan_state(
+            store.company_row(who.company), store.minutes_used(who.company), int(time.time() * 1000)
+        )
+        if state["status"] == "suspended" or (
+            stage in LLM_MINUTES_STAGES and not state["can_call"]
+        ):
+            raise CloudError("plan_blocked", state["blocked_reason"] or "calls are blocked")
+        if stage == "call_state":
+            store.require_feature(who, "call_state")
+        elif stage == "quality_judge":
+            store.require_feature(who, "call_review")
+        elif stage == "summary":
+            states = [store.feature_state(who, f) for f in LLM_SUMMARY_FEATURES]
+            if not any(st.state == "available" for st in states):
+                raise FeatureUnavailable(LLM_SUMMARY_FEATURES[0], states[0])
+        if stage in LLM_OWN_CALL_STAGES:
+            if call_id is None or call_id.startswith("practice-"):
+                raise CloudError("invalid", "a live stage needs the id of a real call")
+            if not store.call_started_by(who, call_id):
+                raise CloudError("not_found", "no such call")
+        if not llm_stream_limit.hit(who.user_id):
+            raise CloudError("rate_limited", "too many requests; wait a moment")
+
+        cseed = platform.company_seed(store, seed, who.company)
+        try:
+            routing = apply_overrides(
+                cseed.routing, cseed.catalog, platform.effective_routes(store, who.company)
+            )
+        except ValueError:  # a stored route names a provider this company does not have
+            raise CloudError("invalid", f"no server-side model route for {stage}") from None
+        route = routing.stages.get(stage)
+        key_env = route_key_env(route) if route is not None else None
+        if route is None or not route_is_server_safe(route) or key_env is None:
+            raise CloudError("invalid", f"no server-side model route for {stage}")
+        extra_env: dict[str, str] = {}
+        if ENDPOINT_KEY.match(key_env):
+            # D-081/D-084: a custom provider of THIS company; its key is bound to its own host.
+            row = next(
+                (
+                    r
+                    for r in store._q(
+                        "SELECT id, base_url, format, auth_mode FROM custom_providers"
+                        " WHERE company_id = ?",
+                        (who.company,),
+                    )
+                    if endpoint_key_env(str(r["id"])) == key_env
+                ),
+                None,
+            )
+            if row is None or row["format"] != "chat-completions" or row["auth_mode"] != "bearer":
+                raise CloudError("invalid", f"no server-side model route for {stage}")
+            extra_env[f"{key_env}_HOST"] = urlsplit(str(row["base_url"])).hostname or ""
+        withheld = cap_withheld(who.company)
+        found = store.effective_key_source(who, key_env, platform_withheld=withheld)
+        if found is None:
+            if withheld:
+                raise CloudError("plan_blocked", "this month's AI budget is used up")
+            raise CloudError("no_key", "no key is set up for this model; ask AGN support")
+        key, key_source = found
+        try:
+            adapter = make_llm(
+                route,
+                clock=RealClock(),
+                env={key_env: key, **extra_env},
+                http_client=get_http_client(),
+            )
+        except ValueError:
+            raise CloudError("invalid", f"no server-side model route for {stage}") from None
+        req: LLMRequest = parsed["request"]
+        settings = {**route.settings, **parsed["settings"]}
+        req = dataclasses.replace(req, settings=settings)
+
+        def sse(payload: dict[str, Any]) -> str:
+            return f"data: {json.dumps(payload)}\n\n"
+
+        async def events() -> AsyncIterator[str]:
+            usage: LLMUsage | None = None
+            emitted = 0
+            failed = False
+            try:
+                async for chunk in adapter.stream(req):
+                    if chunk.usage is not None:
+                        usage = chunk.usage
+                    if chunk.text:
+                        emitted += len(chunk.text)
+                        yield sse({"text": chunk.text})
+                if usage is not None:
+                    yield sse(
+                        {
+                            "usage": {
+                                "input_tokens": usage.prompt_tokens,
+                                "output_tokens": usage.completion_tokens,
+                            }
+                        }
+                    )
+                yield "data: [DONE]\n\n"
+            except Exception as err:  # the vendor failed; its message may quote the request
+                failed = True
+                config.log(f"llm stream {stage}: {type(err).__name__}")
+                yield sse({"error": "upstream_failed"})
+                yield "data: [DONE]\n\n"
+            finally:
+                settle(usage, emitted, failed)
+
+        def settle(usage: LLMUsage | None, emitted: int, failed: bool) -> None:
+            """Books what the vendor served, also when the client left mid-stream (a character
+            estimate stands in for the vendor's count)."""
+            if usage is not None and (usage.prompt_tokens or usage.completion_tokens):
+                tokens_in, tokens_out = usage.prompt_tokens, usage.completion_tokens
+            elif emitted or not failed:
+                tokens_in = max(1, parsed["chars"] // 4)
+                tokens_out = -(-emitted // 4)
+            else:
+                return  # the vendor served nothing
+            try:
+                metering.record_llm_usage(
+                    who.company,
+                    who.user_id,
+                    stage,
+                    route.provider,
+                    route.model,
+                    key_source,
+                    tokens_in,
+                    tokens_out,
+                    call_id=call_id,
+                )
+            except Exception as err:
+                config.log(f"llm ledger write failed: {type(err).__name__}")
+                return
+            task = asyncio.ensure_future(metering.check(who.company, notify_owner))
+            llm_tasks.add(task)
+            task.add_done_callback(llm_tasks.discard)
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
+    async def deliver_call_log(payload: dict[str, Any], _key: str) -> None:
+        await obs_call_logs.publish_call_log(
+            store,
+            Principal(**payload["who"]),
+            obs_call_logs.CallLogPayload(**payload["log"]),
+            transport=config.github_transport,
+        )
+
+    outbox_handlers["obs_call_log"] = deliver_call_log
 
     def _spawn_call_log(who: Principal, payload: obs_call_logs.CallLogPayload) -> None:
         if not obs_store.call_logs_enabled_for(store, who.company, who.user_id):
             return
         if obs_store.get_logs_repo(store) is None:
             return
-
-        async def _send() -> None:
-            try:
-                await obs_call_logs.publish_call_log(
-                    store, who, payload, transport=config.github_transport
-                )
-            except Exception as err:
-                config.log(f"call log publish failed: {type(err).__name__}")
-
-        task = asyncio.create_task(_send())
-        pending_obs.add(task)
-        task.add_done_callback(pending_obs.discard)
+        outbox.enqueue(
+            "obs_call_log",
+            idempotency_key=f"calllog-{who.company}-{payload.call_id}",
+            payload={
+                "who": {
+                    "user_id": who.user_id,
+                    "company_id": who.company_id,
+                    "role": who.role,
+                    "device_id": who.device_id,
+                    "email": who.email,
+                    "name": who.name,
+                },
+                "log": dataclasses.asdict(payload),
+            },
+            company_id=who.company,
+            now=config.clock(),
+        )
+        outbox_kick()
 
     @app_route
     async def usage(request: Request, who: Principal) -> Response:
         data = await body(request)
-        call_id = store.report_usage(who, data, platform_of(request))
+        call_id, duplicate = store.report_usage(who, data, platform_of(request))
+        if duplicate:
+            return JSONResponse({"ok": True, "id": call_id})
         dur = data.get("duration_s")
         if isinstance(dur, int) and not isinstance(dur, bool) and dur >= 30:
             try:
@@ -1328,7 +1960,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         store.require_feature(who, "local_models_text" if kind == "text" else "local_models_voice")
         base_url = str(data.get("base_url") or "")
         live_opt_in = bool(data.get("live_opt_in") is True)
-        bench = await lm_mod.probe_local_endpoint(base_url, kind)
+        bench = lm_mod.benchmark_from_payload(base_url, kind, data, default_reachable=False)
         saved = lm_mod.save_user_endpoint(
             store,
             who,
@@ -1358,25 +1990,30 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         store.require_feature(who, "local_models_text" if kind == "text" else "local_models_voice")
         base_url = str(data.get("base_url") or "")
         live_opt_in = bool(data.get("live_opt_in") is True)
-        existing = next(
-            (
-                e
-                for e in lm_mod.get_user_endpoints(store, who, who.company, who.user_id)
-                if e["kind"] == kind
-            ),
-            None,
-        )
-        bench = lm_mod.BenchmarkResult(
-            reachable=bool(existing and existing["status"] == "connected"),
-            status_label="Local model: connected ✓"
-            if existing and existing["status"] == "connected"
-            else "Local model: untested",
-            measured_ms=int(existing["measured_ms"])
-            if existing and existing["measured_ms"] is not None
-            else None,
-            meets_r1=bool(existing and existing["meets_r1"]),
-            detail="",
-        )
+        if "reachable" in data:
+            bench = lm_mod.benchmark_from_payload(base_url, kind, data)
+        elif data.get("measured_ms") is not None:
+            raise CloudError("invalid", "reachable is required when measured_ms is provided")
+        else:
+            existing = next(
+                (
+                    e
+                    for e in lm_mod.get_user_endpoints(store, who, who.company, who.user_id)
+                    if e["kind"] == kind
+                ),
+                None,
+            )
+            bench = lm_mod.BenchmarkResult(
+                reachable=bool(existing and existing["status"] == "connected"),
+                status_label="Local model: connected ✓"
+                if existing and existing["status"] == "connected"
+                else "Local model: untested",
+                measured_ms=int(existing["measured_ms"])
+                if existing and existing["measured_ms"] is not None
+                else None,
+                meets_r1=bool(existing and existing["meets_r1"]),
+                detail="",
+            )
         saved = lm_mod.save_user_endpoint(
             store,
             who,
@@ -1529,14 +2166,12 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many questions sent")
         data = await body(request)
         excerpt = str(data.get("transcript_excerpt", ""))
-        item = store.add_escalation(
+        item, is_new = store.add_escalation(
             who, str(data.get("question", "")), excerpt, str(data.get("call_id", ""))
         )
-        if config.mailer is not None and store.last_escalation_new:
+        if config.mailer is not None and is_new:
             email_managers(who, item, str(data.get("question", ""))[:500], excerpt[-2000:])
         return JSONResponse({"id": item}, status_code=HTTPStatus.CREATED)
-
-    pending_mail: set[asyncio.Task[bool]] = set()
 
     def email_managers(who: Principal, item: str, question: str, excerpt: str) -> None:
         """One email per new question to the company's managers, in the background (R2)."""
@@ -1559,12 +2194,19 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             },
         )
         for address in to:
-            msg = EmailMessage(to=address, subject=message.subject, text=message.text)
-            task = asyncio.create_task(
-                send_with_retries(mailer, msg, f"esc-{item}-{address}", log=config.log)
+            outbox.enqueue(
+                "platform_mail",
+                idempotency_key=f"esc-{item}-{address}",
+                payload={
+                    "to": address,
+                    "subject": message.subject,
+                    "text": message.text,
+                    "via": "mailer",
+                },
+                company_id=who.company,
+                now=config.clock(),
             )
-            pending_mail.add(task)
-            task.add_done_callback(pending_mail.discard)
+        outbox_kick()
 
     @app_route
     async def escalations_get(_request: Request, who: Principal) -> Response:
@@ -1611,12 +2253,19 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     @app_route
     async def team_post(request: Request, who: Principal) -> Response:
         data = await body(request)
+        email = str(data.get("email", ""))
+        name = str(data.get("name", ""))
+        role = str(data.get("role", ""))
+        password = store.prepare_invite(who, email, name, role)
+        pw_hash = await asyncio.to_thread(store.hash_new_password, password)
         user_id, password = store.invite(
             who,
-            str(data.get("email", "")),
-            str(data.get("name", "")),
-            str(data.get("role", "")),
+            email,
+            name,
+            role,
             ip=ip_of(request),
+            password=password,
+            pw_hash=pw_hash,
         )
         return JSONResponse(
             {"id": user_id, "temporary_password": password}, status_code=HTTPStatus.CREATED
@@ -1713,7 +2362,10 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         return origin.rstrip("/") == expected
 
     def owner_route(
-        fn: Callable[[Request, Principal], Awaitable[Response]], *, mutating: bool = False
+        fn: Callable[[Request, Principal], Awaitable[Response]],
+        *,
+        mutating: bool = False,
+        expect_json: bool = True,
     ) -> Callable[[Request], Awaitable[Response]]:
         @handle
         async def wrapped(request: Request) -> Response:
@@ -1727,9 +2379,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             if mutating:
                 if not owner_origin_ok(request):
                     return fail(HTTPStatus.FORBIDDEN, "origin", "origin not allowed")
-                if request.method != "DELETE" and not request.headers.get(
-                    "content-type", ""
-                ).startswith("application/json"):
+                if (
+                    expect_json
+                    and request.method != "DELETE"
+                    and not request.headers.get("content-type", "").startswith("application/json")
+                ):
                     return fail(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "json", "send JSON")
             return await fn(request, who)
 
@@ -1746,7 +2400,10 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         keys = (ip_key(request), email)
         if any(owner_limit.blocked(k) for k in keys):
             return fail(HTTPStatus.TOO_MANY_REQUESTS, "rate_limited", "too many tries; wait 10 min")
-        user = store.check_login(email, str(data.get("password", "")))
+        candidate = store.lookup_login_user(email)
+        user = await asyncio.to_thread(
+            store.verify_login_user, candidate, str(data.get("password", ""))
+        )
         if user is None or user["role"] != "owner":
             for k in keys:
                 owner_limit.record(k)
@@ -1940,9 +2597,14 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         store.github_delete(who, ip=ip_of(r))
         return JSONResponse({"ok": True})
 
+    def github_http_client() -> httpx2.AsyncClient | None:
+        return None if config.github_transport is not None else get_http_client()
+
     async def o_github_test(_r: Request, _who: Principal) -> Response:
         return JSONResponse(
-            await github_mod.test_repo(store, transport=config.github_transport),
+            await github_mod.test_repo(
+                store, transport=config.github_transport, http_client=github_http_client()
+            ),
             headers={"Cache-Control": "no-store"},
         )
 
@@ -1956,9 +2618,13 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
                 page_url=str(data.get("page_url", "")),
                 screenshot_url=str(data.get("screenshot_url") or "") or None,
                 transport=config.github_transport,
+                http_client=github_http_client(),
             ),
             status_code=HTTPStatus.CREATED,
         )
+
+    async def o_attachment_upload(r: Request, who: Principal) -> Response:
+        return await save_issue_attachment(r, who.user_id, owner=True)
 
     async def o_crm_secret(r: Request, who: Principal) -> Response:
         """Rotates the CRM's shared secret; the secret is shown once, only its hash is kept."""
@@ -2001,6 +2667,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             page_url=str(report.get("page_url") or ""),
             screenshot_url=shot or None,
             transport=config.github_transport,
+            http_client=github_http_client(),
         )
         store.mark_bug_report_submitted(report["id"], str(created["issue_url"]))
         return JSONResponse(created, headers={"Cache-Control": "no-store"})
@@ -2132,6 +2799,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             "coach.js",
             "setup.html",
             "setup.js",
+            "shared.js",
             "owner.js",
             "platform.js",
             "owner.css",
@@ -2169,9 +2837,16 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             target,
             media_type=mimetypes.guess_type(target.name)[0] or "application/octet-stream",
             headers={
-                "Content-Security-Policy": APP_CSP,
+                "Content-Security-Policy": app_csp,
                 "Cache-Control": "public, max-age=31536000, immutable" if hashed else "no-store",
             },
+        )
+
+    app_csp = APP_CSP
+    if config.csp_connect_extra:
+        extra_src = " ".join(config.csp_connect_extra)
+        app_csp = APP_CSP.replace(
+            f"connect-src {APP_CONNECT_SRC}", f"connect-src {APP_CONNECT_SRC} {extra_src}"
         )
 
     api = "/api/v1"
@@ -2203,6 +2878,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         Route(f"{api}/bundle", bundle),
         Route(f"{api}/stt-token/{{vendor}}", stt_token, methods=["POST"]),
         Route(f"{api}/calls/start", call_start, methods=["POST"]),
+        Route(f"{api}/llm/stream", llm_stream, methods=["POST"]),
         Route(f"{api}/usage", usage, methods=["POST"]),
         Route(f"{api}/obs/call-logs", obs_call_log_post, methods=["POST"]),
         Route(f"{api}/local-models", local_models_get),
@@ -2265,6 +2941,11 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
         Route(
             "/api/owner/github/issues",
             owner_route(o_github_issue, mutating=True),
+            methods=["POST"],
+        ),
+        Route(
+            "/api/owner/issue-attachments",
+            owner_route(o_attachment_upload, mutating=True, expect_json=False),
             methods=["POST"],
         ),
         Route(
@@ -2488,17 +3169,36 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+        nonlocal lifespan_client
+        http_client = make_http_client()
+        lifespan_client = http_client
+        web.state.http_client = http_client
+        out.http_client = http_client
         stop = asyncio.Event()
         task = asyncio.create_task(scheduler.run(stop)) if config.run_scheduler else None
         try:
             yield
         finally:
+            lifespan_client = None
             stop.set()
             if task is not None:
                 await task
+            await asyncio.gather(*outbox_inflight, return_exceptions=True)
+            await http_client.aclose()
 
-    out = Headers(Starlette(routes=routes, lifespan=lifespan))
+    allowed = {o.rstrip("/") for o in config.allowed_origins}
+    if config.public_origin:
+        allowed.add(config.public_origin.rstrip("/"))
+    else:
+        allowed.update(LOCAL_ORIGINS)
+    web = Starlette(routes=routes, lifespan=lifespan)
+    web.state.outbox = outbox
+    web.state.scheduler = scheduler
+    web.state.http_client = None
+    out = Headers(web, frozenset(allowed), http_scope=http_request_scope)
     out.scheduler = scheduler
+    out.outbox = outbox
+    out.http_client = None
     return out
 
 
@@ -2506,9 +3206,19 @@ class Headers:
     """Security headers everywhere; CORS (and preflight) on the app API only."""
 
     scheduler: Scheduler | None = None  # T-081: the server's one runner (tests call tick)
+    outbox: CloudOutbox | None = None  # REL-01: the persistent mail and call-log outbox
+    http_client: httpx2.AsyncClient | None = None  # PERF-04: pooled outbound client
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        allowed_origins: frozenset[str] = frozenset(),
+        *,
+        http_scope: Callable[[], contextlib.AbstractAsyncContextManager[None]] | None = None,
+    ) -> None:
         self.app = app
+        self.allowed_origins = allowed_origins
+        self.http_scope = http_scope
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -2516,13 +3226,30 @@ class Headers:
             return
         path: str = scope["path"]
         cors = path.startswith("/api/v1/")
+        origin = ""
+        for name, value in scope["headers"]:
+            if name == b"origin":
+                origin = value.decode("latin-1").rstrip("/")
+        allowed = origin in self.allowed_origins
+        cors_headers = {"Vary": "Origin"}
+        if allowed:
+            cors_headers.update(
+                {
+                    **CORS_HEADERS,
+                    "Access-Control-Allow-Origin": origin,
+                    "Access-Control-Allow-Credentials": "true",
+                }
+            )
         if cors and scope["method"] == "OPTIONS":
-            response = Response(status_code=204, headers=CORS_HEADERS)
+            if origin and not allowed:
+                response = Response(status_code=403, headers=dict(COMMON_HEADERS))
+            else:
+                response = Response(status_code=204, headers=cors_headers)
             await response(scope, receive, send)
             return
         extra = dict(COMMON_HEADERS)
         if cors:
-            extra.update(CORS_HEADERS)
+            extra.update(cors_headers)
         encoded = [(k.lower().encode(), v.encode()) for k, v in extra.items()]
 
         async def send_with(message: Any) -> None:
@@ -2534,4 +3261,8 @@ class Headers:
                 ]
             await send(message)
 
-        await self.app(scope, receive, send_with)
+        if self.http_scope is not None:
+            async with self.http_scope():
+                await self.app(scope, receive, send_with)
+        else:
+            await self.app(scope, receive, send_with)

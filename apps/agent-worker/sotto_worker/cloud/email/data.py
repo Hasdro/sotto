@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-import weakref
 from pathlib import Path
 from typing import Any
 
@@ -66,27 +65,23 @@ PLACEHOLDERS = ("agent.name", "agent.email", "company.name", "customer.name")
 FORMAT_ID = re.compile(r"^[a-z0-9_-]{1,40}$")
 KINDS = ("follow_up", "meeting_confirmation", "custom")
 DEFAULTS = json.loads((Path(__file__).parent / "defaults.json").read_text(encoding="utf-8"))
-_ready: weakref.WeakSet[CloudStore] = weakref.WeakSet()
+# Round 3 (D-089): when a mailbox was last tested, and whether it worked.
+ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("smtp_accounts", "tested_at", "INTEGER"),
+    ("smtp_accounts", "test_ok", "INTEGER"),
+    ("smtp_user_accounts", "tested_at", "INTEGER"),
+    ("smtp_user_accounts", "test_ok", "INTEGER"),
+)
 
 
 def ensure(store: CloudStore) -> None:
-    if store in _ready:
-        return
-    with store._lock:
-        store._db.executescript(SCHEMA)
-        # Round 3 (D-089): when a mailbox was last tested, and whether it worked.
-        for table in ("smtp_accounts", "smtp_user_accounts"):
-            have = {r["name"] for r in store._db.execute(f"PRAGMA table_info({table})")}
-            for column, kind in (("tested_at", "INTEGER"), ("test_ok", "INTEGER")):
-                if column not in have:
-                    store._db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
-    _ready.add(store)
+    """No-op: schema is created by startup migrations."""
+    _ = store
 
 
 def record_test(store: CloudStore, scope: str, ok: bool) -> None:
     """Remembers a 'Send test email' result, so the sender read model can show it. The scope
     is 'platform', a company id, or 'user:<company_id>:<user_id>'."""
-    ensure(store)
     t = now_ms()
     with store._lock:
         if scope.startswith("user:"):
@@ -162,7 +157,6 @@ def save_account(
     company_id: str | None = None,
     ip: str = "",
 ) -> None:
-    ensure(store)
     if platform and not who.is_owner:
         raise CloudError("forbidden", "only the platform owner can do this")
     if platform:
@@ -218,7 +212,6 @@ def delete_account(
     company_id: str | None = None,
     ip: str = "",
 ) -> None:
-    ensure(store)
     if platform and not who.is_owner:
         raise CloudError("forbidden", "only the platform owner can do this")
     if platform:
@@ -266,7 +259,6 @@ def save_user_account(
     ip: str = "",
 ) -> None:
     """The vendor sets one user's mailbox from the company profile (D-078)."""
-    ensure(store)
     if not owner.is_owner:
         raise CloudError("forbidden", "only the platform owner can do this")
     store.company_row(company_id)
@@ -300,7 +292,6 @@ def save_user_account(
 def delete_user_account(
     store: CloudStore, owner: Principal, company_id: str, user_id: str, *, ip: str = ""
 ) -> None:
-    ensure(store)
     if not owner.is_owner:
         raise CloudError("forbidden", "only the platform owner can do this")
     store.company_row(company_id)
@@ -314,7 +305,6 @@ def delete_user_account(
 
 def user_account(store: CloudStore, company_id: str, user_id: str) -> SmtpAccount | None:
     """Server-side only: the decrypted mailbox for one user."""
-    ensure(store)
     row = _user_row(store, company_id, user_id)
     if row is None:
         return None
@@ -358,7 +348,6 @@ def _row(store: CloudStore, scope: str) -> sqlite3.Row | None:
 
 def status(store: CloudStore, company_id: str | None, user_id: str | None = None) -> dict[str, Any]:
     """What screens may know: host, port and sender of each account; never the login."""
-    ensure(store)
     out: dict[str, Any] = {"platform": _public(_row(store, PLATFORM))}
     if company_id is not None:
         out["org"] = _public(_row(store, company_id))
@@ -379,7 +368,6 @@ def status(store: CloudStore, company_id: str | None, user_id: str | None = None
 def account(store: CloudStore, scope: str) -> SmtpAccount | None:
     """Server-side only: the decrypted account for one scope. A user scope is
     "user:<company_id>:<user_id>"."""
-    ensure(store)
     if scope.startswith("user:"):
         _tag, company_id, user_id = scope.split(":", 2)
         return user_account(store, company_id, user_id)
@@ -403,7 +391,6 @@ def account(store: CloudStore, scope: str) -> SmtpAccount | None:
 
 def active_scope(store: CloudStore, company_id: str, user_id: str | None = None) -> str | None:
     """The mailbox a send uses: the sender's own, then the org's, then the platform's."""
-    ensure(store)
     if user_id is not None and _user_row(store, company_id, user_id) is not None:
         return f"user:{company_id}:{user_id}"
     for scope in (company_id, PLATFORM):
@@ -474,7 +461,6 @@ def clean_format(raw: Any) -> dict[str, str]:
 
 
 def formats(store: CloudStore, company_id: str) -> list[dict[str, str]]:
-    ensure(store)
     rows = store._q("SELECT formats FROM email_formats WHERE company_id = ?", (company_id,))
     if rows:
         return list(json.loads(rows[0]["formats"]))
@@ -484,7 +470,6 @@ def formats(store: CloudStore, company_id: str) -> list[dict[str, str]]:
 def save_formats(
     store: CloudStore, who: Principal, raw: Any, *, ip: str = ""
 ) -> list[dict[str, str]]:
-    ensure(store)
     who.require("admin")
     if not isinstance(raw, list) or not 1 <= len(raw) <= 20:
         raise CloudError("invalid", "send 1 to 20 formats")
@@ -512,7 +497,6 @@ def save_formats(
 # --- sends --------------------------------------------------------------------------------------
 def claim_send(store: CloudStore, who: Principal, idem: str) -> str:
     """'new' (go ahead), 'sent' (already done: do nothing) or 'sending' (in flight)."""
-    ensure(store)
     with store._tx() as db:
         rows = list(
             db.execute(

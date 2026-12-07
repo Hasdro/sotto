@@ -29,7 +29,7 @@ const item = (id: string, text: string, enabled = true) => ({
 });
 const learning = (over: Partial<Learning> = {}): Learning => ({
   active_version: 2,
-  review_before_apply: false,
+  review_before_apply: true,
   items: [item("a", "Keep it short."), item("b", "Name the next step.")],
   versions: [
     {
@@ -238,6 +238,12 @@ describe("instruction editor", () => {
     await wrap(<InstructionsRoute />);
     expect(await screen.findByTestId("instructions-empty")).toBeOnTheScreen();
     expect(screen.queryByTestId("instructions-new")).toBeNull();
+  });
+
+  it("defaults the review switch to on before settings load (SEC-04)", async () => {
+    mockApi.mockImplementation(() => new Promise(() => {}));
+    await wrap(<InstructionsRoute />);
+    expect(screen.getByTestId("review-switch").props.value).toBe(true);
   });
 });
 

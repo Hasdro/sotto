@@ -1,6 +1,7 @@
 import { buildRuntime, type CallBundle, type CompanyDna, renderPrompt } from "@sotto/engine";
 import { CloudError, cloudApi } from "../../lib/cloud";
 import type { Locale } from "../../lib/i18n";
+import { makeProxyFactory } from "../../lib/llmProxy";
 
 export type CompanyDnaFields = CompanyDna;
 
@@ -318,7 +319,7 @@ export async function draftCompanyDna(opts: {
   const template = promptEntry?.body ?? promptEntry?.text;
   if (opts.bundle && template) {
     try {
-      const runtime = await buildRuntime(opts.bundle);
+      const runtime = await buildRuntime(opts.bundle, undefined, undefined, makeProxyFactory());
       const rendered = renderPrompt(template, {
         "company.name": opts.bundle.company.name,
         "bootstrap.source": opts.source,

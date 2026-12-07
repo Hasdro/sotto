@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import ipaddress
+import socket
 from pathlib import Path
 
 import httpx
 import pytest
+from starlette.testclient import TestClient
 
 from sotto_worker.cloud.obs.log import clear_events, recent_events
 from sotto_worker.cloud.owner import local_models as owner_lm
 from sotto_worker.cloud.routing import local_models as lm
 from sotto_worker.cloud.store import CloudError, CloudStore, Principal
 from sotto_worker.server.vault import Vault
+from tests.cloud.conftest import ORIGIN, SignUp
 
 
 def _setup(tmp_path: Path) -> tuple[CloudStore, Principal, str, str]:
@@ -41,18 +45,6 @@ def _setup(tmp_path: Path) -> tuple[CloudStore, Principal, str, str]:
     return store, owner, c1, c2
 
 
-def _stub_transport(
-    status: int = 200, sim_ms: int | None = None, fail: bool = False
-) -> httpx.MockTransport:
-    def handler(_req: httpx.Request) -> httpx.Response:
-        if fail:
-            raise httpx.ConnectError("connection refused")
-        headers = {"x-bench-ms": str(sim_ms)} if sim_ms is not None else {}
-        return httpx.Response(status, json={"data": [{"id": "local-stub"}]}, headers=headers)
-
-    return httpx.MockTransport(handler)
-
-
 @pytest.mark.asyncio
 async def test_local_model_benchmark_fast_slow_optin_and_unreachable(tmp_path: Path) -> None:
     store, owner, c1, _c2 = _setup(tmp_path)
@@ -76,7 +68,7 @@ async def test_local_model_benchmark_fast_slow_optin_and_unreachable(tmp_path: P
 
     # 1. Fast local endpoint (420 ms <= 1500 ms) -> live cards allowed
     fast_bench = await lm.test_local_endpoint(
-        "http://127.0.0.1:11434", "text", transport=_stub_transport(200, sim_ms=420)
+        "http://127.0.0.1:11434", "text", reachable=True, measured_ms=420
     )
     assert fast_bench.reachable is True
     assert fast_bench.status_label == "Local model: connected ✓"
@@ -97,7 +89,7 @@ async def test_local_model_benchmark_fast_slow_optin_and_unreachable(tmp_path: P
 
     # 2. Slow local endpoint (2200 ms > 1500 ms) without opt-in -> slow jobs only
     slow_bench = await lm.test_local_endpoint(
-        "http://127.0.0.1:11434", "text", transport=_stub_transport(200, sim_ms=2200)
+        "http://127.0.0.1:11434", "text", reachable=True, measured_ms=2200
     )
     assert slow_bench.reachable is True
     assert slow_bench.meets_r1 is False
@@ -131,9 +123,7 @@ async def test_local_model_benchmark_fast_slow_optin_and_unreachable(tmp_path: P
     assert dec_opt.exclude_p95_alarm is True
 
     # 4. Unreachable endpoint -> status "Local model: unreachable", falls back to cloud
-    down_bench = await lm.test_local_endpoint(
-        "http://127.0.0.1:11434", "text", transport=_stub_transport(fail=True)
-    )
+    down_bench = await lm.test_local_endpoint("http://127.0.0.1:11434", "text", reachable=False)
     assert down_bench.reachable is False
     assert down_bench.status_label == "Local model: unreachable"
 
@@ -168,7 +158,7 @@ async def test_local_models_tenant_isolation(tmp_path: Path) -> None:
         user_id="b1", company_id=c2, role="admin", device_id="d2", email="b@b", name="B"
     )
     bench = await lm.test_local_endpoint(
-        "http://127.0.0.1:11434", "text", transport=_stub_transport(200, sim_ms=300)
+        "http://127.0.0.1:11434", "text", reachable=True, measured_ms=300
     )
     lm.save_user_endpoint(
         store,
@@ -195,3 +185,212 @@ async def test_local_models_tenant_isolation(tmp_path: Path) -> None:
         lm.delete_user_endpoint(store, admin_a, c2, "b1", "text")
     assert len(lm.get_user_endpoints(store, admin_b, c2, "b1")) == 1
     assert lm.delete_user_endpoint(store, admin_b, c2, "b1", "text") is True
+
+
+def test_validate_local_url_ssrf_and_path_hardening() -> None:
+    assert lm._is_forbidden_ip(ipaddress.ip_address("169.254.169.254")) is True
+    assert lm._is_forbidden_ip(ipaddress.ip_address("fe80::1")) is True
+    assert lm._is_forbidden_ip(ipaddress.ip_address("127.0.0.1")) is False
+    assert lm._is_forbidden_ip(ipaddress.ip_address("10.0.0.5")) is False
+
+    bad_urls = [
+        "http://0177.0.0.1/",
+        "http://0177.1/",
+        "http://0251.0376.0251.0376/",
+        "http://0x7f000001/",
+        "http://0x7f.0.0.1/",
+        "http://2130706433/",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::ffff:169.254.169.254]/v1",
+        "http://[fd00:ec2::254]/latest",
+        "http://[fe80::1]/v1",
+        "http://[0:0:0:0:0:0:0:1]/v1",
+        "http://0.0.0.0:11434",
+        "https://8.8.8.8/v1",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://metadata/latest",
+        "http://127.0.0.1:11434/v1/../admin",
+        "http://127.0.0.1:11434/v1/%2e%2e/admin",
+        "http://127.0.0.1:11434/v1\\admin",
+        "http://user:pass@127.0.0.1:11434/v1",
+        "http://127.0.0.1:11434/v1?x=1",
+        "http://127.0.0.1:11434/v1#frag",
+        "ftp://127.0.0.1:11434",
+        f"http://{'a' * 62}.{'b' * 62}.{'c' * 62}.{'d' * 62}.local:11434",
+        "http://bad_host!.local:11434",
+    ]
+    for bad in bad_urls:
+        with pytest.raises(CloudError):
+            lm.validate_local_url(bad)
+
+    assert lm.validate_local_url("http://127.0.0.1:2019/") == "http://127.0.0.1:2019"
+    assert lm.validate_local_url("http://10.0.0.5:8080") == "http://10.0.0.5:8080"
+    assert lm.validate_local_url("http://localhost:11434/v1") == "http://localhost:11434/v1"
+    assert lm.validate_local_url("http://[::1]:11434/v1") == "http://[::1]:11434/v1"
+    assert lm.validate_local_url("http://mac-studio.local:11434/v1") == (
+        "http://mac-studio.local:11434/v1"
+    )
+
+
+@pytest.mark.asyncio
+async def test_local_models_zero_outbound_network_ssrf_and_telemetry(
+    client: TestClient,
+    sign_up: SignUp,
+    owner: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acct = sign_up(company="SSRF Co", email="admin@ssrf.test")
+    cid = acct["company"]["id"]
+    assert (
+        owner.post(
+            "/api/owner/local-models/company",
+            json={"company_id": cid, "text_enabled": True},
+            headers={"origin": ORIGIN},
+        ).status_code
+        == 200
+    )
+
+    def _forbid_network(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("unexpected outbound network")
+
+    monkeypatch.setattr(httpx, "AsyncClient", _forbid_network)
+    monkeypatch.setattr(socket, "create_connection", _forbid_network)
+    monkeypatch.setattr(socket, "getaddrinfo", _forbid_network)
+
+    # Probe helper itself makes zero network calls
+    direct = await lm.probe_local_endpoint(
+        "http://127.0.0.1:2019", "text", reachable=True, measured_ms=99_999
+    )
+    assert direct.reachable is True
+    assert direct.measured_ms == 60_000
+    assert direct.meets_r1 is False
+
+    # Rejected SSRF URLs must return 400/422 with zero outbound connections
+    for bad_url in (
+        "http://0177.0.0.1/",
+        "http://169.254.169.254/latest/meta-data",
+    ):
+        r_test = client.post(
+            "/api/v1/local-models/test",
+            json={
+                "kind": "text",
+                "base_url": bad_url,
+                "live_opt_in": False,
+                "reachable": True,
+                "measured_ms": 120,
+            },
+            headers=acct["auth"],
+        )
+        assert r_test.status_code in (400, 422)
+
+        r_put = client.put(
+            "/api/v1/local-models",
+            json={
+                "kind": "text",
+                "base_url": bad_url,
+                "live_opt_in": False,
+                "reachable": True,
+                "measured_ms": 120,
+            },
+            headers=acct["auth"],
+        )
+        assert r_put.status_code in (400, 422)
+
+    # Allowed local/LAN URLs must also make zero outbound connections from server
+    for ok_url in ("http://127.0.0.1:2019", "http://10.0.0.5:8080"):
+        r_test = client.post(
+            "/api/v1/local-models/test",
+            json={
+                "kind": "text",
+                "base_url": ok_url,
+                "live_opt_in": False,
+                "reachable": True,
+                "measured_ms": 450,
+                "detail": "client measured",
+            },
+            headers=acct["auth"],
+        )
+        assert r_test.status_code == 200
+        body = r_test.json()
+        assert body["reachable"] is True
+        assert body["measured_ms"] == 450
+        assert body["meets_r1"] is True
+        assert body["detail"] == "client measured"
+
+        r_put = client.put(
+            "/api/v1/local-models",
+            json={
+                "kind": "text",
+                "base_url": ok_url,
+                "live_opt_in": True,
+                "reachable": True,
+                "measured_ms": 2200,
+            },
+            headers=acct["auth"],
+        )
+        assert r_put.status_code == 200
+        ep = r_put.json()["endpoint"]
+        assert ep["status"] == "connected"
+        assert ep["measured_ms"] == 2200
+        assert ep["meets_r1"] is False
+        assert ep["live_opt_in"] is True
+
+    # Clamping bounds: negative -> 0, >60000 -> 60000, invalid -> 400
+    r_neg = client.post(
+        "/api/v1/local-models/test",
+        json={
+            "kind": "text",
+            "base_url": "http://127.0.0.1:2019",
+            "live_opt_in": False,
+            "reachable": True,
+            "measured_ms": -50,
+        },
+        headers=acct["auth"],
+    )
+    assert r_neg.status_code == 200
+    assert r_neg.json()["measured_ms"] == 0
+    assert r_neg.json()["meets_r1"] is True
+
+    r_high = client.put(
+        "/api/v1/local-models",
+        json={
+            "kind": "text",
+            "base_url": "http://127.0.0.1:2019",
+            "live_opt_in": False,
+            "reachable": True,
+            "measured_ms": 999_999,
+        },
+        headers=acct["auth"],
+    )
+    assert r_high.status_code == 200
+    assert r_high.json()["endpoint"]["measured_ms"] == 60_000
+    assert r_high.json()["endpoint"]["meets_r1"] is False
+
+    r_bad_ms = client.post(
+        "/api/v1/local-models/test",
+        json={
+            "kind": "text",
+            "base_url": "http://127.0.0.1:2019",
+            "live_opt_in": False,
+            "reachable": True,
+            "measured_ms": True,
+        },
+        headers=acct["auth"],
+    )
+    assert r_bad_ms.status_code == 400
+
+    # PUT without optional telemetry preserves existing connected status & measured_ms
+    r_keep = client.put(
+        "/api/v1/local-models",
+        json={
+            "kind": "text",
+            "base_url": "http://127.0.0.1:2019",
+            "live_opt_in": True,
+        },
+        headers=acct["auth"],
+    )
+    assert r_keep.status_code == 200
+    kept = r_keep.json()["endpoint"]
+    assert kept["status"] == "connected"
+    assert kept["measured_ms"] == 60_000
+    assert kept["live_opt_in"] is True

@@ -15,6 +15,7 @@ import {
 import { Button, ChatComposer, type ChatMessage, ChatThread, space } from "@sotto/ui";
 import { useMemo, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
+import { makeProxyFactory } from "../../../lib/llmProxy";
 import { useI18n } from "../../../lib/locale";
 import { useCloud } from "../../../lib/useCloud";
 import {
@@ -35,7 +36,9 @@ function useBundleEvaluate(bundle: CallBundle | null): Evaluate {
       Platform.OS === "web" ? undefined : (require("expo/fetch") as { fetch: typeof fetch }).fetch;
     let router: ReturnType<typeof contextIntakeRouter> = null;
     try {
-      router = bundle ? contextIntakeRouter(bundle, fetchFn) : null;
+      router = bundle
+        ? contextIntakeRouter(bundle, fetchFn, undefined, makeProxyFactory({ fetchFn }))
+        : null;
     } catch {
       router = null; // no usable route: the heuristic answers
     }

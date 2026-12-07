@@ -30,35 +30,6 @@ MAX_CLUSTER_CANDIDATES = 500
 MAX_PHRASE_CHARS = 300
 MAX_CLUSTER_SAMPLES = 5
 
-# Defense-in-depth PII scrubbers layered on top of cloud/memory/redact.py.
-_CARD_RE = re.compile(
-    r"(?<!\d)(?:\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{1,7}|\d{4}[\s-]?\d{6}[\s-]?\d{4,5})(?!\d)"
-)
-_SSN_RE = re.compile(r"\b\d{3}[-\s]\d{2}[-\s]\d{4}\b")
-_EMIRATES_ID_RE = re.compile(r"\b784[-\s]?\d{4}[-\s]?\d{7}[-\s]?\d\b")
-_ACCOUNT_ID_RE = re.compile(r"\b(?:[A-Z]{2}\d{2}[A-Z0-9]{10,28}|acct_[A-Za-z0-9]{6,})\b")
-_AR_CURRENCY_TERMS = (
-    r"\u062f\u0631\u0647\u0645|\u062f\u0631\u0627\u0647\u0645"
-    r"|\u0631\u064a\u0627\u0644|\u0631\u064a\u0627\u0644\u0627\u062a"
-    r"|\u062f\u0648\u0644\u0627\u0631|\u062f\u0648\u0644\u0627\u0631\u0627\u062a"
-    r"|\u062f\u064a\u0646\u0627\u0631|\u062f\u0646\u0627\u0646\u064a\u0631"
-    r"|\u062f\.\u0625|\u0631\.\u0633"
-)
-_EXTRA_PRICE_RE = re.compile(
-    rf"(?:\b(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR)(?=\d)|{_AR_CURRENCY_TERMS})\s*\d[\d,]*(?:\.\d+)?[kKmM]?"
-    rf"|\b\d[\d,]*(?:\.\d+)?[kKmM]?\s*(?:USD|AED|EUR|GBP|SAR|QAR|KWD|BHD|OMR|{_AR_CURRENCY_TERMS})(?!\w)",
-    re.IGNORECASE,
-)
-_AR_HONORIFIC_RE = re.compile(
-    r"(?:\u0627\u0644\u0633\u064a\u062f[\u0629\u0647]?"
-    r"|\u0627\u0644[\u0623\u0627]\u0633\u062a\u0627\u0630[\u0629\u0647]?"
-    r"|\u0627\u0644\u0645\u0647\u0646\u062f\u0633[\u0629\u0647]?"
-    r"|\u0627\u0644\u062f\u0643\u062a\u0648\u0631[\u0629\u0647]?"
-    r"|\u0627\u0644\u0634\u064a\u062e"
-    r"|\u0627\u0644\u0639\u0645\u064a\u0644[\u0629\u0647]?"
-    r"|\u0627\u0644\u0632\u0628\u0648\u0646[\u0629\u0647]?)"
-    r"\s+[\u0621-\u064a]+(?:\s+[\u0621-\u064a]+)?"
-)
 _SOURCE_RE = re.compile(r"^[a-z][a-z0-9_.:-]{0,47}$")
 
 INTELLIGENCE_SCHEMA = """
@@ -118,13 +89,7 @@ def scrub_intelligence_text(
     collapsed = " ".join(text.split())
     if not collapsed:
         return ""
-    pre = _EMIRATES_ID_RE.sub("[redacted-id]", collapsed)
-    pre = _CARD_RE.sub("[redacted-card]", pre)
-    pre = _SSN_RE.sub("[redacted-ssn]", pre)
-    pre = _ACCOUNT_ID_RE.sub("[redacted-id]", pre)
-    pre = _EXTRA_PRICE_RE.sub("[redacted-price]", pre)
-    pre = _AR_HONORIFIC_RE.sub("[redacted-name]", pre)
-    cleaned = strip_personal_data(pre, known_names=known_names) or ""
+    cleaned = strip_personal_data(collapsed, known_names=known_names) or ""
     return cleaned[:max_chars].strip()
 
 
@@ -255,8 +220,6 @@ class IntelligenceStore:
 
     def __init__(self, store: CloudStore) -> None:
         self.s = store
-        with self.s._lock:
-            self.s._db.executescript(INTELLIGENCE_SCHEMA)
 
     def _require_org_enabled(self, who: Principal) -> None:
         if not self.s.org_feature_on(who.company, "company_intelligence"):

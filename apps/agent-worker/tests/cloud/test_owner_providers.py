@@ -88,8 +88,10 @@ def test_companies_use_platform_keys_without_seeing_them_in_any_response(
     o.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ}, headers=H)
     o.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": "aai-" + "q" * 20}, headers=H)
     b = tested.get("/api/v1/bundle", headers=s["auth"]).json()
-    # The call itself needs the model key (D-022: the client calls the vendor), and only that.
-    assert b["keys"] == {"GROQ_API_KEY": GROQ}
+    # SEC-01: the model key stays on the server; the app only learns it is set up.
+    assert b["keys"] == {}
+    assert "GROQ_API_KEY" in b["key_status"]
+    assert GROQ not in tested.get("/api/v1/bundle", headers=s["auth"]).text
     assert "key_source" not in b  # D-079: the client never learns whose key it is
     assert "ASSEMBLYAI_API_KEY" in b["key_status"]
     assert tested.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 200
@@ -148,7 +150,8 @@ def test_byo_on_company_key_wins_and_the_vendor_sets_the_route(
     # platform keys), while the owner-configured company route remains active (D-140).
     owner.put(f"/api/owner/companies/{cid}/byo", json={"enabled": False}, headers=H)
     b = owner.get("/api/v1/bundle", headers=s["auth"]).json()
-    assert b["keys"].get("GROQ_API_KEY") == GROQ
+    assert b["keys"] == {}
+    assert "GROQ_API_KEY" in b["key_status"]  # the AGN key applies again
     assert b["overrides"] == []
     assert b["stages"]["suggest"]["vendor"] == "gemini"
     owner.delete(f"/api/owner/companies/{cid}/routes/suggest", headers=H)

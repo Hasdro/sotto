@@ -1,7 +1,6 @@
 // Company profile (round 2, D-078): one page per company, opened in a new tab from Companies.
 // Same origin, same owner sign-in. Plain JS, no build step, strict CSP (no inline code).
 
-const $ = (s, el = document) => el.querySelector(s);
 const DAY = 86400000;
 const id = new URLSearchParams(location.search).get("id");
 let c = null;
@@ -21,18 +20,6 @@ let currentTile = null; // section key open in #tileDialog, or null
 let issueShotUrl = null;
 let githubReady = null; // {configured, repo} from GET /api/owner/github, or null while unknown
 
-function h(tag, attrs = {}, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "class") el.className = v;
-    else el.setAttribute(k, v === true ? "" : String(v));
-  }
-  for (const kid of kids.flat())
-    if (kid !== null && kid !== undefined) el.append(kid instanceof Node ? kid : String(kid));
-  return el;
-}
 const fmtNum = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString());
 const fmtDate = (t) =>
   t
@@ -46,30 +33,12 @@ const fmtWhen = (t) => {
   if (d < DAY) return `${Math.round(d / 3600000)} h ago`;
   return `${Math.round(d / DAY)} days ago`;
 };
-function toast(msg) {
-  const t = $("#toast");
-  t.textContent = msg;
-  t.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (t.hidden = true), 2800);
-}
 
-async function api(path, { method = "GET", body } = {}) {
-  const res = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers: body !== undefined ? { "content-type": "application/json" } : {},
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401) {
-    $("#signedOut").hidden = false;
-    $("#page").hidden = true;
-    throw new Error("signed out");
-  }
-  if (!res.ok) throw new Error(data.error || `request failed (${res.status})`);
-  return data;
-}
+api.onUnauthorized = () => {
+  $("#signedOut").hidden = false;
+  $("#page").hidden = true;
+  return true;
+};
 
 function table(head, rows) {
   if (!rows.length) return h("p", { class: "empty" }, "None yet.");
@@ -364,15 +333,7 @@ $("#issueShot").addEventListener("change", async (e) => {
   if (!file) return;
   $("#issueShotState").textContent = "Uploading…";
   try {
-    const res = await fetch("/api/v1/issue-attachments", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "content-type": file.type },
-      body: file,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `upload failed (${res.status})`);
-    issueShotUrl = data.url;
+    issueShotUrl = await attachIssueShot(file);
     $("#issueShotState").textContent = "Screenshot attached.";
   } catch (err) {
     issueShotUrl = null;
@@ -747,6 +708,23 @@ function smtpForm(actions, prefix) {
   const from = h("input", { id: `${prefix}-smtp-from`, type: "email", autocomplete: "off" });
   const statusLine = h("p", {});
   const msg = h("p", { class: "note", role: "status" });
+  const presetHint = h("p", { class: "note", role: "status" });
+  // RED-06: a typed mailbox address suggests the server; what the admin already typed stays.
+  from.addEventListener("change", async () => {
+    presetHint.textContent = "";
+    if (!from.value.includes("@")) return;
+    try {
+      const r = await api(`/api/owner/smtp/preset?email=${encodeURIComponent(from.value)}`);
+      if (r.found === "none") return;
+      if (!host.value.trim()) {
+        host.value = r.preset.host;
+        port.value = String(r.preset.port);
+      }
+      presetHint.textContent = `Detected: ${r.preset.label}`;
+    } catch {
+      presetHint.textContent = "";
+    }
+  });
   const read = () => ({
     host: host.value,
     port: Number(port.value),
@@ -845,7 +823,7 @@ function smtpForm(actions, prefix) {
           pass,
         ),
         h("div", {}, h("label", { for: `${prefix}-smtp-from-name` }, "From name"), fromName),
-        h("div", {}, h("label", { for: `${prefix}-smtp-from` }, "From address"), from),
+        h("div", {}, h("label", { for: `${prefix}-smtp-from` }, "From address"), from, presetHint),
       ),
       h("div", { class: "row" }, save, test, remove),
       msg,

@@ -47,7 +47,9 @@ import type { StringKey } from "../lib/i18n";
 import { useI18n } from "../lib/locale";
 import {
   fetchLocalModels,
+  type LocalEndpointKind,
   type LocalEndpointRow,
+  type LocalEndpointTelemetry,
   saveLocalEndpoint,
   testLocalEndpoint,
 } from "../lib/localModels";
@@ -452,6 +454,9 @@ function LocalModelsGroup() {
 
 function LocalModelsPanel({ showText, showVoice }: { showText: boolean; showVoice: boolean }) {
   const [endpoints, setEndpoints] = useState<LocalEndpointRow[] | null>(null);
+  const [tested, setTested] = useState<Partial<Record<LocalEndpointKind, LocalEndpointTelemetry>>>(
+    {},
+  );
   useEffect(() => {
     let cancelled = false;
     void fetchLocalModels()
@@ -467,57 +472,70 @@ function LocalModelsPanel({ showText, showVoice }: { showText: boolean; showVoic
   }, []);
 
   if (endpoints === null) return null;
-  const textEp = endpoints.find((e) => e.kind === "text");
-  const sttEp = endpoints.find((e) => e.kind === "stt");
-  const ttsEp = endpoints.find((e) => e.kind === "tts");
+
+  const upsertEndpoint = (row: LocalEndpointRow) => {
+    setEndpoints((prev) => [...(prev ?? []).filter((e) => e.kind !== row.kind), row]);
+  };
+
+  const renderEndpoint = (kind: LocalEndpointKind, fallbackUrl: string) => {
+    const ep = endpoints.find((e) => e.kind === kind);
+    return (
+      <LocalModelsSettings
+        key={kind}
+        initialUrl={ep?.base_url || fallbackUrl}
+        initialOptIn={ep?.live_opt_in ?? false}
+        onTest={async (url) => {
+          try {
+            const res = await testLocalEndpoint(kind, url, ep?.live_opt_in ?? false);
+            setTested((prev) => ({
+              ...prev,
+              [kind]: { reachable: res.reachable, measuredMs: res.measuredMs },
+            }));
+            upsertEndpoint({
+              company_id: ep?.company_id ?? "",
+              user_id: ep?.user_id ?? "",
+              kind,
+              base_url: url.trim().replace(/\/+$/, ""),
+              status: res.reachable ? "connected" : "unreachable",
+              status_label: res.statusLabel,
+              measured_ms: res.measuredMs,
+              meets_r1: res.meetsR1,
+              live_opt_in: ep?.live_opt_in ?? false,
+            });
+            await refreshCloud();
+            return res;
+          } catch {
+            return {
+              reachable: false,
+              measuredMs: null,
+              meetsR1: false,
+              statusLabel: "Local model: unreachable",
+            };
+          }
+        }}
+        onSave={async (cfg) => {
+          try {
+            const { endpoint } = await saveLocalEndpoint(
+              kind,
+              cfg.url,
+              cfg.liveOptIn,
+              tested[kind],
+            );
+            upsertEndpoint(endpoint);
+            await refreshCloud();
+          } catch {
+            // Validation/offline errors are handled without crashing the toggle handler.
+          }
+        }}
+      />
+    );
+  };
 
   return (
     <Group icon="spark" title="Local & offline models" testID="settings-local-models">
-      {showText ? (
-        <LocalModelsSettings
-          initialUrl={textEp?.base_url || "http://127.0.0.1:11434/v1"}
-          initialOptIn={textEp?.live_opt_in ?? false}
-          onTest={async (url) => {
-            const res = await testLocalEndpoint("text", url, textEp?.live_opt_in ?? false);
-            await refreshCloud();
-            return res;
-          }}
-          onSave={async (cfg) => {
-            await saveLocalEndpoint("text", cfg.url, cfg.liveOptIn);
-            await refreshCloud();
-          }}
-        />
-      ) : null}
-      {showVoice ? (
-        <LocalModelsSettings
-          initialUrl={sttEp?.base_url || "http://127.0.0.1:8000"}
-          initialOptIn={sttEp?.live_opt_in ?? false}
-          onTest={async (url) => {
-            const res = await testLocalEndpoint("stt", url, sttEp?.live_opt_in ?? false);
-            await refreshCloud();
-            return res;
-          }}
-          onSave={async (cfg) => {
-            await saveLocalEndpoint("stt", cfg.url, cfg.liveOptIn);
-            await refreshCloud();
-          }}
-        />
-      ) : null}
-      {showVoice ? (
-        <LocalModelsSettings
-          initialUrl={ttsEp?.base_url || "http://127.0.0.1:8001"}
-          initialOptIn={ttsEp?.live_opt_in ?? false}
-          onTest={async (url) => {
-            const res = await testLocalEndpoint("tts", url, ttsEp?.live_opt_in ?? false);
-            await refreshCloud();
-            return res;
-          }}
-          onSave={async (cfg) => {
-            await saveLocalEndpoint("tts", cfg.url, cfg.liveOptIn);
-            await refreshCloud();
-          }}
-        />
-      ) : null}
+      {showText ? renderEndpoint("text", "http://127.0.0.1:11434/v1") : null}
+      {showVoice ? renderEndpoint("stt", "http://127.0.0.1:8000") : null}
+      {showVoice ? renderEndpoint("tts", "http://127.0.0.1:8001") : null}
     </Group>
   );
 }

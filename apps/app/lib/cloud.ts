@@ -10,6 +10,7 @@ import { type CallBundle, type PrimaryFailure, setFailureReporter } from "@sotto
 import { AppState, Platform } from "react-native";
 import type { FeatureMap } from "../features/flags/catalog";
 import { clearDeviceCalls, setDeviceOwner } from "./deviceHistory";
+import { HttpNetworkError, httpFetch, readJson } from "./http";
 import { clearSafetyLog, logEvent } from "./obs";
 import { clearOutbox, flushOutbox, setOutboxOwner } from "./outbox";
 import { clearRecordings } from "./recordings";
@@ -47,15 +48,15 @@ export type CloudState =
 const LEGACY_TOKEN_KEY = "sotto.token";
 /** The refresh-token session (D-029): OS secure storage on desktop and phones. */
 const SESSION_KEY = "sotto.session";
+/** Non-secret web cookie session hint (me + access_expires_at) for offline/boot display (SEC-03). */
+export const WEB_HINT_KEY = "sotto.session_hint";
 const DEVICE_KEY = "sotto.device";
 /** Renew this long before the access token ends, so a request never meets an expired one. */
 const RENEW_EARLY_MS = 60_000;
 /** The feature map is re-read this often and when the app comes to the front (D-036). */
 export const FEATURES_EVERY_MS = 10 * 60_000;
-export const DEFAULT_TIMEOUT_MS = 15_000;
-export const RETRY_DELAYS_MS: readonly number[] = [300, 900];
-const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "PUT", "DELETE", "OPTIONS"]);
-const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
+export { DEFAULT_TIMEOUT_MS, RETRY_DELAYS_MS } from "./http";
+
 let offlineFlag = false;
 const offlineListeners = new Set<() => void>();
 export function isOffline(): boolean {
@@ -70,9 +71,6 @@ export function setOffline(next: boolean): void {
   offlineFlag = next;
   for (const l of offlineListeners) l();
   if (!next) void flushOutbox();
-}
-function sleepMs(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 const FOCUS_MIN_GAP_MS = 60_000;
 
@@ -148,6 +146,7 @@ function desktopSecure(): DesktopSecureStore | null {
   return bridge?.secureStore ?? null;
 }
 async function readSecret(key: string): Promise<string | null> {
+  if (key === SESSION_KEY && isWebCookieSession()) return null;
   const desk = desktopSecure();
   if (!desk) return read(key);
   try {
@@ -158,6 +157,17 @@ async function readSecret(key: string): Promise<string | null> {
 }
 /** True when the value reached lasting secure storage. */
 async function writeSecret(key: string, value: string | null): Promise<boolean> {
+  if (key === SESSION_KEY && isWebCookieSession()) {
+    memory.delete(key);
+    if (value === null) {
+      try {
+        globalThis.localStorage?.removeItem(key);
+      } catch {
+        /* storage blocked */
+      }
+    }
+    return false;
+  }
   const desk = desktopSecure();
   if (!desk) return write(key, value);
   if (value === null) memory.delete(key);
@@ -194,10 +204,38 @@ type Tokens = {
   me?: Me; // the last profile, so an offline start still opens the app
 };
 type PairResponse = {
-  token: string;
+  token?: string;
   refresh_token?: string;
   access_expires_at?: number;
 };
+type WebSessionHint = {
+  me: Me;
+  access_expires_at: number | null;
+};
+let webAccessExpiresAt: number | null = null;
+async function loadWebHint(): Promise<WebSessionHint | null> {
+  if (!isWebCookieSession()) return null;
+  const raw = await read(WEB_HINT_KEY);
+  if (!raw) return null;
+  try {
+    const h = JSON.parse(raw) as Partial<WebSessionHint> | null;
+    if (!h || typeof h !== "object" || !h.me?.user?.id) return null;
+    return {
+      me: h.me,
+      access_expires_at: typeof h.access_expires_at === "number" ? h.access_expires_at : null,
+    };
+  } catch {
+    return null;
+  }
+}
+async function saveWebHint(next: WebSessionHint | null): Promise<void> {
+  webAccessExpiresAt = next?.access_expires_at ?? null;
+  if (!isWebCookieSession()) return;
+  await write(
+    WEB_HINT_KEY,
+    next ? JSON.stringify({ me: next.me, access_expires_at: next.access_expires_at }) : null,
+  );
+}
 async function loadTokens(): Promise<Tokens | null> {
   const raw = await readSecret(SESSION_KEY);
   if (!raw) return null;
@@ -214,7 +252,7 @@ async function saveTokens(next: Tokens | null): Promise<boolean> {
 }
 function tokensFrom(r: PairResponse, me?: Me): Tokens {
   return {
-    access: r.token,
+    access: r.token ?? "",
     refresh: r.refresh_token ?? null,
     access_expires_at: r.access_expires_at ?? null,
     ...(me ? { me } : {}),
@@ -235,6 +273,15 @@ export function devicePlatform(): string {
     return "linux";
   }
   return "web";
+}
+/** True only in a plain browser web session (HttpOnly cookie auth, zero tokens in localStorage). */
+export function isWebCookieSession(): boolean {
+  return (
+    Platform.OS === "web" &&
+    desktopSecure() === null &&
+    secureStore() === null &&
+    devicePlatform() === "web"
+  );
 }
 function deviceLabel(platform: string): string {
   const ua = (globalThis as { navigator?: Nav }).navigator?.userAgent ?? "";
@@ -314,24 +361,31 @@ export async function cloudApi<T>(
   return value;
 }
 
+function transportHeaders(withBearer: boolean): Record<string, string> {
+  const headers: Record<string, string> = { "x-sotto-platform": devicePlatform() };
+  if (isWebCookieSession()) headers["x-sotto-transport"] = "cookie";
+  else if (withBearer && tokens) headers.authorization = `Bearer ${tokens.access}`;
+  return headers;
+}
+
 /** A file from the management server (a call recording), or null if there is none. */
 export async function cloudBlob(path: string, fetcher: typeof fetch = fetch): Promise<Blob | null> {
   if (!path.startsWith("/")) return null;
   const origin = cloudOrigin();
-  await renewIfDue(fetcher);
-  if (!origin || !tokens) return null;
-  const controller = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS) : null;
+  const cookie = isWebCookieSession();
+  if (!origin) return null;
   try {
-    const r = await fetcher(`${origin}${path}`, {
-      headers: { authorization: `Bearer ${tokens.access}`, "x-sotto-platform": devicePlatform() },
-      signal: controller?.signal,
+    await renewIfDue(fetcher);
+    if (!cookie && !tokens) return null;
+    const r = await httpFetch(`${origin}${path}`, {
+      credentials: cookie ? "include" : "omit",
+      headers: transportHeaders(true),
+      idempotent: false,
+      fetcher,
     });
     return r.ok ? await r.blob() : null;
   } catch {
     return null;
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
 
@@ -352,6 +406,12 @@ export type RequestInitOpts = {
   retryDelaysMs?: readonly number[];
 };
 
+/** Auth headers for a direct streaming call to the server (the LLM proxy), renewed when due. */
+export async function authHeaders(fetcher: typeof fetch = fetch): Promise<Record<string, string>> {
+  await renewIfDue(fetcher);
+  return transportHeaders(true);
+}
+
 export async function request<T>(
   path: string,
   init: RequestInitOpts = {},
@@ -361,88 +421,51 @@ export async function request<T>(
   if (!path.startsWith("/")) throw new CloudError(0, "invalid", "relative path must start with /");
   const origin = cloudOrigin();
   if (!origin) throw new CloudError(0, "off", "no Sales Shield server configured");
+  const cookie = isWebCookieSession();
   if (!AUTH_PATHS.has(path)) await renewIfDue(fetcher);
-  const headers: Record<string, string> = { "x-sotto-platform": devicePlatform() };
+  const headers = transportHeaders(!AUTH_PATHS.has(path));
   if (init.body !== undefined) headers["content-type"] = "application/json";
   if (init.raw) headers["content-type"] = init.raw.type || "application/octet-stream";
-  if (tokens && !AUTH_PATHS.has(path)) headers.authorization = `Bearer ${tokens.access}`;
-  const method = (init.method ?? "GET").toUpperCase();
-  const canRetry = init.idempotent ?? IDEMPOTENT_METHODS.has(method);
-  const delays = canRetry ? (init.retryDelaysMs ?? RETRY_DELAYS_MS).slice(0, 2) : [];
-  const timeoutMs = init.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-
-  let response: Response | null = null;
-  let lastTimedOut = false;
-  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
-    const controller = typeof AbortController === "function" ? new AbortController() : null;
-    lastTimedOut = false;
-    const timer =
-      controller && timeoutMs > 0
-        ? setTimeout(() => {
-            lastTimedOut = true;
-            controller.abort();
-          }, timeoutMs)
-        : null;
-    try {
-      response = await fetcher(`${origin}${path}`, {
-        method,
-        headers,
-        body: init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
-        signal: controller?.signal,
-      });
-      if (timer) clearTimeout(timer);
-      if (!response.ok && attempt < delays.length && RETRYABLE_STATUS.has(response.status)) {
-        logEvent("net.cloud", "retry", {
+  let response: Response;
+  try {
+    response = await httpFetch(`${origin}${path}`, {
+      method: init.method,
+      credentials: cookie ? "include" : "omit",
+      headers,
+      body: init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
+      timeoutMs: init.timeoutMs,
+      idempotent: init.idempotent,
+      retryDelaysMs: init.retryDelaysMs,
+      fetcher,
+      onRetry: (info) =>
+        logEvent("net.cloud", info.reason === "status" ? "retry" : "retry_network", {
           level: "warn",
-          status: response.status,
-          attempt: attempt + 1,
-        });
-        await sleepMs(delays[attempt] ?? 0);
-        continue;
-      }
-      break;
-    } catch {
-      if (timer) clearTimeout(timer);
-      if (attempt < delays.length) {
-        logEvent("net.cloud", "retry_network", {
-          level: "warn",
-          timed_out: lastTimedOut,
-          attempt: attempt + 1,
-        });
-        await sleepMs(delays[attempt] ?? 0);
-        continue;
-      }
-      setOffline(true);
-      throw new CloudError(
-        0,
-        lastTimedOut ? "timeout" : "offline",
-        lastTimedOut
-          ? "The request took too long. Check your connection and try again."
-          : "Cannot reach the Sales Shield server. Check your connection.",
-      );
-    }
-  }
-  if (!response) {
+          ...(info.reason === "status" ? { status: info.status } : { timed_out: info.timedOut }),
+          attempt: info.attempt,
+        }),
+    });
+  } catch (err) {
+    const timedOut = err instanceof HttpNetworkError && err.timedOut;
     setOffline(true);
     throw new CloudError(
       0,
-      "offline",
-      "Cannot reach the Sales Shield server. Check your connection.",
+      timedOut ? "timeout" : "offline",
+      timedOut
+        ? "The request took too long. Check your connection and try again."
+        : "Cannot reach the Sales Shield server. Check your connection.",
     );
   }
   setOffline(false);
-  const data = (await response.json().catch(() => ({}))) as {
-    error?: string;
-    code?: string;
-  };
+  const data = await readJson<{ error?: string; code?: string }>(response);
   if (!response.ok) {
     // D-029: only the server saying "this session is over" signs out; a network error or a
     // 5xx never does. An expired access token is renewed once and the request repeated.
     if (response.status === 401 && !AUTH_PATHS.has(path)) {
       const ended: Ended = data.code === "device_removed" ? "device_removed" : "signed_out";
-      const renewed = !retried && tokens?.refresh ? await renew(fetcher) : ended;
+      const canRenew = !retried && (cookie || Boolean(tokens?.refresh));
+      const renewed = canRenew ? await renew(fetcher) : ended;
       if (renewed === "ok") return request<T>(path, init, fetcher, true);
-      if (renewed !== "offline") void signedOut({ wipe: renewed === "device_removed" });
+      if (renewed !== "offline") await signedOut({ wipe: renewed === "device_removed" });
       else {
         setOffline(true);
         throw new CloudError(
@@ -486,28 +509,33 @@ function withRenewLock<T>(fn: () => Promise<T>): Promise<T> {
 
 async function renewNow(fetcher: typeof fetch): Promise<Renewal> {
   const origin = cloudOrigin();
+  const cookie = isWebCookieSession();
   const held = tokens;
-  if (!origin || !held?.refresh) return "signed_out";
-  // Another window of this app may have renewed already (web tabs share storage).
-  const stored = await loadTokens();
-  if (stored?.refresh && stored.refresh !== held.refresh) {
-    tokens = { ...stored, me: stored.me ?? held.me };
-    return "ok";
+  if (!origin || (!cookie && !held?.refresh)) return "signed_out";
+  if (!cookie && held) {
+    // Another window of this app may have renewed already (web tabs share storage).
+    const stored = await loadTokens();
+    if (stored?.refresh && stored.refresh !== held.refresh) {
+      tokens = { ...stored, me: stored.me ?? held.me };
+      return "ok";
+    }
   }
-  const controller = typeof AbortController === "function" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
   let response: Response;
   try {
-    response = await fetcher(`${origin}/api/v1/auth/refresh`, {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      ...transportHeaders(false),
+    };
+    response = await httpFetch(`${origin}/api/v1/auth/refresh`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-sotto-platform": devicePlatform() },
-      body: JSON.stringify({ refresh_token: held.refresh }),
-      signal: controller?.signal,
+      credentials: cookie ? "include" : "omit",
+      headers,
+      body: JSON.stringify(cookie ? {} : { refresh_token: held?.refresh }),
+      timeoutMs: 5000,
+      fetcher,
     });
   } catch {
     return "offline";
-  } finally {
-    if (timer) clearTimeout(timer);
   }
   if (response.status === 401) {
     const body = (await response.json().catch(() => ({}))) as { code?: string };
@@ -515,37 +543,55 @@ async function renewNow(fetcher: typeof fetch): Promise<Renewal> {
   }
   if (!response.ok) return "offline";
   const pair = (await response.json().catch(() => null)) as PairResponse | null;
+  if (cookie) {
+    if (!pair || typeof pair !== "object") return "offline";
+    const expiresAt = typeof pair.access_expires_at === "number" ? pair.access_expires_at : null;
+    webAccessExpiresAt = expiresAt;
+    const hintMe = state.status === "signed_in" ? state.me : (await loadWebHint())?.me;
+    if (hintMe) await saveWebHint({ me: hintMe, access_expires_at: expiresAt });
+    return "ok";
+  }
   if (!pair?.token) return "offline";
-  await saveTokens(tokensFrom(pair, held.me));
+  await saveTokens(tokensFrom(pair, held?.me));
   return "ok";
 }
 
 async function renewIfDue(fetcher: typeof fetch): Promise<void> {
-  const t = tokens;
-  if (!t?.refresh || t.access_expires_at === null) return;
-  if (Date.now() < t.access_expires_at - RENEW_EARLY_MS) return;
+  const cookie = isWebCookieSession();
+  const expiresAt = cookie ? webAccessExpiresAt : tokens?.refresh ? tokens.access_expires_at : null;
+  if (expiresAt === null || expiresAt === undefined) return;
+  if (Date.now() < expiresAt - RENEW_EARLY_MS) return;
   const result = await renew(fetcher);
   if (result === "signed_out" || result === "device_removed") {
     await signedOut({ wipe: result === "device_removed" });
+    throw new CloudError(401, result, "sign in again");
   }
 }
 
+let signingOut: Promise<void> | null = null;
 /** Ends the session here. This device's calls and recordings (kept per account) are deleted only
  * on a manual sign-out or when the device was removed; a revoke, a reused token or 90 days
  * unused keep them for the next sign-in of the same account (D-029 amendment). */
 async function signedOut({ wipe = false, error }: { wipe?: boolean; error?: string } = {}) {
-  reads.clear();
-  if (wipe) {
-    clearDeviceCalls();
-    void clearRecordings();
-    clearOutbox();
-    clearSafetyLog();
-  }
-  setDeviceOwner(null);
-  setOutboxOwner(null, null);
-  await saveTokens(null);
-  await write(LEGACY_TOKEN_KEY, null);
-  set(error ? { status: "signed_out", error } : { status: "signed_out" });
+  if (signingOut) return signingOut;
+  signingOut = (async () => {
+    reads.clear();
+    if (wipe && state.status !== "signed_out") {
+      clearDeviceCalls();
+      void clearRecordings();
+      clearOutbox();
+      clearSafetyLog();
+    }
+    setDeviceOwner(null);
+    setOutboxOwner(null, null);
+    await saveTokens(null);
+    await write(LEGACY_TOKEN_KEY, null);
+    await saveWebHint(null);
+    set(error ? { status: "signed_out", error } : { status: "signed_out" });
+  })().finally(() => {
+    signingOut = null;
+  });
+  return signingOut;
 }
 
 async function loadSession(): Promise<void> {
@@ -560,8 +606,13 @@ async function loadSession(): Promise<void> {
   setOutboxOwner(me.company?.id ?? "none", me.user.id);
   void flushOutbox();
   // A 0.2.0 token stays under its own key until migration saves a pair (D-029).
-  if (tokens?.refresh) await saveTokens({ ...tokens, me });
-  else if (tokens) tokens = { ...tokens, me };
+  if (isWebCookieSession()) {
+    await saveWebHint({ me, access_expires_at: webAccessExpiresAt });
+  } else if (tokens?.refresh) {
+    await saveTokens({ ...tokens, me });
+  } else if (tokens) {
+    tokens = { ...tokens, me };
+  }
   set({ status: "signed_in", me, bundle });
   watchFeatures();
 }
@@ -586,16 +637,30 @@ async function migrateLegacy(): Promise<void> {
 /** Restores a saved session at start-up. */
 export async function startCloud(): Promise<void> {
   if (!cloudOrigin()) return;
-  tokens = await loadTokens();
-  if (!tokens) await migrateLegacy();
-  if (!tokens) return set({ status: "signed_out" });
+  const cookie = isWebCookieSession();
+  let hint: WebSessionHint | null = null;
+  if (cookie) {
+    tokens = null;
+    hint = await loadWebHint();
+    webAccessExpiresAt = hint?.access_expires_at ?? null;
+    await writeSecret(SESSION_KEY, null);
+    await write(LEGACY_TOKEN_KEY, null);
+  } else {
+    tokens = await loadTokens();
+    if (!tokens) await migrateLegacy();
+    if (!tokens) return set({ status: "signed_out" });
+  }
   try {
     await loadSession();
   } catch (err) {
     if (state.status === "signed_out") return; // the server ended the session
-    if (!tokens) return;
+    if (!cookie && !tokens) return;
+    if (err instanceof CloudError && err.status === 401) {
+      await signedOut();
+      return;
+    }
     // Offline or a server error at start: stay signed in with the last profile (D-029).
-    const cached = tokens.me;
+    const cached = cookie ? hint?.me : tokens?.me;
     if (cached) {
       setDeviceOwner(cached.company?.id ?? "none", cached.user.id);
       setOutboxOwner(cached.company?.id ?? "none", cached.user.id);
@@ -745,7 +810,15 @@ async function device() {
 }
 
 async function adopt(response: PairResponse) {
-  if (await saveTokens(tokensFrom(response))) await write(LEGACY_TOKEN_KEY, null);
+  if (isWebCookieSession()) {
+    tokens = null;
+    webAccessExpiresAt =
+      typeof response.access_expires_at === "number" ? response.access_expires_at : null;
+    await writeSecret(SESSION_KEY, null);
+    await write(LEGACY_TOKEN_KEY, null);
+  } else if (await saveTokens(tokensFrom(response))) {
+    await write(LEGACY_TOKEN_KEY, null);
+  }
   await loadSession();
 }
 

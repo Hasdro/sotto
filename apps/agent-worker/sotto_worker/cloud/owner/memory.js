@@ -4,26 +4,17 @@
   const searchEl = document.getElementById("memorySearch");
   let companies = [];
 
-  function el(tag, attrs, text) {
-    const node = document.createElement(tag);
-    if (attrs) {
-      for (const [k, v] of Object.entries(attrs)) {
-        if (k === "class") node.className = v;
-        else node.setAttribute(k, String(v));
-      }
-    }
-    if (text !== undefined) node.textContent = text;
-    return node;
-  }
-
   function renderRules(rules) {
     if (!rules?.length) {
-      return el("p", { class: "ss-muted" }, "No rules yet.");
+      return h("p", { class: "ss-muted" }, "No rules yet.");
     }
-    const ul = el("ul", { class: "memory-rules" });
+    const ul = h("ul", { class: "memory-rules" });
     for (const r of rules) {
-      const li = el("li", { class: r.enabled === false ? "ss-muted" : "" });
-      li.textContent = r.enabled === false ? `${r.text} (disabled)` : r.text;
+      const li = h(
+        "li",
+        { class: r.enabled === false ? "ss-muted" : "" },
+        r.enabled === false ? `${r.text} (disabled)` : r.text,
+      );
       ul.appendChild(li);
     }
     return ul;
@@ -41,25 +32,25 @@
       );
     });
     if (!filtered.length) {
-      listEl.appendChild(el("p", { class: "ss-muted" }, "No matching companies."));
+      listEl.appendChild(h("p", { class: "ss-muted" }, "No matching companies."));
       return;
     }
     for (const c of filtered) {
-      const panel = el("section", { class: "panel", "aria-label": c.name });
+      const panel = h("section", { class: "panel", "aria-label": c.name });
       const mode = c.review_before_apply ? "Review before apply" : "Auto-apply";
       panel.appendChild(
-        el("h2", null, `${c.name} · ${c.plan} · ${mode} · ${c.pending_total} pending`),
+        h("h2", {}, `${c.name} · ${c.plan} · ${mode} · ${c.pending_total} pending`),
       );
-      panel.appendChild(el("h3", null, "Company-wide rules"));
+      panel.appendChild(h("h3", {}, "Company-wide rules"));
       panel.appendChild(renderRules(c.company_rules));
-      panel.appendChild(el("h3", null, "Agents"));
+      panel.appendChild(h("h3", {}, "Agents"));
       if (!c.agents?.length) {
-        panel.appendChild(el("p", { class: "ss-muted" }, "No active agents."));
+        panel.appendChild(h("p", { class: "ss-muted" }, "No active agents."));
       } else {
         for (const a of c.agents) {
-          const box = el("div", { class: "agent-memory" });
+          const box = h("div", { class: "agent-memory" });
           const label = `${a.name} (${a.email}) · ${a.role}${a.pending_count ? ` · ${a.pending_count} pending` : ""}`;
-          box.appendChild(el("strong", null, label));
+          box.appendChild(h("strong", {}, label));
           box.appendChild(renderRules(a.rules));
           panel.appendChild(box);
         }
@@ -68,21 +59,23 @@
     }
   }
 
+  // Keeps the page's own wording: the HTTP status when the server answered, else the plain text.
+  function loadErrorText(err) {
+    return err?.status
+      ? `Could not load style memory (HTTP ${err.status}).`
+      : "Could not load style memory.";
+  }
+
   async function load() {
     try {
-      const res = await fetch("/api/owner/memory", { credentials: "same-origin" });
-      if (!res.ok) {
-        if (statusEl) statusEl.textContent = `Could not load style memory (HTTP ${res.status}).`;
-        return;
-      }
-      const data = await res.json();
+      const data = await api("/api/owner/memory");
       companies = Array.isArray(data.companies) ? data.companies : [];
       if (statusEl) {
         statusEl.textContent = `Showing ${companies.length} ${companies.length === 1 ? "company" : "companies"} (read-only).`;
       }
       render();
-    } catch (_err) {
-      if (statusEl) statusEl.textContent = "Could not load style memory.";
+    } catch (err) {
+      if (statusEl) statusEl.textContent = loadErrorText(err);
     }
   }
 
