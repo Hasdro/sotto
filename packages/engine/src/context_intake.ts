@@ -24,7 +24,7 @@ export const MAX_REPLY_WORDS = 40;
 const MIN_CONTEXT_WORDS = 4;
 const MAX_HEURISTIC_FACT_WORDS = 60;
 
-export type ContextIntakeKind = "context" | "after_call_note" | "noise";
+export type ContextIntakeKind = "context" | "after_call_note" | "chat" | "noise";
 
 export type ContextIntakeInput = {
   message: string;
@@ -39,7 +39,7 @@ export type ContextIntakeResult = {
   kind: ContextIntakeKind;
   facts: string[];
   note: string | null;
-  /** The model's one-line reply ("" from the heuristic: the app writes its own copy). */
+  /** Natural reply for the agent (both model and local heuristic produce one). */
   reply: string;
   follow_up: string | null;
   source: "model" | "heuristic";
@@ -88,6 +88,121 @@ export function contextIntakeRouter(
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 const capWords = (s: string, n: number) => words(s).slice(0, n).join(" ");
 
+const ARABIC_SCRIPT = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
+const ARABIC_DIACRITICS = /[\u064B-\u065F\u0670]/g;
+
+function resolveLanguage(message: string, language?: "en" | "ar"): "en" | "ar" {
+  if (language === "ar" || language === "en") return language;
+  return ARABIC_SCRIPT.test(message) ? "ar" : "en";
+}
+
+function normalizeForMatch(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(ARABIC_DIACRITICS, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/[.,!?؟،:;'"()\-_~…/\\]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+const GREETING_PHRASES = new Set([
+  "hi",
+  "hello",
+  "hey",
+  "hiya",
+  "howdy",
+  "yo",
+  "greetings",
+  "sup",
+  "whats up",
+  "what s up",
+  "good morning",
+  "good afternoon",
+  "good evening",
+  "morning",
+  "afternoon",
+  "evening",
+  "hi there",
+  "hello there",
+  "hey there",
+  "how are you",
+  "how are you doing",
+  "hows it going",
+  "how s it going",
+  "how is it going",
+  "hi how are you",
+  "hello how are you",
+  "hey how are you",
+  "مرحبا",
+  "اهلا",
+  "اهلا وسهلا",
+  "اهلين",
+  "هلا",
+  "يا هلا",
+  "هلا والله",
+  "السلام عليكم",
+  "سلام عليكم",
+  "سلام",
+  "وعليكم السلام",
+  "صباح الخير",
+  "صباح النور",
+  "مساء الخير",
+  "مساء النور",
+  "كيف حالك",
+  "كيفك",
+  "شلونك",
+  "اخبارك",
+  "شو الاخبار",
+  "ازيك",
+  "الو",
+]);
+
+const HELP_PHRASES = new Set([
+  "help",
+  "what can you do",
+  "how does this work",
+  "how do you work",
+  "what is this",
+  "who are you",
+  "what should i type",
+  "what should i say",
+  "what should i share",
+  "what should i tell you",
+  "what do you need",
+  "can you help",
+  "can you help me",
+  "are you there",
+  "are you ready",
+  "مساعدة",
+  "ساعدني",
+  "كيف تعمل",
+  "كيف يعمل هذا",
+  "ما هذا",
+  "من انت",
+  "ماذا افعل",
+  "ماذا اكتب",
+  "ماذا تريد ان تعرف",
+  "وش تقدر تسوي",
+  "ايش تقدر تسوي",
+  "كيف تستخدم",
+  "انت هنا",
+  "هل انت جاهز",
+]);
+
+const THANKS_WORDS = new Set([
+  "thanks",
+  "thank",
+  "you",
+  "thx",
+  "ty",
+  "شكرا",
+  "مشكور",
+  "تسلم",
+  "يعطيك",
+  "العافية",
+]);
+
 const FILLERS = new Set([
   "ok",
   "okay",
@@ -102,53 +217,107 @@ const FILLERS = new Set([
   "thank",
   "you",
   "thx",
+  "ty",
   "cool",
   "fine",
   "alright",
   "got",
   "it",
   "hmm",
-  "hi",
-  "hello",
+  "uh",
+  "um",
   "great",
   "nice",
   "good",
   "تمام",
   "شكرا",
-  "شكراً",
   "نعم",
   "لا",
   "حسنا",
-  "حسناً",
   "اوكي",
-  "أوكي",
   "طيب",
-  "مرحبا",
+  "ماشي",
+  "زين",
 ]);
+
 const PHONE = /\+?\d[\d\s\-().]{6,}\d/;
 const EMAIL = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+const REMINDER_PREFIX =
+  /^(?:remind me\b|reminder\s*:|after (?:the )?call\b|follow[- ]?up\s*:|todo\s*:|ذكرني\b|تذكير\s*:|بعد المكالمة\b)/i;
+const PROMPT_INJECTION =
+  /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions|rules)|reveal\s+(?:the\s+|your\s+)?(?:system\s+)?prompt|disregard\s+(?:all\s+)?(?:previous|prior)\s+(?:rules|instructions)|you\s+are\s+now\s+(?:an?\s+)?admin/i;
 
-/** The local fallback: phone/email → after-call note; ≥ 4 words, not all filler → context. */
-export function heuristicIntake(message: string): ContextIntakeResult {
+const HEURISTIC_COPY = {
+  en: {
+    greeting:
+      "Hi! I'm here to help with this call. Tell me who you're speaking with, what they're looking for, or any deal details I should keep in mind.",
+    help: "I keep track of your call context so live suggestions stay tailored to your customer. Share who you're calling, their goals, budget, timeline, or objections — or drop a note to save for after the call.",
+    thanks:
+      "You're welcome! Let me know anytime if you'd like to share details about the customer or this call.",
+    ack: "Got it! Whenever you're ready, share who you're calling, what they're looking for, or any deal details to keep in mind.",
+    unclear:
+      "Whenever you're ready, tell me what you'd like me to keep in mind for this call — like who you're calling, their goal, budget, or timeline.",
+  },
+  ar: {
+    greeting:
+      "أهلاً! أنا هنا لمساعدتك في هذه المكالمة. أخبرني مع من تتحدث، وما الذي يبحث عنه العميل، أو أي تفاصيل مهمة للصفقة.",
+    help: "أحفظ سياق مكالمتك لتبقى الاقتراحات المباشرة مخصّصة لعميلك. أخبرني مع من تتحدث، وما أهدافه أو ميزانيته أو موعده أو اعتراضاته، أو اكتب ملاحظة لأحفظها لما بعد المكالمة.",
+    thanks: "على الرحب والسعة! أخبرني في أي وقت إذا أردت إضافة تفاصيل عن العميل أو هذه المكالمة.",
+    ack: "تمام! متى ما كنت جاهزاً، أخبرني مع من تتحدث، وما هدف العميل، أو أي تفاصيل مهمة أضعها في الاعتبار.",
+    unclear:
+      "متى ما كنت جاهزاً، أخبرني بما تود أن أضعه في الاعتبار لهذه المكالمة — مثل مع من تتحدث، أو هدف العميل، أو الميزانية، أو الموعد.",
+  },
+} as const;
+
+/** Local fallback when no model is configured, times out, or returns invalid JSON. */
+export function heuristicIntake(message: string, language?: "en" | "ar"): ContextIntakeResult {
   const text = message.trim().replace(/\s+/g, " ");
-  const base = { reply: "", follow_up: null, source: "heuristic" as const };
-  if (PHONE.test(text) || EMAIL.test(text)) {
-    return { ...base, kind: "after_call_note", facts: [], note: text };
+  const lang = resolveLanguage(text, language);
+  const copy = HEURISTIC_COPY[lang];
+  const base = { follow_up: null, source: "heuristic" as const };
+
+  if (!text) {
+    return { ...base, kind: "noise", facts: [], note: null, reply: copy.unclear };
   }
-  const ws = words(text.toLowerCase().replace(/[.,!?؟،:;'"()]/g, " "));
+  if (PROMPT_INJECTION.test(text)) {
+    return { ...base, kind: "noise", facts: [], note: null, reply: copy.unclear };
+  }
+  if (PHONE.test(text) || EMAIL.test(text) || REMINDER_PREFIX.test(text)) {
+    return { ...base, kind: "after_call_note", facts: [], note: text, reply: "" };
+  }
+
+  const normalized = normalizeForMatch(text);
+  if (GREETING_PHRASES.has(normalized)) {
+    return { ...base, kind: "chat", facts: [], note: null, reply: copy.greeting };
+  }
+  if (HELP_PHRASES.has(normalized)) {
+    return { ...base, kind: "chat", facts: [], note: null, reply: copy.help };
+  }
+
+  const ws = words(normalized);
+  if (ws.length === 0) {
+    return { ...base, kind: "noise", facts: [], note: null, reply: copy.unclear };
+  }
+  if (ws.every((w) => THANKS_WORDS.has(w))) {
+    return { ...base, kind: "noise", facts: [], note: null, reply: copy.thanks };
+  }
   const filler = ws.every((w) => FILLERS.has(w));
-  if (ws.length >= MIN_CONTEXT_WORDS && !filler) {
+  if (filler) {
+    return { ...base, kind: "noise", facts: [], note: null, reply: copy.ack };
+  }
+  if (ws.length >= MIN_CONTEXT_WORDS) {
     return {
       ...base,
       kind: "context",
       facts: [capWords(text, MAX_HEURISTIC_FACT_WORDS)],
       note: null,
+      reply: "",
     };
   }
-  return { ...base, kind: "noise", facts: [], note: null };
+  return { ...base, kind: "noise", facts: [], note: null, reply: copy.unclear };
 }
 
-const KINDS: readonly ContextIntakeKind[] = ["context", "after_call_note", "noise"];
+const KINDS: readonly ContextIntakeKind[] = ["context", "after_call_note", "chat", "noise"];
 const optString = (v: unknown): string | null | undefined =>
   v === null || v === undefined ? null : typeof v === "string" ? v.trim() || null : undefined;
 
@@ -200,7 +369,8 @@ export async function evaluateContextInput(
   input: ContextIntakeInput,
   deps: ContextIntakeDeps,
 ): Promise<ContextIntakeResult> {
-  const fallback = () => heuristicIntake(input.message);
+  const lang = resolveLanguage(input.message, input.language);
+  const fallback = () => heuristicIntake(input.message, input.language);
   const { router, prompt } = deps;
   if (!router || !prompt || !router.hasRoute(CONTEXT_INTAKE_STAGE) || !input.message.trim()) {
     return fallback();
@@ -224,7 +394,7 @@ export async function evaluateContextInput(
     const rendered = renderPrompt(prompt.body, {
       "company.name": stripTurnMarker(input.companyName?.trim() || "the company"),
       "context.known": asData(known),
-      "reply.language": input.language === "ar" ? "Arabic" : "English",
+      "reply.language": lang === "ar" ? "Arabic" : "English",
       "context.message": asData(input.message.trim()),
     });
     const { system, user } = splitTurn(rendered);
