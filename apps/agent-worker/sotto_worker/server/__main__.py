@@ -69,6 +69,7 @@ def build(args: argparse.Namespace, env: Mapping[str, str]) -> tuple[ServerConfi
         public_origin=env.get("SOTTO_PUBLIC_ORIGIN") if hosted else None,
         port=args.port,
         speed=args.speed,
+        fake_models=args.fake,
         log=lambda s: print(s, flush=True),
     )
 

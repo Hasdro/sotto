@@ -12,9 +12,10 @@ from sotto_worker.adapters.llm.anthropic import AnthropicLLM, _system_blocks
 from sotto_worker.adapters.llm.fake import FakeLLM
 from sotto_worker.adapters.llm.openai import OpenAILLM
 from sotto_worker.clock import FakeClock
-from sotto_worker.contracts import LLMRequest, Message
+from sotto_worker.contracts import STAGES, LLMRequest, Message
 from sotto_worker.router import StageRoute
-from sotto_worker.runtime import build_demo_runtime
+from sotto_worker.runtime import SEED, build_demo_runtime
+from sotto_worker.server.catalog import Catalog
 
 
 def test_factory_builds_each_provider() -> None:
@@ -312,6 +313,27 @@ def test_runtime_is_fake_without_keys() -> None:
     assert rt.mode == "fake"
     assert rt.router.resolve("suggest", rt.company.routing()).provider == "fake"
     assert any("GROQ_API_KEY" in note for note in rt.notes)
+
+
+def test_forced_fake_runtime_fakes_every_stage_even_with_keys() -> None:
+    """--fake: no stage may reach a provider, whatever keys are set."""
+    keys = Catalog.load(SEED / "models" / "providers.yaml").key_envs
+    rt = build_demo_runtime(FakeClock(), dict.fromkeys(keys, "test-not-real"), force_fake=True)
+    company = rt.company.routing()
+    for stage in STAGES:
+        if stage != "suggest_backup":  # the backup is dropped, not faked
+            assert isinstance(rt.router.adapter_for(stage, company), FakeLLM), stage
+    with pytest.raises(KeyError):
+        rt.router.resolve("suggest_backup", company)
+    assert rt.stt_routes == ()
+
+
+def test_a_missing_card_model_key_fakes_only_the_card_model() -> None:
+    rt = build_demo_runtime(FakeClock(), {"GEMINI_API_KEY": "m"})
+    assert rt.mode == "fake"
+    company = rt.company.routing()
+    assert rt.router.resolve("suggest", company).provider == "fake"
+    assert rt.router.resolve("call_state", company).api_key_env == "GROQ_API_KEY"
 
 
 def test_runtime_is_live_with_a_key_and_drops_a_backup_without_one() -> None:

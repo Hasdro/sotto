@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -431,6 +432,36 @@ def test_managers_add_edit_and_delete_their_own_playbook_answers(make_client: Ma
 
 
 # --- model speed + R1 guard (P6.4) ---------------------------------------------------------
+
+
+def test_fake_mode_never_measures_a_real_model(
+    tmp_path: Path, static_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--fake with a key set: the speed check would call the vendor, so it is refused."""
+    from sotto_worker.server.__main__ import build, parser
+    from sotto_worker.server.benchmark import Bench
+
+    measured: list[str] = []
+
+    async def spy(route: Any, env: Any) -> Bench:
+        measured.append(route.model)
+        return Bench(True, 480, 870, 3)
+
+    monkeypatch.setattr(app_module, "benchmark", spy)
+    args = parser().parse_args(["--fake", "--static", str(static_dir)])
+    env = {
+        "SOTTO_DATA_DIR": str(tmp_path / "d"),
+        "SOTTO_SECRET_KEY": "x" * 40,
+        "GROQ_API_KEY": "gsk-test-not-real",
+    }
+    _config, app = build(args, env)
+    with TestClient(app) as client:
+        r = client.post("/api/stages/suggest/benchmark", headers=JSON)
+        stages = client.get("/api/providers").json()["stages"]
+    assert r.status_code == 400
+    assert "--fake" in r.json()["error"]
+    assert measured == []
+    assert next(s for s in stages if s["id"] == "suggest")["benchmark"] is None
 
 
 def test_measuring_a_stage_records_its_speed_and_the_r1_guard_refuses_slow_models(
