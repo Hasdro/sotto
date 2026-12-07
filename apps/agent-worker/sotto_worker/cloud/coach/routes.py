@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Protocol
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -11,7 +11,11 @@ from starlette.routing import Route
 
 from sotto_worker.adapters.coach.base import TTSAdapter
 from sotto_worker.cloud.coach.api import render_game_plan
-from sotto_worker.cloud.coach.engine import PrepCoachEngine, VoiceReviewEngine
+from sotto_worker.cloud.coach.engine import (
+    PrepCoachEngine,
+    VoiceReviewEngine,
+    validate_review_transcript,
+)
 from sotto_worker.cloud.coach.morning_brief import (
     MeetingsFetcher,
     _local_dt,
@@ -23,6 +27,11 @@ from sotto_worker.contracts import LLMAdapter
 
 Wrap = Callable[..., Callable[[Request], Awaitable[Response]]]
 NO_STORE = {"Cache-Control": "no-store"}
+REVIEW_MAX_BODY = 64 * 1024
+
+
+class _BodyReader(Protocol):
+    def __call__(self, request: Request, *, max_bytes: int = ...) -> Awaitable[dict[str, Any]]: ...
 
 
 def _req_str(data: dict[str, Any], key: str, *, required: bool = False, limit: int = 4000) -> str:
@@ -74,7 +83,7 @@ def make_routes(
     *,
     coach: CoachStore,
     app_route: Wrap,
-    body: Callable[[Request], Awaitable[dict[str, Any]]],
+    body: _BodyReader,
     ip_of: Callable[[Request], str],
     llm_factory: Callable[[str], LLMAdapter],
     tts_factory: Callable[[str], TTSAdapter | None] | None = None,
@@ -264,14 +273,8 @@ def make_routes(
     async def review_complete(request: Request, who: Principal) -> Response:
         _require_review_access(who)
         rid = request.path_params["review_id"]
-        data = await body(request)
-        raw_tr = data.get("transcript")
-        if raw_tr is None:
-            transcript: list[dict[str, str]] = []
-        elif not isinstance(raw_tr, list) or not all(isinstance(x, dict) for x in raw_tr):
-            raise CloudError("invalid", "transcript must be a list of messages")
-        else:
-            transcript = raw_tr
+        data = await body(request, max_bytes=REVIEW_MAX_BODY)
+        transcript = validate_review_transcript(data.get("transcript"))
         remember_raw = data.get("remember_note")
         if remember_raw is not None and not isinstance(remember_raw, str):
             raise CloudError("invalid", "remember_note must be a string")

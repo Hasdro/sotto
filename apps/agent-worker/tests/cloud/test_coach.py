@@ -724,3 +724,77 @@ def test_get_game_plan_for_user_without_coaching_team_table(store: CloudStore) -
     assert coach.get_game_plan_for_user(mgr, "call-adm") is None
     assert coach.get_game_plan_for_user(adm, "call-ag") is not None
     assert coach.get_game_plan_for_user(ag, "call-adm") is None
+
+
+def test_review_complete_validates_transcript_shape_and_bounds(
+    owner: TestClient, sign_up: SignUp
+) -> None:
+    """SEC-12: accept coach-chat {role, content} up to bounds; reject anything else 400."""
+    admin = sign_up("Echo Co", "admin@echo.test")
+    cid = str(admin["company"]["id"])
+    assert (
+        owner.patch(
+            f"/api/owner/companies/{cid}", json={"plan": "team", "seats": 5}, headers=H
+        ).status_code
+        == 200
+    )
+    assert (
+        owner.post(
+            "/api/v1/coach/reviews/enqueue",
+            json={"call_id": "call-sec12", "call_duration_s": 90},
+            headers=admin["auth"],
+        ).status_code
+        == 200
+    )
+    # Rejection cases -> 400 invalid
+    for bad_tr in (
+        "not-a-list",
+        123,
+        {"role": "user", "content": "hi"},
+        ["not-a-dict"],
+        [None],
+        [{"content": "missing role"}],
+        [{"role": 123, "content": "non-str role"}],
+        [{"role": "", "content": "empty role"}],
+        [{"role": "system", "content": "x"}],
+        [{"role": "customer", "content": "old spec shape"}],
+        [{"role": "agent", "content": "old spec shape"}],
+        [{"role": "user"}],
+        [{"role": "user", "content": None}],
+        [{"role": "user", "content": 42}],
+        [{"role": "assistant", "content": ["nested"]}],
+        [{"role": "user", "content": "x" * 4001}],
+        [{"role": "user", "content": "ok"} for _ in range(1001)],
+    ):
+        res = owner.post(
+            "/api/v1/coach/reviews/call-sec12/complete",
+            json={"transcript": bad_tr, "duration_s": 10, "voice": False},
+            headers=admin["auth"],
+        )
+        assert res.status_code == 400, bad_tr if not isinstance(bad_tr, list) else len(bad_tr)
+        assert res.json()["code"] == "invalid"
+
+    # Boundary valid payloads (4000-char content and 1000 items, plus exact app modal shape) -> 200
+    boundary_ok = owner.post(
+        "/api/v1/coach/reviews/call-sec12/complete",
+        json={
+            "transcript": [
+                {"role": "assistant", "content": "How did that call feel?"},
+                {"role": "user", "content": "a" * 4000},
+                *[{"role": "user", "content": "ok"} for _ in range(998)],
+            ],
+            "remember_note": "Ask timeline early.",
+            "duration_s": 45,
+            "voice": False,
+        },
+        headers=admin["auth"],
+    )
+    assert boundary_ok.status_code == 200, boundary_ok.text
+    assert boundary_ok.json()["review"]["status"] == "done"
+    saved = owner.get(
+        f"/api/v1/coach/reviews/{boundary_ok.json()['review']['id']}/transcript",
+        headers=admin["auth"],
+    )
+    assert saved.status_code == 200
+    assert len(saved.json()["transcript"]) == 1000
+    assert len(saved.json()["transcript"][1]["content"]) == 4000
