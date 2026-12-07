@@ -89,8 +89,13 @@ def build_demo_runtime(
     notes: list[str] = []
     primary = config.stages["suggest"]
     if force_fake or not has_credentials(primary, env):
-        fake = StageRoute(provider="fake", model="demo-fake", first_token_ms=primary.first_token_ms)
-        stages = {**config.stages, "suggest": fake}
+        # --fake fakes every stage, so none reaches a provider even with its key set. A missing
+        # card-model key fakes only the cards: the other stages keep the keys set for them.
+        stages = dict(config.stages)
+        for name in config.stages if force_fake else ("suggest",):
+            stages[name] = StageRoute(
+                provider="fake", model="demo-fake", first_token_ms=stages[name].first_token_ms
+            )
         stages.pop("suggest_backup", None)
         config = RoutingConfig(stages=stages)
         mode: Literal["fake", "live"] = "fake"

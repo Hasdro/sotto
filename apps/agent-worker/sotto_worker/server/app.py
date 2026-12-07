@@ -69,6 +69,7 @@ class ServerConfig:
     public_origin: str | None = None  # e.g. https://sotto.example.com (hosted mode)
     port: int = 8787
     speed: float = 1.0
+    fake_models: bool = False  # --fake: no stage may reach a model vendor
     log: Callable[[str], None] = field(default=lambda _line: None)
 
     @property
@@ -324,6 +325,8 @@ def create_app(
         return JSONResponse(providers_payload())
 
     async def measure_stage(request: Request) -> Response:
+        if config.fake_models:  # a made-up speed must not go on record either
+            raise ValueError("--fake is on: restart without it to measure a real model")
         stage = request.path_params["stage"]
         slot = catalog.stages.get(stage)
         if slot is None or slot.kind != "llm":
