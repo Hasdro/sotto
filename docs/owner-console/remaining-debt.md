@@ -7,13 +7,13 @@ Nothing here was fixed by SS-501: each item needs its own task or an owner answe
 round (branch `fix/owner-console-debt`, 7 Dec 2026) fixed the rows whose Status says **fixed**,
 each with its commit; everything else is still open.
 
-## 1. Owner decisions (Q1–Q3, still open)
+## 1. Owner decisions (Q1–Q3, decided D-151)
 
-| Item | Where recorded |
-|---|---|
-| **Q1** — the `team` and `custom` plans are offered but have no Zoho billing path and no price. They stay visible and nothing was invented. | Prompt §3 "Do not decide"; `phase-3-report.md` › Notes (SS-308); `owner/plans.js` comment |
-| **Q2** — a live stage needs a passing benchmark at most **14 days** old. The number is an assumption (two missed weekly routing-job runs). | Prompt §3; `owner/platform.py` `BENCHMARK_MAX_AGE_DAYS`; `phase-1-report.md` › Notes (SS-101) |
-| **Q3** — audit-log IP addresses are masked by default, with a reveal per row. The owner may want the opposite default. | Prompt §3; `phase-2-report.md` › Results (SS-206 row); `owner/audit-view.js` `maskIp` |
+| Item | Where recorded | Status |
+|---|---|---|
+| **Q1** — the `team` and `custom` plans are offered but have no Zoho billing path and no price. They stay visible and nothing was invented. | Prompt §3 "Do not decide"; `phase-3-report.md` › Notes (SS-308); `owner/plans.js` comment | **decided (D-151):** keep listed as owner-assigned / invoice-billed plans; no invented self-serve Zoho price |
+| **Q2** — a live stage needs a passing benchmark at most **14 days** old. The number is an assumption (two missed weekly routing-job runs). | Prompt §3; `owner/platform.py` `BENCHMARK_MAX_AGE_DAYS`; `phase-1-report.md` › Notes (SS-101) | **decided (D-151):** keep **14 days** (`BENCHMARK_MAX_AGE_DAYS = 14`) |
+| **Q3** — audit-log IP addresses are masked by default, with a reveal per row. The owner may want the opposite default. | Prompt §3; `phase-2-report.md` › Results (SS-206 row); `owner/audit-view.js` `maskIp` | **decided (D-151):** keep masked by default with per-row reveal |
 
 ## 2. Checks before deploying (need production data)
 
