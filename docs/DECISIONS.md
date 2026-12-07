@@ -671,10 +671,12 @@ Review backlog, November 2026 (`docs/reviews/backlog-2026-11.md`). D-042…D-058
 ## D-091 — Take-a-tour, client and admin (owner, 19 Nov 2026)
 2026-11-19 · owner (M-003, T-110)
 - **Decision:** the client tour (existing 5-step `Tutorial.tsx` modal) auto-plays on first sign-in while `tutorialDone` is false; Skip and "Don't show this again" stay. Closing without the box hides it for this sign-in only — it plays again next sign-in. ⌘K `act-tutorial` now sets `tutorialRequested: true` (it previously only cleared `tutorialDone` and showed nothing). The admin tour is a separate 5-step overlay in the owner console (plain JS) with its own "do not show again" (`localStorage sotto.adminTourDone`) and a "Take the tour" button. Desktop inherits the client tour (same web build).
+- **Later:** admin tour changed by the owner-console round (ADM SS-103, SS-202, Dec 2026). The "do not show again" box is gone. Skip, Done, × and Escape all set `sotto.adminTourDone`, so the tour plays once per browser profile. It plays only when the console opens without a `#v-*` address, 600 ms after sign-in, and the owner's first view change before then cancels it. "Take the tour" still replays it.
 
 ## D-092 — Company page is tiles opening popups (owner, 19 Nov 2026)
 2026-11-19 · owner (M-003, T-105)
 - **Decision:** the company page shows tiles — Users, Devices (a SEPARATE tile, not inside Users), Integrations (Gallabox + delivery webhook + Email org/per-user SMTP + Zoho fields + platform sender status), Models, Plan, Calls, Audit, Danger zone. Each tile has a status dot + headline number; click opens a `<dialog>` with the existing section body (nodes moved in/out so existing renderers work verbatim). Every section gets an `id` (`#sec-*`). Status uses the owner.css `.pill`/`.status` system only (plus a new `.status.warn` amber); the unused `.ss-badge`/`.ss-dot` system in components.css is not used.
+- **Later:** tiles no longer open a `<dialog>`. Since Slice 2B (`6e51870`) a tile scrolls to its section on the page. The owner-console round (ADM SS-308, Dec 2026) made the tiles and the section links one navigation: both write the `#sec-*` address and mark the active link, and a page opened at a `#sec-*` address scrolls to that section.
 
 ## D-093 — Dropdowns: contained, searchable, labelled (owner, 19 Nov 2026)
 2026-11-19 · owner (M-003, T-105/T-110)
