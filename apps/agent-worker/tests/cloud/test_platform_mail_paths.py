@@ -105,9 +105,15 @@ def outbox(mail: Mail) -> CloudOutbox:
 
 
 def run_job(mail: Mail, name: str, now: int) -> None:
-    """Runs one scheduler job once, at `now`."""
+    """Runs one scheduler job once, at `now`. `Job.run` returns an Awaitable, and asyncio.run
+    takes a coroutine on Python 3.12 and 3.13, so it is awaited inside one (as in 5e4a9c2)."""
     assert mail.app.scheduler is not None
-    asyncio.run(mail.app.scheduler.jobs[name].run(now))
+    job = mail.app.scheduler.jobs[name]
+
+    async def once() -> None:
+        await job.run(now)
+
+    asyncio.run(once())
 
 
 def wait_for(cond: Callable[[], bool]) -> None:
