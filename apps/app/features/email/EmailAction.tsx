@@ -3,11 +3,17 @@
  * zoho-actions stream) renders it with what it knows about the call. Nothing is sent until the
  * agent has seen the server's exact preview and pressed Confirm; a retry reuses the same
  * idempotency key, so the customer never gets the email twice.
+ *
+ * `compact` (post-call wizard, D-155): To as a chip (Change reveals the field), Subject and a
+ * shorter Body; sender, format, CC, customer name and attachments under "More options". The same
+ * Preview → Confirm and send flow, so nothing is sent without that click (R12).
  */
 import {
   Button,
+  Disclosure,
   LtrRun,
   Panel,
+  radius,
   SegmentedControl,
   Stack,
   space,
@@ -52,6 +58,8 @@ export type EmailActionProps = {
   /** An action at the end of the card's title row, e.g. the follow-up's "Draft with AI"
    * (UX-011: inside the card it fills, not floating above it). */
   headerAction?: ReactNode;
+  /** The post-call wizard's tight card (D-155): rarely changed fields under "More options". */
+  compact?: boolean;
 };
 
 type Step =
@@ -79,8 +87,10 @@ function Composer({
   onSent,
   onDraft,
   headerAction,
+  compact = false,
 }: EmailActionProps) {
   const t = useEmailText();
+  const { color } = useTheme();
   const attached = useAttachedFor(callId); // SAFE-001: never another call's contact
   const person = attached.kind === "attached" ? attached.brief.person : null;
   const [senders, setSenders] = useState<Sender[]>([]);
@@ -97,6 +107,7 @@ function Composer({
   const [library, setLibrary] = useState<Attachment[]>([]);
   const [chosenFiles, setChosenFiles] = useState<string[]>(prepared?.attachments ?? []);
   const [step, setStep] = useState<Step>({ kind: "compose" });
+  const [editTo, setEditTo] = useState(false);
 
   useEffect(() => {
     emailSenders()
@@ -171,6 +182,78 @@ function Composer({
       .catch((e) => setStep({ kind: "preview", preview: p, key, error: errorOf(e) }));
   };
 
+  const fromAndFormat = (
+    <>
+      {senders.length > 1 ? (
+        <Labelled label={t("email.from")}>
+          <SegmentedControl
+            options={senders.map((s) => ({ value: s.id, label: s.from_address }))}
+            value={sender}
+            onChange={setSender}
+            accessibilityLabel={t("email.from")}
+            testID="email-sender"
+          />
+        </Labelled>
+      ) : senders[0] ? (
+        <Text variant="label" tone="muted" testID="email-sender">
+          {`${t("email.from")}: ${senders[0].from_name} · ${senders[0].from_address}`}
+        </Text>
+      ) : null}
+      {formats.length > 1 && formats.length <= 4 ? (
+        <Labelled label={t("email.format")}>
+          <SegmentedControl
+            options={formats.map((f) => ({ value: f.id, label: f.name }))}
+            value={format}
+            onChange={setFormat}
+            accessibilityLabel={t("email.format")}
+            testID="email-format"
+          />
+        </Labelled>
+      ) : null}
+    </>
+  );
+  const ccAndName = (
+    <>
+      <TextField
+        label={t("email.cc")}
+        value={cc}
+        onChangeText={setCc}
+        placeholder={t("email.addresses")}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="email-address"
+        testID="email-cc"
+      />
+      <TextField
+        label={t("email.customer")}
+        value={name}
+        onChangeText={setName}
+        testID="email-customer"
+      />
+    </>
+  );
+  const attachments = library.length ? (
+    <Labelled label={t("email.attachments")}>
+      <Stack gap="xs" testID="email-attachments">
+        {library.map((f) => {
+          const on = chosenFiles.includes(f.id);
+          return (
+            <ToggleRow
+              key={f.id}
+              value={on}
+              label={f.name}
+              description={sizeOf(f.size)}
+              onValueChange={() =>
+                setChosenFiles((a) => (on ? a.filter((x) => x !== f.id) : [...a, f.id]))
+              }
+              testID={`email-attach-${f.id}`}
+            />
+          );
+        })}
+      </Stack>
+    </Labelled>
+  ) : null;
+
   return (
     <Panel testID="email-action">
       <Stack gap="md">
@@ -182,58 +265,37 @@ function Composer({
         </View>
         {step.kind === "compose" ? (
           <>
-            {senders.length > 1 ? (
-              <Labelled label={t("email.from")}>
-                <SegmentedControl
-                  options={senders.map((s) => ({ value: s.id, label: s.from_address }))}
-                  value={sender}
-                  onChange={setSender}
-                  accessibilityLabel={t("email.from")}
-                  testID="email-sender"
+            {compact ? null : fromAndFormat}
+            {compact && !editTo && to.trim() ? (
+              <View style={styles.chipRow} testID="email-to-chip">
+                <Text variant="label" weight="medium" tone="muted">
+                  {t("email.to")}
+                </Text>
+                <View style={[styles.chip, { borderColor: color.border }]}>
+                  <LtrRun variant="label" numberOfLines={1}>
+                    {to}
+                  </LtrRun>
+                </View>
+                <Button
+                  variant="ghost"
+                  label={t("email.change")}
+                  onPress={() => setEditTo(true)}
+                  testID="email-to-change"
                 />
-              </Labelled>
-            ) : senders[0] ? (
-              <Text variant="label" tone="muted" testID="email-sender">
-                {`${t("email.from")}: ${senders[0].from_name} · ${senders[0].from_address}`}
-              </Text>
-            ) : null}
-            {formats.length > 1 && formats.length <= 4 ? (
-              <Labelled label={t("email.format")}>
-                <SegmentedControl
-                  options={formats.map((f) => ({ value: f.id, label: f.name }))}
-                  value={format}
-                  onChange={setFormat}
-                  accessibilityLabel={t("email.format")}
-                  testID="email-format"
-                />
-              </Labelled>
-            ) : null}
-            <TextField
-              label={t("email.to")}
-              value={to}
-              onChangeText={setTo}
-              placeholder={t("email.addresses")}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="email-address"
-              testID="email-to"
-            />
-            <TextField
-              label={t("email.cc")}
-              value={cc}
-              onChangeText={setCc}
-              placeholder={t("email.addresses")}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="email-address"
-              testID="email-cc"
-            />
-            <TextField
-              label={t("email.customer")}
-              value={name}
-              onChangeText={setName}
-              testID="email-customer"
-            />
+              </View>
+            ) : (
+              <TextField
+                label={t("email.to")}
+                value={to}
+                onChangeText={setTo}
+                placeholder={t("email.addresses")}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                testID="email-to"
+              />
+            )}
+            {compact ? null : ccAndName}
             <TextField
               label={t("email.subject")}
               value={subject}
@@ -245,29 +307,22 @@ function Composer({
               value={body}
               onChangeText={edit(setBody, true)}
               multiline
-              height={160}
+              height={compact ? 120 : 160}
               testID="email-body"
             />
-            {library.length ? (
-              <Labelled label={t("email.attachments")}>
-                <Stack gap="xs" testID="email-attachments">
-                  {library.map((f) => {
-                    const on = chosenFiles.includes(f.id);
-                    return (
-                      <ToggleRow
-                        key={f.id}
-                        value={on}
-                        label={f.name}
-                        description={sizeOf(f.size)}
-                        onValueChange={() =>
-                          setChosenFiles((a) => (on ? a.filter((x) => x !== f.id) : [...a, f.id]))
-                        }
-                        testID={`email-attach-${f.id}`}
-                      />
-                    );
-                  })}
+            {compact ? null : attachments}
+            {compact ? (
+              <Disclosure
+                title={t("email.more")}
+                summary={t("email.moreSummary")}
+                testID="email-more"
+              >
+                <Stack gap="md">
+                  {fromAndFormat}
+                  {ccAndName}
+                  {attachments}
                 </Stack>
-              </Labelled>
+              </Disclosure>
             ) : null}
             <Stack direction="row" gap="sm" wrap>
               <Button
@@ -463,4 +518,13 @@ const styles = StyleSheet.create({
   mailLabel: { width: 64 },
   mailValue: { flex: 1, minWidth: 0 },
   mailBody: { paddingTop: space.sm },
+  chipRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm },
+  chip: {
+    flexShrink: 1,
+    minWidth: 0,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.pill,
+    paddingHorizontal: space.md,
+    paddingVertical: space.xs,
+  },
 });

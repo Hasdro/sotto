@@ -32,6 +32,7 @@ describe("Post-call wizard state machine (A1)", () => {
         emailSuggested: true,
         zohoEnabled: true,
         zohoSuggested: true,
+        feedbackRateable: true,
       }),
     ).toEqual([]);
   });
@@ -46,6 +47,7 @@ describe("Post-call wizard state machine (A1)", () => {
       emailSuggested: false,
       zohoEnabled: true,
       zohoSuggested: true,
+      feedbackRateable: true,
     });
     expect(steps.map((s) => s.id)).toEqual(["review", "zoho", "feedback"]);
   });
@@ -60,6 +62,7 @@ describe("Post-call wizard state machine (A1)", () => {
       emailSuggested: true,
       zohoEnabled: true,
       zohoSuggested: true,
+      feedbackRateable: true,
     });
     expect(steps.map((s) => s.number)).toEqual([1, 2, 3, 4, 5]);
     let nav = initWizardNav(steps);
@@ -95,9 +98,48 @@ describe("Post-call wizard state machine (A1)", () => {
       emailSuggested: true,
       zohoEnabled: true,
       zohoSuggested: true,
+      feedbackRateable: true,
       draftsExpired: true,
     });
     expect(expiredSteps.map((s) => s.id)).toEqual(["feedback"]);
+  });
+});
+
+describe("Data-driven step hiding (D-155)", () => {
+  const all = {
+    durationS: 120,
+    wizardEnabled: true,
+    whatsappEnabled: true,
+    whatsappSuggested: true,
+    emailEnabled: true,
+    emailSuggested: true,
+    zohoEnabled: true,
+    zohoSuggested: true,
+    feedbackRateable: true,
+  };
+  const ids = (over: Partial<typeof all> & { reviewEnabled?: boolean; draftsExpired?: boolean }) =>
+    computeVisibleSteps({ ...all, ...over }).map((s) => s.id);
+
+  it("no phone hides WhatsApp; no email hides Email; no Zoho items hides Zoho", () => {
+    expect(ids({ whatsappSuggested: false })).not.toContain("whatsapp");
+    expect(ids({ emailSuggested: false })).not.toContain("email");
+    expect(ids({ zohoSuggested: false })).not.toContain("zoho");
+  });
+
+  it("no rateable cards hides Feedback, also after drafts expired", () => {
+    expect(ids({ feedbackRateable: false })).toEqual(["review", "whatsapp", "email", "zoho"]);
+    expect(ids({ feedbackRateable: false, draftsExpired: true })).toEqual([]);
+  });
+
+  it("everything empty leaves the review alone; review off leaves nothing", () => {
+    const empty = {
+      whatsappSuggested: false,
+      emailSuggested: false,
+      zohoSuggested: false,
+      feedbackRateable: false,
+    };
+    expect(ids(empty)).toEqual(["review"]);
+    expect(ids({ ...empty, reviewEnabled: false })).toEqual([]);
   });
 });
 

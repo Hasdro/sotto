@@ -60,6 +60,7 @@ function session(msgs: DemoServerMessage[]): CallSession {
     source: "computer",
     toggleMic: jest.fn(),
     startListening: jest.fn(),
+    dismissEnded: jest.fn(),
   };
 }
 

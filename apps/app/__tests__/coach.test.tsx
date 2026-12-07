@@ -58,9 +58,21 @@ jest.mock("expo-router", () => ({
 }));
 
 jest.mock("../features/review/CallReviewPanel", () => ({
-  CallReviewPanel: ({ callId }: { callId: string | null }) => {
-    const { Text } = require("react-native");
-    return <Text testID="mock-review-panel">{`review:${callId ?? "none"}`}</Text>;
+  // D-155: the wizard puts "Talk it through" in the review's summary column (talkAction).
+  CallReviewPanel: ({
+    callId,
+    talkAction,
+  }: {
+    callId: string | null;
+    talkAction?: import("react").ReactNode;
+  }) => {
+    const { Text, View } = require("react-native");
+    return (
+      <View>
+        <Text testID="mock-review-panel">{`review:${callId ?? "none"}`}</Text>
+        {talkAction}
+      </View>
+    );
   },
 }));
 

@@ -422,3 +422,29 @@ export function zohoWebUrl(
   if (!m || !/^\d{5,25}$/.test(id)) return null;
   return `https://crm.zoho.${m[1]}/crm/tab/${module}/${id}`;
 }
+
+/**
+ * How many "Suggested updates" rows this call would offer (D-155: the wizard hides its Zoho step
+ * at 0). Pure: the same rules as `buildItems`, with placeholder labels since only the count is
+ * read.
+ */
+export function afterCallItems(opts: {
+  callId: string;
+  brief: Brief | null;
+  review: CallReview | null;
+  note?: string;
+  prepNotes?: string;
+  features?: { tasks?: boolean; agn_fields?: boolean };
+}): number {
+  const label = (key: string) => key;
+  return buildItems({
+    t: label,
+    at: label as unknown as ActionsT,
+    callId: opts.callId,
+    brief: opts.brief,
+    review: opts.review,
+    note: opts.note ?? "",
+    prepNotes: opts.prepNotes ?? "",
+    ...(opts.features ? { features: opts.features } : {}),
+  }).length;
+}

@@ -62,9 +62,21 @@ jest.mock("../lib/cloud", () => {
 });
 
 jest.mock("../features/review/CallReviewPanel", () => ({
-  CallReviewPanel: ({ callId }: { callId: string | null }) => {
-    const { Text } = require("react-native");
-    return <Text testID="mock-review-panel">{`review:${callId ?? "none"}`}</Text>;
+  // D-155: the wizard puts "Talk it through" in the review's summary column (talkAction).
+  CallReviewPanel: ({
+    callId,
+    talkAction,
+  }: {
+    callId: string | null;
+    talkAction?: import("react").ReactNode;
+  }) => {
+    const { Text, View } = require("react-native");
+    return (
+      <View>
+        <Text testID="mock-review-panel">{`review:${callId ?? "none"}`}</Text>
+        {talkAction}
+      </View>
+    );
   },
 }));
 
@@ -132,6 +144,7 @@ describe("Round 4 Wizard, FeedbackStep & StyleMemoryScreen", () => {
           durationS={12}
           cards={[aiCard]}
           onAgain={jest.fn()}
+          onDismiss={jest.fn()}
         />,
       ),
     );
@@ -148,11 +161,59 @@ describe("Round 4 Wizard, FeedbackStep & StyleMemoryScreen", () => {
           durationS={95}
           cards={[aiCard]}
           onAgain={jest.fn()}
+          onDismiss={jest.fn()}
         />,
       ),
     );
     expect(screen.getByTestId("postcall-wizard")).toBeTruthy();
     expect(screen.getByTestId("mock-review-panel")).toBeTruthy();
+    // D-155: the wizard is the only terminal action — no "Call ended" panel, no second CTA.
+    expect(screen.queryByTestId("call-ended")).toBeNull();
+    expect(screen.queryByTestId("call-again")).toBeNull();
+  });
+
+  it("EndedView: Done for now leaves through onDismiss and never starts a call", async () => {
+    const onAgain = jest.fn();
+    const onDismiss = jest.fn();
+    await render(
+      wrap(
+        <EndedView
+          cardCount={1}
+          practice={false}
+          mock={false}
+          callId="call-42"
+          durationS={95}
+          cards={[aiCard]}
+          onAgain={onAgain}
+          onDismiss={onDismiss}
+        />,
+      ),
+    );
+    await fireEvent.press(screen.getByTestId("wizard-skip-all"));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onAgain).not.toHaveBeenCalled();
+    expect(mockApi).toHaveBeenCalledWith("/api/v1/postcall/wizard/call-42", { method: "DELETE" });
+  });
+
+  it("practice keeps the old ended view with Again and no wizard", async () => {
+    const onAgain = jest.fn();
+    await render(
+      wrap(
+        <EndedView
+          cardCount={1}
+          practice
+          mock={false}
+          callId="call-p"
+          durationS={95}
+          cards={[aiCard]}
+          onAgain={onAgain}
+          onDismiss={jest.fn()}
+        />,
+      ),
+    );
+    expect(screen.queryByTestId("postcall-wizard")).toBeNull();
+    await fireEvent.press(screen.getByTestId("call-again"));
+    expect(onAgain).toHaveBeenCalledTimes(1);
   });
 
   it("PostCallWizard navigates steps cleanly and handles Finish later errors", async () => {

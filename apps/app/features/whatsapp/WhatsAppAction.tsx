@@ -3,9 +3,28 @@
  * the zoho-actions stream. Only the organisation's approved templates; the agent fills the
  * parameters (the customer's name is prefilled), sees the exact preview and confirms. Free-form
  * text is not offered: Gallabox gives no reliable 24-hour-window signal.
+ *
+ * `compact` (post-call wizard, D-155): template picker (a dropdown past four), the phone as a
+ * chip (Change reveals the field), the filled message, and the name and template values under
+ * "Edit fields" (open by default while a value is missing). Same Preview → Confirm and send flow,
+ * so nothing is sent without that click (R12).
  */
-import { Button, Panel, SegmentedControl, Stack, Text, TextField } from "@sotto/ui";
+import {
+  Button,
+  Disclosure,
+  Dropdown,
+  LtrRun,
+  Panel,
+  radius,
+  SegmentedControl,
+  Stack,
+  space,
+  Text,
+  TextField,
+  useTheme,
+} from "@sotto/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { StyleSheet, View } from "react-native";
 import { FeatureOff, useFeature } from "../../components/FeatureGate";
 import { useAttachedFor } from "../crm/attached";
 import { newIdempotencyKey } from "../email/api";
@@ -37,6 +56,8 @@ export type WhatsAppActionProps = {
   onSent?: (preview: Preview) => void;
   /** Reports the chosen template (the follow-up plan prepares its WhatsApp step from it). */
   onChoose?: (message: Message | null) => void;
+  /** The post-call wizard's tight card (D-155). */
+  compact?: boolean;
 };
 
 type Step =
@@ -63,8 +84,11 @@ function Composer({
   categories,
   onSent,
   onChoose,
+  compact = false,
 }: WhatsAppActionProps) {
   const t = useWhatsAppText();
+  const { color } = useTheme();
+  const [editPhone, setEditPhone] = useState(false);
   const attached = useAttachedFor(callId); // SAFE-001: never another call's contact
   const person = attached.kind === "attached" ? attached.brief.person : null;
   const [templates, setTemplates] = useState<Template[] | null>(null);
@@ -162,6 +186,90 @@ function Composer({
       .catch((e) => setStep({ kind: "preview", preview: p, key, error: errorOf(e) }));
   };
 
+  const templatePicker = (list: Template[]) =>
+    compact && list.length > 4 ? (
+      <Dropdown
+        options={list.map((x) => ({ value: keyOf(x), label: `${x.name} · ${x.language}` }))}
+        value={picked}
+        onChange={(k) => choose(list, k)}
+        accessibilityLabel={t("whatsapp.template")}
+        testID="whatsapp-template"
+      />
+    ) : list.length <= 4 ? (
+      <SegmentedControl
+        options={list.map((x) => ({ value: keyOf(x), label: x.name }))}
+        value={picked}
+        onChange={(k) => choose(list, k)}
+        accessibilityLabel={t("whatsapp.template")}
+        testID="whatsapp-template"
+      />
+    ) : (
+      <Stack gap="xs" testID="whatsapp-template">
+        {list.map((x) => (
+          <Button
+            key={keyOf(x)}
+            variant={keyOf(x) === picked ? "primary" : "ghost"}
+            label={`${x.name} · ${x.language}`}
+            onPress={() => choose(list, keyOf(x))}
+            testID={`whatsapp-template-${keyOf(x)}`}
+          />
+        ))}
+      </Stack>
+    );
+  const nameField = (
+    <Stack gap="xs">
+      <TextField
+        label={t("whatsapp.name")}
+        value={name}
+        onChangeText={setName}
+        testID="whatsapp-name"
+      />
+      {named.length ? (
+        <Text variant="label" tone="muted" testID="whatsapp-name-fills">
+          {t("whatsapp.nameFills", {
+            fields: named.map((p) => `{{${p.name}}}`).join(", "),
+          })}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+  const phoneField = (
+    <TextField
+      label={t("whatsapp.phone")}
+      value={phone}
+      onChangeText={setPhone}
+      placeholder="+971 50 123 4567"
+      keyboardType="phone-pad"
+      testID="whatsapp-phone"
+    />
+  );
+  const paramFields = (
+    <>
+      {asked.map((p) => (
+        <TextField
+          key={p.name}
+          label={t("whatsapp.param", { name: p.name })}
+          value={values[p.name] ?? ""}
+          onChangeText={(v) => setValues((x) => ({ ...x, [p.name]: v }))}
+          placeholder={p.example ? t("whatsapp.example", { example: p.example }) : undefined}
+          testID={`whatsapp-param-${p.name}`}
+        />
+      ))}
+    </>
+  );
+  const filledBox = template?.body ? (
+    <Stack gap="xs">
+      <Text variant="label" weight="medium" tone="muted">
+        {t("whatsapp.message")}
+      </Text>
+      <Panel sunken>
+        <Text variant="label" selectable testID="whatsapp-filled">
+          {fillBody(template.body, filledValues)}
+        </Text>
+      </Panel>
+    </Stack>
+  ) : null;
+
   return (
     <Panel testID="whatsapp-action">
       <Stack gap="md">
@@ -185,75 +293,51 @@ function Composer({
                 <Text variant="label" weight="medium" tone="muted">
                   {t("whatsapp.template")}
                 </Text>
-                {templates.length <= 4 ? (
-                  <SegmentedControl
-                    options={templates.map((x) => ({ value: keyOf(x), label: x.name }))}
-                    value={picked}
-                    onChange={(k) => choose(templates, k)}
-                    accessibilityLabel={t("whatsapp.template")}
-                    testID="whatsapp-template"
-                  />
-                ) : (
-                  <Stack gap="xs" testID="whatsapp-template">
-                    {templates.map((x) => (
+                {templatePicker(templates)}
+              </Stack>
+              {compact ? (
+                <>
+                  {phone.trim() && !editPhone ? (
+                    <View style={styles.chipRow} testID="whatsapp-phone-chip">
+                      <Text variant="label" weight="medium" tone="muted">
+                        {t("whatsapp.phone")}
+                      </Text>
+                      <View style={[styles.chip, { borderColor: color.border }]}>
+                        <LtrRun variant="label" numberOfLines={1}>
+                          {phone}
+                        </LtrRun>
+                      </View>
                       <Button
-                        key={keyOf(x)}
-                        variant={keyOf(x) === picked ? "primary" : "ghost"}
-                        label={`${x.name} · ${x.language}`}
-                        onPress={() => choose(templates, keyOf(x))}
-                        testID={`whatsapp-template-${keyOf(x)}`}
+                        variant="ghost"
+                        label={t("whatsapp.change")}
+                        onPress={() => setEditPhone(true)}
+                        testID="whatsapp-phone-change"
                       />
-                    ))}
-                  </Stack>
-                )}
-              </Stack>
-              <Stack gap="xs">
-                <TextField
-                  label={t("whatsapp.name")}
-                  value={name}
-                  onChangeText={setName}
-                  testID="whatsapp-name"
-                />
-                {named.length ? (
-                  <Text variant="label" tone="muted" testID="whatsapp-name-fills">
-                    {t("whatsapp.nameFills", {
-                      fields: named.map((p) => `{{${p.name}}}`).join(", "),
-                    })}
-                  </Text>
-                ) : null}
-              </Stack>
-              <TextField
-                label={t("whatsapp.phone")}
-                value={phone}
-                onChangeText={setPhone}
-                placeholder="+971 50 123 4567"
-                keyboardType="phone-pad"
-                testID="whatsapp-phone"
-              />
-              {asked.map((p) => (
-                <TextField
-                  key={p.name}
-                  label={t("whatsapp.param", { name: p.name })}
-                  value={values[p.name] ?? ""}
-                  onChangeText={(v) => setValues((x) => ({ ...x, [p.name]: v }))}
-                  placeholder={
-                    p.example ? t("whatsapp.example", { example: p.example }) : undefined
-                  }
-                  testID={`whatsapp-param-${p.name}`}
-                />
-              ))}
-              {template?.body ? (
-                <Stack gap="xs">
-                  <Text variant="label" weight="medium" tone="muted">
-                    {t("whatsapp.message")}
-                  </Text>
-                  <Panel sunken>
-                    <Text variant="label" selectable testID="whatsapp-filled">
-                      {fillBody(template.body, filledValues)}
-                    </Text>
-                  </Panel>
-                </Stack>
-              ) : null}
+                    </View>
+                  ) : (
+                    phoneField
+                  )}
+                  {filledBox}
+                  <Disclosure
+                    title={t("whatsapp.editFields")}
+                    summary={t("whatsapp.editFieldsSummary")}
+                    defaultOpen={!filled}
+                    testID="whatsapp-fields"
+                  >
+                    <Stack gap="md">
+                      {nameField}
+                      {paramFields}
+                    </Stack>
+                  </Disclosure>
+                </>
+              ) : (
+                <>
+                  {nameField}
+                  {phoneField}
+                  {paramFields}
+                  {filledBox}
+                </>
+              )}
               <Stack direction="row" gap="sm" wrap>
                 <Button
                   label={t("whatsapp.preview")}
@@ -346,3 +430,15 @@ function Problem({ text }: { text: string }) {
     </Text>
   );
 }
+
+const styles = StyleSheet.create({
+  chipRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm },
+  chip: {
+    flexShrink: 1,
+    minWidth: 0,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: radius.pill,
+    paddingHorizontal: space.md,
+    paddingVertical: space.xs,
+  },
+});

@@ -48,6 +48,7 @@ function liveSession(): CallSession {
     source: "computer",
     toggleMic: jest.fn(),
     startListening: jest.fn(),
+    dismissEnded: jest.fn(),
   };
 }
 

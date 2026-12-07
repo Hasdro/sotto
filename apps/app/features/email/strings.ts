@@ -68,6 +68,9 @@ const en = {
   "email.warnPlaceholder": "Fill in {items} before sending.",
   "email.attachments": "Attach files from your admin's list",
   "email.attachedFiles": "Attached: {files}",
+  "email.more": "More options",
+  "email.moreSummary": "From, format, CC, name, files",
+  "email.change": "Change",
   "att.title": "Email attachments",
   "att.hint":
     "Files your agents can add to follow-up emails. Agents pick from this list; they cannot upload.",
@@ -144,6 +147,9 @@ const ar: Record<EmailKey, string> = {
   "email.warnAttached": "تذكر الرسالة مرفقًا، لكن لا يوجد مرفق. أضف رابطًا أو غيّر النص.",
   "email.attachments": "أرفق ملفات من قائمة المسؤول",
   "email.attachedFiles": "المرفقات: {files}",
+  "email.more": "خيارات أخرى",
+  "email.moreSummary": "المرسل والقالب والنسخة والاسم والملفات",
+  "email.change": "تغيير",
   "att.title": "مرفقات البريد",
   "att.hint":
     "ملفات يمكن للوكلاء إضافتها إلى بريد المتابعة. يختار الوكلاء من هذه القائمة ولا يمكنهم الرفع.",

@@ -4,6 +4,8 @@
  * is its own approval with its own idempotency key (kept for the row's life, so a retry never
  * writes twice) and its own audit row on the server. "Skip" hides a row with a 5 s Undo (UX-23);
  * skipped and saved rows are kept with the call for History.
+ * `compact` (post-call wizard, D-155): no outer panel (the wizard frames it) and a one-line
+ * count instead of a second heading; the rows, the Edit disclosures and the single Save stay.
  */
 import type { CallReview } from "@sotto/engine";
 import {
@@ -65,6 +67,7 @@ export function AfterCallChecklist({
   perform,
   saveLog = saveCallLog,
   onOpenChange,
+  compact = false,
 }: {
   callId: string;
   review: CallReview | null;
@@ -72,6 +75,8 @@ export function AfterCallChecklist({
   saveLog?: SaveLog;
   /** How many rows are still open (neither saved nor skipped), for "Start another call". */
   onOpenChange?: (open: number) => void;
+  /** The post-call wizard's tight step (D-155). */
+  compact?: boolean;
 }) {
   const { t } = useI18n();
   const at = useActionsText();
@@ -206,11 +211,16 @@ export function AfterCallChecklist({
 
   const visible = items.filter((i) => !["skipping", "skipped"].includes(row(i.id).status));
   if (items.length === 0) return null;
+  const Frame = compact ? View : Panel;
   return (
-    <Panel testID="after-checklist">
-      <Stack gap="md">
+    <Frame testID="after-checklist">
+      <Stack gap={compact ? "sm" : "md"}>
         <View>
-          <Text variant="heading" weight="semibold" accessibilityRole="header">
+          <Text
+            variant={compact ? "body" : "heading"}
+            weight="semibold"
+            {...(compact ? {} : { accessibilityRole: "header" as const })}
+          >
             {at("after.updates", { n: items.length })}
           </Text>
           {openCount > 0 ? (
@@ -280,7 +290,7 @@ export function AfterCallChecklist({
           />
         ) : null}
       </Stack>
-    </Panel>
+    </Frame>
   );
 }
 

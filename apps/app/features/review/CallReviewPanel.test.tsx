@@ -3,6 +3,7 @@
 import type { CallReview } from "@sotto/engine";
 import { UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 import { type DeviceEntry, saveDeviceCall, setDeviceReview } from "../../lib/deviceHistory";
 import type { Locale } from "../../lib/i18n";
 import { LocaleProvider } from "../../lib/locale";
@@ -95,6 +96,97 @@ describe("CallReviewPanel", () => {
     withReview("rar", review(70));
     await wrap(<CallReviewPanel callId="rar" />, "ar");
     expect(screen.getByTestId("review-chance")).toHaveTextContent("مرجّح الإتمام");
+  });
+});
+
+/** D-155 (ux-audit B.3): the compact, scannable review used by the post-call wizard. */
+describe("CallReviewPanel wizard variant", () => {
+  const flat = (id: string) => StyleSheet.flatten(screen.getByTestId(id).props.style) ?? {};
+
+  it("has no nested bordered box; the default (History) keeps its box", async () => {
+    withReview("w-box", review(70));
+    const view = await wrap(<CallReviewPanel callId="w-box" variant="wizard" />);
+    expect(flat("review-ready").borderWidth ?? 0).toBe(0);
+    await view.unmount();
+    await wrap(<CallReviewPanel callId="w-box" />);
+    expect(flat("review-ready").borderWidth).toBe(1);
+  });
+
+  it("shows chance and mood in the summary, outside the collapsed Details", async () => {
+    withReview("w-mood", review(80, { sentiment: "positive" }));
+    await wrap(<CallReviewPanel callId="w-mood" variant="wizard" />);
+    const summary = screen.getByTestId("review-summary");
+    expect(summary).toHaveTextContent(/Chance to close.*Likely to close.*80%/);
+    expect(screen.getByTestId("review-mood")).toHaveTextContent("Customer positive");
+    expect(screen.queryByTestId("review-success")).toBeNull(); // Details stays collapsed
+    expect(screen.getByLabelText("Chance to close: Likely to close (80%)")).toBeOnTheScreen();
+  });
+
+  it("puts the wizard's action in the summary column", async () => {
+    withReview("w-talk", review(60));
+    const { Text } = require("react-native");
+    await wrap(
+      <CallReviewPanel
+        callId="w-talk"
+        variant="wizard"
+        talkAction={<Text testID="talk-action">Talk it through</Text>}
+      />,
+    );
+    expect(screen.getByTestId("review-summary")).toContainElement(
+      screen.getByTestId("talk-action"),
+    );
+  });
+
+  it("no risks: no risk callout", async () => {
+    withReview("w-norisk", review(60, { risks: [] }));
+    await wrap(<CallReviewPanel callId="w-norisk" variant="wizard" />);
+    expect(screen.queryByTestId("review-risks")).toBeNull();
+  });
+
+  it("shows at most 3 risks, the rest under Details", async () => {
+    const risks = ["A", "B", "C", "D", "E"].map((r) => ({ reason: `Risk ${r}`, quote: "" }));
+    withReview("w-risks", review(30, { risks }));
+    await wrap(<CallReviewPanel callId="w-risks" variant="wizard" />);
+    const callout = screen.getByTestId("review-risks");
+    expect(callout).toHaveTextContent(/Risk A.*Risk B.*Risk C/);
+    expect(callout).not.toHaveTextContent(/Risk D/);
+    expect(screen.getByTestId("review-risks-more")).toHaveTextContent("+2 more in Details");
+    await fireEvent.press(screen.getByTestId("review-details-toggle"));
+    expect(screen.getByTestId("review-risks-rest")).toHaveTextContent(/Risk D.*Risk E/);
+  });
+
+  it("Details opens the full transcript in History", async () => {
+    withReview("w-tr", review(60));
+    await wrap(<CallReviewPanel callId="w-tr" variant="wizard" />);
+    await fireEvent.press(screen.getByTestId("review-details-toggle"));
+    await fireEvent.press(screen.getByTestId("review-open-transcript"));
+    expect(mockPush).toHaveBeenCalledWith("/history/w-tr");
+  });
+
+  it("two columns from 960 px of available width, one below", async () => {
+    withReview("w-cols", review(60));
+    const view = await wrap(
+      <CallReviewPanel callId="w-cols" variant="wizard" layoutWidth={1100} />,
+    );
+    expect(flat("review-line").flexDirection).toBe("row");
+    await view.unmount();
+    await wrap(<CallReviewPanel callId="w-cols" variant="wizard" layoutWidth={700} />);
+    expect(flat("review-line").flexDirection ?? "column").toBe("column");
+  });
+
+  it("the score knob is placed from the reading-start edge (RTL-safe)", async () => {
+    withReview("w-rtl", review(60));
+    await wrap(<CallReviewPanel callId="w-rtl" variant="wizard" />, "ar");
+    await fireEvent.press(screen.getByTestId("review-details-toggle"));
+    const track = screen.getByTestId("review-success");
+    const knob = track.children[track.children.length - 1] as unknown as {
+      props: { style: unknown };
+    };
+    const style = StyleSheet.flatten(knob.props.style as never) as Record<string, unknown>;
+    expect(style.left).toBeUndefined();
+    expect(style.marginLeft).toBeUndefined();
+    expect(style.marginStart).toBe(-9);
+    expect(style.start).toBeDefined();
   });
 });
 
