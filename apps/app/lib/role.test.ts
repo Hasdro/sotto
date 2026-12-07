@@ -1,16 +1,18 @@
 import { areaOf, canOpen, personaFor, ROLE_AREAS, VIEW_ROLES } from "./role";
 
 describe("role areas (R3)", () => {
-  it("maps paths to areas, with / as the call screen and /gallery ungated", () => {
+  it("maps paths to areas, with / and /home as the call screen and /gallery ungated", () => {
     expect(areaOf("/")).toBe("/call");
+    expect(areaOf("/home")).toBe("/call");
+    expect(areaOf("/home?step=abcdef0123456789")).toBe("/call");
     expect(areaOf("/history/c-1041")).toBe("/history");
     expect(areaOf("/admin/models")).toBe("/admin");
     expect(areaOf("/administrator")).toBeNull();
     expect(areaOf("/gallery")).toBeNull();
   });
 
-  it("agents get home, calls, history, the playbook to read and settings only (D-144, draft D-050)", () => {
-    expect(ROLE_AREAS.agent).toEqual(["/home", "/call", "/history", "/playbook", "/settings"]);
+  it("agents get calls, history, the playbook to read and settings only (D-154, draft D-050)", () => {
+    expect(ROLE_AREAS.agent).toEqual(["/call", "/history", "/playbook", "/settings"]);
     expect(canOpen("agent", "/inbox")).toBe(false);
     expect(canOpen("agent", "/intelligence")).toBe(false);
     expect(canOpen("agent", "/playbook")).toBe(true);

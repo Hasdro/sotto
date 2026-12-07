@@ -1,13 +1,16 @@
 /**
- * Due follow-up steps on Home (INT-08): what the scheduler made due. A desktop notification opens
- * the same step (`/home?step=<id>`). Each step opens its prepared draft in the usual composer: the
- * agent previews, taps Send (with the step's own key, so a retry never sends twice), and the
- * step is marked done. A call reminder is done by the tap itself. Nothing here sends on its own.
+ * Due follow-up steps in the idle Call workspace (INT-08, D-154): what the scheduler made due.
+ * A desktop notification opens the same step (`/call?step=<id>`, with `/home?step=<id>` aliased).
+ * Each step opens its prepared draft in the usual composer: the agent previews, taps Send (with
+ * the step's own key, so a retry never sends twice), and the step is marked done. A call reminder
+ * is done by the tap itself. Nothing here sends on its own.
  */
 import { Button, Panel, Stack, Text } from "@sotto/ui";
 import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
+import type { StyleProp, ViewStyle } from "react-native";
 import { useFeature } from "../../components/FeatureGate";
+import { useCloud } from "../../lib/useCloud";
 import { EmailAction } from "../email";
 import { WhatsAppAction } from "../whatsapp";
 import { type DueStep, doneStep, dueSteps, type OpenStep, openStep, skipStep } from "./api";
@@ -15,13 +18,14 @@ import { useFollowupText } from "./strings";
 
 const errorOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function DueSteps() {
+export function DueSteps({ style }: { style?: StyleProp<ViewStyle> } = {}) {
+  const cloud = useCloud();
   const feature = useFeature("followup_plan");
-  if (feature.state !== "available") return null;
-  return <List />;
+  if (cloud.status !== "signed_in" || feature.state !== "available") return null;
+  return <List style={style} />;
 }
 
-function List() {
+function List({ style }: { style?: StyleProp<ViewStyle> }) {
   const t = useFollowupText();
   const params = useLocalSearchParams<{ step?: string }>();
   const [steps, setSteps] = useState<DueStep[] | null>(null);
@@ -40,7 +44,7 @@ function List() {
   if (steps === null) return null;
   if (steps.length === 0 && !open) return null;
   return (
-    <Panel testID="due-steps">
+    <Panel testID="due-steps" style={style}>
       <Stack gap="md">
         <Text variant="body" weight="semibold" accessibilityRole="header">
           {t("due.title")}

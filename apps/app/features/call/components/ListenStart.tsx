@@ -42,6 +42,8 @@ type Props = {
   onCheck?: () => void;
   /** D-073: open the practice call (only when the bundle has the script). */
   onPractice?: (() => void) | undefined;
+  /** D-154: open the Context panel (wide rail or narrow bottom sheet). */
+  onOpenContext?: (() => void) | undefined;
   /** Dev mock call only: canned Zoho records (never in a release). */
   lookup?: Lookup | undefined;
   perform?: Perform | undefined;
@@ -61,12 +63,12 @@ export function startPlan(
 }
 
 /**
- * Before a real call (owner, 21 Oct; UX-20, UX2-14): one start screen, one primary button
- * ("Start listening"). A detected call app makes the computer's sound the source (exact, R4: the
- * customer is the call's sound, the agent the microphone, never one mixed track); otherwise the
- * microphone. The source shows as a chip beside the button ("Listening to: Zoom") that opens a
- * Dropdown to change it. Test audio and practice sit in a quieter row below. Auto pick-up still
- * starts by itself. Every string comes from i18n (no inline language ternaries).
+ * Before a real call (owner, 21 Oct; UX-20, UX2-14, D-154): one hero card with one primary button
+ * ("Start call") and source chip on the same row. A detected call app makes the computer's sound
+ * the source (exact, R4: the customer is the call's sound, the agent the microphone, never one
+ * mixed track); otherwise the microphone. "Who is this call with?" (including prior-calls match)
+ * stays collapsed in one Disclosure, and Practice call / Test audio / Context sit in a compact
+ * ghost row below. Auto pick-up still starts by itself. Every string comes from i18n.
  *
  * Practice (D-073, owner Q15): a quiet link to the neutral practice call, never typed lines.
  */
@@ -76,6 +78,7 @@ export function ListenStart({
   onStart,
   onCheck,
   onPractice,
+  onOpenContext,
   lookup,
   perform,
 }: Props) {
@@ -128,27 +131,25 @@ export function ListenStart({
       ? tc("start.detected", { app: name })
       : tc("start.detectedAny")
     : tc("start.title");
-  const body = plan.detected
-    ? tc("start.detectedBody")
-    : computer
-      ? tc("start.micBody")
-      : tc("start.webBody");
-  // UI-006: one primary start; the tools are quieter outline buttons in their own row.
-  const other = (label: string, onPress: () => void, testID: string) => (
-    <Button variant="outline" label={label} onPress={onPress} testID={testID} />
+  const body = plan.detected ? tc("start.detectedBody") : !computer ? tc("start.webBody") : null;
+  // D-154: one primary CTA; secondary tools sit in a compact ghost row.
+  const tool = (label: string, onPress: () => void, testID: string) => (
+    <Button variant="ghost" label={label} onPress={onPress} testID={testID} />
   );
   const computerLabel = name ?? t("start.source.computer");
   return (
     <Panel style={[styles.panel, wide ? null : styles.panelNarrow]} testID="listen-start">
       <View style={styles.head}>
-        <Mascot state={plan.detected || watching ? "listening" : "idle"} size={64} />
+        <Mascot state={plan.detected || watching ? "listening" : "idle"} size={48} />
         <View style={styles.headText}>
           <Text variant="title" weight="semibold" accessibilityRole="header" testID="start-title">
             {title}
           </Text>
-          <Text variant="body" tone="muted">
-            {body}
-          </Text>
+          {body ? (
+            <Text variant="body" tone="muted">
+              {body}
+            </Text>
+          ) : null}
         </View>
       </View>
       {watching ? (
@@ -159,29 +160,10 @@ export function ListenStart({
           </Text>
         </View>
       ) : null}
-      {/* UX2-04: who the call is with (R10). Call context itself goes in the Context chat. */}
-      {zoho.state === "no_permission" ? null : (
-        <Disclosure
-          title={t("context.chat.who")}
-          {...(linkedName ? { summary: linkedName } : {})}
-          testID="start-who"
-        >
-          <ZohoPart lookup={lookup} perform={perform} />
-        </Disclosure>
-      )}
-      <View style={styles.prepWrap}>
-        <ToggleRow
-          testID="prior-calls-toggle"
-          label={t("start.prior")}
-          description={priorDesc}
-          value={quick.priorCalls}
-          onValueChange={setPriorCallsEnabled}
-        />
-      </View>
       <View style={[styles.actions, wide ? null : styles.actionsNarrow]}>
         <Button
           size="lg"
-          label={tc("start.listen")}
+          label={tc("start.call")}
           onPress={() => onStart(source)}
           testID="start-call"
         />
@@ -212,10 +194,30 @@ export function ListenStart({
           </Text>
         )}
       </View>
-      {onCheck || onPractice ? (
-        <View testID="start-tools" style={[styles.actions, wide ? null : styles.actionsNarrow]}>
-          {onCheck ? other(tc("check.open"), onCheck, "check-audio-open") : null}
-          {onPractice ? other(tc("practice.open"), onPractice, "practice-open") : null}
+      {/* UX2-04 & D-154: who the call is with (R10) + prior-calls match tucked inside one Disclosure. */}
+      {zoho.state === "no_permission" ? null : (
+        <Disclosure
+          title={t("context.chat.who")}
+          {...(linkedName ? { summary: linkedName } : {})}
+          testID="start-who"
+        >
+          <View style={styles.whoBody}>
+            <ZohoPart lookup={lookup} perform={perform} />
+            <ToggleRow
+              testID="prior-calls-toggle"
+              label={t("start.prior")}
+              description={priorDesc}
+              value={quick.priorCalls}
+              onValueChange={setPriorCallsEnabled}
+            />
+          </View>
+        </Disclosure>
+      )}
+      {onPractice || onCheck || onOpenContext ? (
+        <View testID="start-tools" style={styles.tools}>
+          {onPractice ? tool(tc("call.practiceTitle"), onPractice, "practice-open") : null}
+          {onCheck ? tool(tc("check.open"), onCheck, "check-audio-open") : null}
+          {onOpenContext ? tool(tc("call.rail.label"), onOpenContext, "idle-context-open") : null}
         </View>
       ) : null}
     </Panel>
@@ -238,7 +240,8 @@ const styles = StyleSheet.create({
   },
   liveDot: { width: 8, height: 8, borderRadius: 4 },
   actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.md },
-  prepWrap: { gap: space.sm },
+  whoBody: { gap: space.md },
+  tools: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm },
   actionsNarrow: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch" },
 });
 

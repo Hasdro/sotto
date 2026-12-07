@@ -36,6 +36,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ConsentStep } from "../features/admin/ConsentStep";
+import { useCallPhase } from "../features/call/CallSessionProvider";
 import { useOpenCount } from "../features/escalations/store";
 import { useFollowupNotices } from "../features/followup";
 import { cloudOrigin } from "../lib/cloud";
@@ -56,18 +57,18 @@ import { RoleSwitch } from "./RoleSwitch";
 import { Tutorial } from "./Tutorial";
 
 type NavItem = {
-  href: "/home" | "/call" | "/history" | "/playbook" | "/reports" | "/admin";
+  href: "/call" | "/history" | "/playbook" | "/reports" | "/admin";
   label: StringKey;
   /** Sotto's own icon beside every section name (owner, 22 Oct). */
   icon: IconName;
 };
 
 /**
- * UX2-07 (D-144): six sections at most. Coaching and Company Intelligence are Insights tabs, the
- * Inbox is Playbook › Open questions, and Settings and Account live in the profile menu.
+ * UX3 (D-154): five sections at most (Home merged into the idle Call workspace). Coaching and
+ * Company Intelligence are Insights tabs, the Inbox is Playbook › Open questions, and Settings
+ * and Account live in the profile menu.
  */
 export const NAV: readonly NavItem[] = [
-  { href: "/home", label: "nav.home", icon: "home" },
   { href: "/call", label: "nav.call", icon: "call" },
   { href: "/history", label: "nav.history", icon: "history" },
   { href: "/playbook", label: "nav.playbook", icon: "playbook" },
@@ -76,7 +77,15 @@ export const NAV: readonly NavItem[] = [
 ];
 
 export function isActive(pathname: string, href: string): boolean {
-  if (href === "/home") return pathname === "/" || pathname.startsWith("/home");
+  if (href === "/call") {
+    return (
+      pathname === "/" ||
+      pathname === "/home" ||
+      pathname.startsWith("/home?") ||
+      pathname === "/call" ||
+      pathname.startsWith("/call/")
+    );
+  }
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
@@ -115,15 +124,19 @@ function useSettingsShortcut() {
 
 /**
  * One banner at most (ZC-14c): "calls paused" first (it is why a call fails), then the config
- * health line with its fix, then the plan/trial line.
+ * health line with its fix, then the plan/trial line. While a call is live (D-154), only urgent
+ * banners (`offline` and `paused`) show so nothing distracts the agent mid-call.
  */
 export function ShellBanner() {
   const { role } = useRole();
   const { color } = useTheme();
+  const live = useCallPhase() === "live";
   const plan = usePlanBanner();
   const health = useHealthBanner(role);
   const offline = useOfflineBanner();
-  const node = offline ?? (plan?.kind === "paused" ? plan.node : (health ?? plan?.node ?? null));
+  const node = live
+    ? (offline ?? (plan?.kind === "paused" ? plan.node : null))
+    : (offline ?? (plan?.kind === "paused" ? plan.node : (health ?? plan?.node ?? null)));
   if (!node) return null;
   // UI-001: an opaque strip with one hairline, so a scrolled page is cut at the line and never
   // runs into the pill's edge.

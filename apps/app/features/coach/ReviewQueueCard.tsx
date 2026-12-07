@@ -1,12 +1,12 @@
 /**
- * Home "Needs you" (V3, UX2-10) + Morning Brief card (V5).
- * Mounted from `apps/app/app/home.tsx`; Home places it above Recent calls (UX-003).
+ * Idle Call workspace "Needs you" (V3, UX2-10, D-154) + Morning Brief card (V5, off by default per D-152).
+ * Mounted from the idle Call workspace.
  */
 
 import { Badge, Button, IconButton, Panel, Popover, Stack, space, Text } from "@sotto/ui";
 import { type Href, router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import { useFeature } from "../../components/FeatureGate";
 import { SafeBoundary } from "../../components/SafeBoundary";
 import { allDeviceCalls, type DeviceCall } from "../../lib/deviceHistory";
@@ -47,23 +47,36 @@ export type NeedsQuestion = {
  * overflow menu for the snooze choices and Dismiss. Hidden when there is nothing to do. The
  * morning brief (V5) keeps its own card above it.
  */
-export function ReviewQueueCard({ questions = [] }: { questions?: readonly NeedsQuestion[] }) {
+export function ReviewQueueCard({
+  questions = [],
+  style,
+}: {
+  questions?: readonly NeedsQuestion[];
+  style?: StyleProp<ViewStyle>;
+}) {
   return (
     <SafeBoundary name="coach.home">
-      <ReviewQueueInner questions={questions} />
+      <ReviewQueueInner questions={questions} style={style} />
     </SafeBoundary>
   );
 }
 
-function ReviewQueueInner({ questions }: { questions: readonly NeedsQuestion[] }) {
+function ReviewQueueInner({
+  questions,
+  style,
+}: {
+  questions: readonly NeedsQuestion[];
+  style?: StyleProp<ViewStyle>;
+}) {
   const tc = useCoachText();
   const { t, locale } = useI18n();
   const cloud = useCloud();
-  const briefEnabled =
-    cloud.status === "signed_in" && cloud.me?.features?.morning_brief?.state === "available";
+  const signedIn = cloud.status === "signed_in";
+  const briefEnabled = signedIn && cloud.me?.features?.morning_brief?.state === "available";
   const reviewFeature = useFeature("call_review");
   const voiceFeature = useFeature("voice_coach");
-  const reviewsAllowed = reviewFeature.state === "available" || voiceFeature.state === "available";
+  const reviewsAllowed =
+    signedIn && (reviewFeature.state === "available" || voiceFeature.state === "available");
   const [reviews, setReviews] = useState<CoachReviewItem[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
   const [brief, setBrief] = useState<MorningBrief | null>(null);
@@ -145,8 +158,13 @@ function ReviewQueueInner({ questions }: { questions: readonly NeedsQuestion[] }
     .map((q) => <QuestionRow key={q.id} question={q} />);
   const rows = [...reviewRows, ...questionRows];
 
+  const showBrief = briefEnabled && Boolean(briefPrefs);
+  if (!showBrief && rows.length === 0) {
+    return <VoiceReviewHost onCompleted={() => void load()} />;
+  }
+
   return (
-    <Stack gap="md" testID="coach-home-cards">
+    <Stack gap="md" testID="coach-home-cards" style={style}>
       {briefEnabled && briefPrefs ? (
         <Panel sunken testID="morning-brief-card">
           <Stack gap="xs">
@@ -252,7 +270,7 @@ function ReviewRow({
         </Text>
       </View>
       <Button
-        variant="primary"
+        variant="secondary"
         label={tc("queue.review")}
         onPress={() => startReview(item.call_id, item.id)}
         testID={`review-start-${item.id}`}

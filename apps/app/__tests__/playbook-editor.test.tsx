@@ -119,4 +119,19 @@ describe("playbook editor on this server (P3.5, D-020)", () => {
       "Agents read this on a live card, so keep it to 25 words.",
     );
   });
+
+  it("uses an info icon button for Playbook help and hides Suggestions disclosure when empty (D-154)", async () => {
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ entries: [] }),
+    })) as unknown as typeof fetch;
+    await renderRouter(
+      { _layout: RootLayout, playbook: PlaybookScreen },
+      { initialUrl: "/playbook" },
+    );
+    const help = await screen.findByTestId("playbook-help");
+    expect(help).toHaveAccessibleName("How it works");
+    expect(screen.queryByTestId("playbook-suggestions-disclosure")).toBeNull();
+  });
 });

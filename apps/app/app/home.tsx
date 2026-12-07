@@ -1,17 +1,8 @@
-import { SafeBoundary } from "../components/SafeBoundary";
-import { ReviewQueueCard } from "../features/coach";
-import { HomeScreen } from "../features/home/HomeScreen";
+/** Legacy `/home` alias (D-154): redirects to `/call`, preserving `?step=` for follow-up notices. */
+import { Redirect, useLocalSearchParams } from "expo-router";
 
 export default function HomeRoute() {
-  return (
-    <SafeBoundary name="home.screen">
-      <HomeScreen
-        today={(questions) => (
-          <SafeBoundary name="home.reviewQueue">
-            <ReviewQueueCard questions={questions} />
-          </SafeBoundary>
-        )}
-      />
-    </SafeBoundary>
-  );
+  const { step } = useLocalSearchParams<{ step?: string | string[] }>();
+  const stepId = Array.isArray(step) ? step[0] : step;
+  return <Redirect href={{ pathname: "/call", params: stepId ? { step: stepId } : {} }} />;
 }

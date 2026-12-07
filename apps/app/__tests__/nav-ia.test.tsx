@@ -1,23 +1,31 @@
-/** UX2-07/08/09 (D-144): six sidebar sections at most, filtered by role; Settings and Account in
- * the profile menu; the old Coaching, Intelligence and Inbox routes land on their new tabs. */
-import { fireEvent, screen } from "@testing-library/react-native";
+/** UX2-07/08/09 (D-144) & UX3 (D-154): five sidebar sections at most (Home merged into Call),
+ * filtered by role; Settings and Account in the profile menu; old routes land on their targets. */
+import { UIProvider } from "@sotto/ui";
+import { act, fireEvent, screen } from "@testing-library/react-native";
+import { Slot } from "expo-router";
 import { renderRouter } from "expo-router/testing-library";
 import { Text } from "react-native";
 import RootLayout from "../app/_layout";
 import AdminSettingsScreen from "../app/admin/settings";
+import CallScreen from "../app/call";
 import CoachingRedirect from "../app/coaching";
 import HistoryScreen from "../app/history/index";
+import HomeRedirect from "../app/home";
 import InboxRedirect from "../app/inbox";
+import IndexRedirect from "../app/index";
 import IntelligenceRedirect from "../app/intelligence";
 import PlaybookScreen from "../app/playbook";
 import InsightsScreen from "../app/reports";
 import { isSettingsShortcut } from "../components/AppShell";
 import { deepCommands } from "../components/CommandPalette";
+import type { SocketFactory } from "../features/call/bridge";
+import { CallSessionProvider } from "../features/call/CallSessionProvider";
 import { t } from "../lib/i18n";
+import { LocaleProvider } from "../lib/locale";
 import { pickTab } from "../lib/useTabParam";
 
-const SECTIONS = ["home", "call", "history", "playbook", "reports", "admin"] as const;
-const GONE = ["coaching", "intelligence", "inbox", "settings", "account"] as const;
+const SECTIONS = ["call", "history", "playbook", "reports", "admin"] as const;
+const GONE = ["home", "coaching", "intelligence", "inbox", "settings", "account"] as const;
 
 async function navFor(role: "agent" | "manager" | "admin") {
   await renderRouter(
@@ -29,18 +37,20 @@ async function navFor(role: "agent" | "manager" | "admin") {
   return SECTIONS.filter((s) => screen.queryByTestId(`nav-${s}`) !== null);
 }
 
-describe("sidebar sections by role (UX2-07)", () => {
-  it("agent sees Home, Call, History, Playbook", async () => {
-    expect(await navFor("agent")).toEqual(["home", "call", "history", "playbook"]);
+describe("sidebar sections by role (UX2-07, D-154)", () => {
+  it("agent sees Call, History, Playbook and never Home", async () => {
+    expect(await navFor("agent")).toEqual(["call", "history", "playbook"]);
+    expect(screen.queryByTestId("nav-home")).toBeNull();
     expect(screen.getByRole("link", { name: /^Playbook/ })).toBeOnTheScreen();
   });
 
-  it("manager sees Home, Call, History, Playbook and Insights", async () => {
-    expect(await navFor("manager")).toEqual(["home", "call", "history", "playbook", "reports"]);
+  it("manager sees Call, History, Playbook and Insights and never Home", async () => {
+    expect(await navFor("manager")).toEqual(["call", "history", "playbook", "reports"]);
+    expect(screen.queryByTestId("nav-home")).toBeNull();
     expect(screen.getByRole("link", { name: /^Insights/ })).toBeOnTheScreen();
   });
 
-  it("admin sees all six and nothing more", async () => {
+  it("admin sees all five and nothing more", async () => {
     expect(await navFor("admin")).toEqual([...SECTIONS]);
     for (const gone of GONE) expect(screen.queryByTestId(`nav-${gone}`)).toBeNull();
   });
@@ -104,6 +114,75 @@ describe("old routes redirect to their tabs (UX2-07)", () => {
     expect(pickTab("questions", ["answers"], "answers")).toBe("answers");
     expect(pickTab(undefined, ["answers"], "answers")).toBe("answers");
     expect(pickTab(["patterns", "x"], ["overview", "patterns"], "overview")).toBe("patterns");
+  });
+
+  it("/ redirects to /call (D-154)", async () => {
+    const rRoot = await renderRouter(
+      { index: IndexRedirect, call: stub("call-page") },
+      { initialUrl: "/" },
+    );
+    expect(await screen.findByTestId("call-page")).toBeOnTheScreen();
+    expect(rRoot.getPathname()).toBe("/call");
+  });
+
+  it("/home?step=... redirects to /call preserving step (D-154)", async () => {
+    const rHome = await renderRouter(
+      { home: HomeRedirect, call: stub("call-page") },
+      { initialUrl: "/home?step=abcdef0123456789" },
+    );
+    expect(await screen.findByTestId("call-page")).toBeOnTheScreen();
+    expect(rHome.getPathname()).toBe("/call");
+    expect(rHome.getSearchParams()).toEqual({ step: "abcdef0123456789" });
+  });
+
+  it("/ opens directly on the Call idle screen (D-154)", async () => {
+    jest.useFakeTimers();
+    const factory: SocketFactory = () => {
+      const sock = {
+        readyState: 1,
+        onopen: null,
+        onclose: null,
+        onerror: null,
+        onmessage: null as ((ev: { data: unknown }) => void) | null,
+        send: () => {},
+        close: () => {},
+      };
+      setTimeout(() => {
+        sock.onmessage?.({
+          data: JSON.stringify({
+            type: "hello",
+            v: 1,
+            company_name: "Acme",
+            mode: "live",
+            scenarios: [],
+          }),
+        });
+      });
+      return sock;
+    };
+    const Layout = () => (
+      <LocaleProvider initial="en">
+        <UIProvider direction="ltr">
+          <CallSessionProvider socketFactory={factory}>
+            <Slot />
+          </CallSessionProvider>
+        </UIProvider>
+      </LocaleProvider>
+    );
+    try {
+      const r = await renderRouter(
+        { _layout: Layout, index: IndexRedirect, call: CallScreen },
+        { initialUrl: "/" },
+      );
+      await act(async () => {
+        jest.advanceTimersByTime(10);
+      });
+      expect(r.getPathname()).toBe("/call");
+      expect(await screen.findByTestId("call-live")).toBeOnTheScreen();
+      expect(screen.getByTestId("phone-calls-later")).toBeOnTheScreen();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

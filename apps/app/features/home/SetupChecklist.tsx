@@ -6,7 +6,7 @@
  */
 import { Button, ChecklistRow, radius, space, Text, useTheme } from "@sotto/ui";
 import { router } from "expo-router";
-import { StyleSheet, View } from "react-native";
+import { type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import { useFeature } from "../../components/FeatureGate";
 import { useI18n } from "../../lib/locale";
 import { setPrefs, usePrefs } from "../../lib/prefs";
@@ -17,20 +17,21 @@ import { useZoho } from "../crm/useZoho";
 import { type SetupFacts, type SetupStep, setupFor } from "./setup";
 import { isHomeKey, useHomeText } from "./strings";
 
-export function SetupChecklist() {
+export function SetupChecklist({ style }: { style?: StyleProp<ViewStyle> } = {}) {
   const cloud = useCloud();
   const { role } = useRole();
   if (cloud.status !== "signed_in") return null;
-  return role === "agent" ? <AgentChecklist /> : <StaffChecklist />;
+  return role === "agent" ? <AgentChecklist style={style} /> : <StaffChecklist style={style} />;
 }
 
 /** Agents: the Zoho status is read (and re-read when the window comes back) by useZoho. */
-function AgentChecklist() {
+function AgentChecklist({ style }: { style?: StyleProp<ViewStyle> }) {
   const zoho = useZoho();
   const offered = useFeature("zoho").state;
   const facts = useFacts();
   return (
     <Checklist
+      style={style}
       facts={{
         ...facts,
         zohoOffered: offered === "available" || offered === "needs_connection",
@@ -40,12 +41,13 @@ function AgentChecklist() {
   );
 }
 
-function StaffChecklist() {
+function StaffChecklist({ style }: { style?: StyleProp<ViewStyle> }) {
   const email = useFeature("email_send").state;
   const whatsapp = useFeature("whatsapp").state;
   const facts = useFacts();
   return (
     <Checklist
+      style={style}
       facts={{ ...facts, messagingConnected: email === "available" || whatsapp === "available" }}
     />
   );
@@ -61,15 +63,15 @@ function useFacts(): SetupFacts {
     zohoConnected: null,
     zohoOffered: false,
     audioChecked: p.audioChecked,
-    playbookEntries: signedIn ? (cloud.bundle?.playbook.length ?? 0) : 0,
-    seatsUsed: signedIn ? (cloud.me.company?.seats_used ?? 0) : 0,
+    playbookEntries: signedIn ? (cloud.bundle?.playbook?.length ?? 0) : 0,
+    seatsUsed: signedIn ? (cloud.me?.company?.seats_used ?? 0) : 0,
     messagingConnected: false,
     practiceOffered: signedIn && practiceScenario(cloud.bundle) !== null,
     markedDone: p.setupDone,
   };
 }
 
-function Checklist({ facts }: { facts: SetupFacts }) {
+function Checklist({ facts, style }: { facts: SetupFacts; style?: StyleProp<ViewStyle> }) {
   const { t } = useI18n();
   const th = useHomeText();
   const labelOf = (step: SetupStep) => (isHomeKey(step.label) ? th(step.label) : t(step.label));
@@ -80,7 +82,7 @@ function Checklist({ facts }: { facts: SetupFacts }) {
     <View
       testID="home-setup"
       // A flat well (D-041): first-run steps sit apart from the outlined cards, no border.
-      style={[styles.box, { backgroundColor: color.surfaceSunken }]}
+      style={[styles.box, { backgroundColor: color.surfaceSunken }, style]}
     >
       <View style={styles.head}>
         <Text variant="heading" weight="semibold" accessibilityRole="header">

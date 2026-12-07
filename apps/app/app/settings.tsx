@@ -342,7 +342,7 @@ function SettingsPage() {
                 label={t("settings.tutorial.play")}
                 onPress={() => {
                   setPrefs({ tutorialDone: false, tutorialRequested: true });
-                  router.push("/home");
+                  router.push("/call");
                 }}
                 testID="settings-tutorial"
               />
@@ -453,6 +453,7 @@ function LocalModelsGroup() {
 }
 
 function LocalModelsPanel({ showText, showVoice }: { showText: boolean; showVoice: boolean }) {
+  const { t } = useI18n();
   const [endpoints, setEndpoints] = useState<LocalEndpointRow[] | null>(null);
   const [tested, setTested] = useState<Partial<Record<LocalEndpointKind, LocalEndpointTelemetry>>>(
     {},
@@ -532,7 +533,7 @@ function LocalModelsPanel({ showText, showVoice }: { showText: boolean; showVoic
   };
 
   return (
-    <Group icon="spark" title="Local & offline models" testID="settings-local-models">
+    <Group icon="spark" title={t("settings.localModels")} testID="settings-local-models">
       {showText ? renderEndpoint("text", "http://127.0.0.1:11434/v1") : null}
       {showVoice ? renderEndpoint("stt", "http://127.0.0.1:8000") : null}
       {showVoice ? renderEndpoint("tts", "http://127.0.0.1:8001") : null}

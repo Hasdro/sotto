@@ -25,8 +25,9 @@ const primaryButtons = () =>
 beforeEach(() => setPrefs({ ...DEFAULT_PREFS }));
 afterEach(() => jest.restoreAllMocks());
 
-describe("call start screen (UX2-14)", () => {
-  it("shows one primary start button", async () => {
+describe("call start screen (UX2-14, D-154)", () => {
+  it("shows one primary Start call button and a ghost quick-actions row", async () => {
+    const onOpenContext = jest.fn();
     await wrap(
       <ListenStart
         computer
@@ -34,16 +35,20 @@ describe("call start screen (UX2-14)", () => {
         onStart={() => {}}
         onCheck={() => {}}
         onPractice={() => {}}
+        onOpenContext={onOpenContext}
       />,
     );
-    expect(screen.getAllByRole("button", { name: "Start listening" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Start call" })).toHaveLength(1);
     expect(primaryButtons()).toHaveLength(1);
     expect(primaryButtons()[0]).toBe(screen.getByTestId("start-call"));
     expect(screen.queryByText(/Start listening to this computer's sound/)).toBeNull();
     expect(screen.queryByText(/microphone instead/)).toBeNull();
     const tools = screen.getByTestId("start-tools");
+    expect(within(tools).getByText("Practice call")).toBeOnTheScreen();
     expect(within(tools).getByText("Test audio")).toBeOnTheScreen();
-    expect(within(tools).getByText("Try a practice call")).toBeOnTheScreen();
+    expect(within(tools).getByText("Context")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByTestId("idle-context-open"));
+    expect(onOpenContext).toHaveBeenCalledTimes(1);
   });
 
   it("the source chip names the call app and opens a list to change it", async () => {
@@ -71,9 +76,12 @@ describe("call start screen (UX2-14)", () => {
     expect(screen.getByText(/Watching for Zoom, Teams/)).toBeOnTheScreen();
   });
 
-  it("reads in Arabic, from i18n", async () => {
+  it("reads in Arabic, from i18n, with prior-calls inside the Who disclosure", async () => {
     await wrap(<ListenStart computer callApp={null} onStart={() => {}} />, "ar");
+    expect(screen.getByTestId("start-call")).toHaveTextContent("ابدأ مكالمة");
     expect(screen.getByTestId("start-source-trigger")).toHaveTextContent("يستمع إلى: الميكروفون");
+    expect(screen.queryByTestId("prior-calls-toggle")).toBeNull();
+    await fireEvent.press(screen.getByTestId("start-who-toggle"));
     expect(screen.getByText("ربط المكالمات السابقة محلياً")).toBeOnTheScreen();
     expect(
       screen.getByText("استخدم ملخصات المكالمات المحفوظة على هذا الجهاز عند وجود تطابق"),

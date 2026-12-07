@@ -3,7 +3,7 @@
  * Not in the navigation; open /gallery. Sample text comes from the string table.
  * PROD-001: a developer page. It opens in development and in builds that name no server (the
  * CI accessibility export, `pnpm dev`, `pnpm demo`); every production build (desktop app,
- * hosted web app, extension, phones) names one, and there /gallery goes Home.
+ * hosted web app, extension, phones) names one, and there /gallery goes to Call.
  */
 
 import type { CardType } from "@sotto/shared";
@@ -62,7 +62,7 @@ export function galleryAllowed(dev: boolean = __DEV__, origin: string | null = c
 }
 
 export default function GalleryRoute() {
-  if (!galleryAllowed()) return <Redirect href="/home" />;
+  if (!galleryAllowed()) return <Redirect href="/call" />;
   return <Gallery />;
 }
 

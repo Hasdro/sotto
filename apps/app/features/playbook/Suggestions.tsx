@@ -24,7 +24,13 @@ export function useSuggestions(enabled: boolean) {
   return { items, reload };
 }
 
-export function Suggestions({ onApproved }: { onApproved: () => void }) {
+export function Suggestions({
+  onApproved,
+  onChanged,
+}: {
+  onApproved: () => void;
+  onChanged?: () => void;
+}) {
   const { t } = useI18n();
   const { items, reload } = useSuggestions(true);
   const open = items.filter((s) => s.status === "open");
@@ -40,6 +46,7 @@ export function Suggestions({ onApproved }: { onApproved: () => void }) {
           s={s}
           onDone={(approved) => {
             reload();
+            onChanged?.();
             if (approved) onApproved();
           }}
         />

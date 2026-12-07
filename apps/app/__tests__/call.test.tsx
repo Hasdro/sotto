@@ -516,21 +516,23 @@ describe("in-call screen", () => {
       await render(<CallView session={session(stateFrom([real]))} mock={false} prepare />);
       expect(screen.getByTestId("call-rail")).toBeOnTheScreen();
       expect(screen.getByTestId("context-chat")).toBeOnTheScreen();
+      expect(screen.getByTestId("idle-workspace")).toBeOnTheScreen();
+      expect(screen.getByTestId("idle-up-next")).toBeOnTheScreen();
       expect(screen.getByTestId("listen-start")).toBeOnTheScreen();
       // UX2-04: no brief editor in the panel any more.
       expect(screen.queryByTestId("prep-objective")).toBeNull();
-      // UI-006: one Start listening on the screen; the prep coach does not repeat it.
-      expect(screen.getAllByRole("button", { name: "Start listening" })).toHaveLength(1);
+      // UI-006 / D-154: one Start call on the screen; the prep coach does not repeat it.
+      expect(screen.getAllByRole("button", { name: "Start call" })).toHaveLength(1);
     });
 
-    it("narrow `prepare=1` keeps the context one tap away instead of a blocking sheet (UX-008)", async () => {
+    it("narrow `prepare=1` keeps the context one tap away via Context action instead of a blocking sheet (UX-008, D-154)", async () => {
       jest.replaceProperty(RN.Platform, "OS", "web");
       jest.mocked(useIsWide).mockReturnValue(false);
       await render(<CallView session={session(stateFrom([real]))} mock={false} prepare />);
       expect(screen.queryByTestId("call-rail-sheet")).toBeNull();
       expect(screen.getByTestId("listen-start")).toBeOnTheScreen();
-      expect(screen.getByTestId("prepare-ready")).toHaveTextContent(/Your call brief is ready/);
-      await fireEvent.press(screen.getByTestId("prepare-open"));
+      expect(screen.queryByTestId("prepare-ready")).toBeNull();
+      await fireEvent.press(screen.getByTestId("idle-context-open"));
       expect(screen.getByTestId("call-rail-sheet")).toBeOnTheScreen();
       expect(screen.getByTestId("context-chat")).toBeOnTheScreen();
       await fireEvent.press(screen.getByTestId("call-rail-sheet-close"));

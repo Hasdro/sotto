@@ -9,6 +9,10 @@ import { RoleProvider, type ViewRole } from "../lib/role";
 
 let mockHealth: ConfigHealth = { status: "ok", reasons: [] };
 let mockCompany: Record<string, unknown> = {};
+let mockCallPhase: "idle" | "live" | "ended" | null = null;
+jest.mock("../features/call/CallSessionProvider", () => ({
+  useCallPhase: () => mockCallPhase,
+}));
 jest.mock("../lib/cloud", () => ({
   configHealth: () => mockHealth,
   refreshFeatures: jest.fn(async () => {}),
@@ -23,7 +27,7 @@ jest.mock("../lib/useCloud", () => ({
 }));
 const mockPush = jest.fn();
 jest.mock("expo-router", () => ({
-  usePathname: () => "/home",
+  usePathname: () => "/history",
   useRouter: () => ({ push: (h: string) => mockPush(h) }),
   router: { push: (h: string) => mockPush(h) },
 }));
@@ -58,6 +62,7 @@ const wrap = (role: ViewRole) =>
 beforeEach(() => {
   mockPush.mockReset();
   mockCompany = company();
+  mockCallPhase = null;
 });
 
 describe("config health banner", () => {
@@ -114,5 +119,18 @@ describe("config health banner", () => {
     await wrap("agent");
     expect(screen.getByTestId("calls-paused")).toBeOnTheScreen();
     expect(screen.queryByTestId("health-banner")).toBeNull();
+  });
+
+  it("hides health and trial banners during a live call while keeping paused banners (D-154)", async () => {
+    mockCallPhase = "live";
+    mockHealth = { status: "needs_attention", reasons: [smtp] };
+    await wrap("admin");
+    expect(screen.queryByTestId("health-banner")).toBeNull();
+    expect(screen.queryByTestId("plan-banner")).toBeNull();
+    expect(screen.queryByTestId("shell-banner")).toBeNull();
+
+    mockCompany = company({ status: "expired", can_call: false });
+    await wrap("agent");
+    expect(screen.getByTestId("calls-paused")).toBeOnTheScreen();
   });
 });

@@ -1,11 +1,12 @@
-/** UX2-10 Quiet Home: at most four blocks, five recent calls, and review rows titled by the
- * contact or company and date, never by the call's id. */
+/** UX2-10 & D-154 Idle Call Workspace: hero Start call + conditional Up next cards (3 recent
+ * calls max, hidden when empty), and review rows titled by the contact or company and date,
+ * never by the call's id. */
 import { UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 import * as ReactNative from "react-native";
+import { IdleWorkspace } from "../features/call/components/IdleWorkspace";
 import { ReviewQueueCard } from "../features/coach/ReviewQueueCard";
-import { HomeScreen } from "../features/home/HomeScreen";
 import { LocaleProvider } from "../lib/locale";
 import { DEFAULT_PREFS, setPrefs } from "../lib/prefs";
 import { RoleProvider, type ViewRole } from "../lib/role";
@@ -95,7 +96,11 @@ beforeEach(() => {
     whatsapp: { state: "off_by_org" },
   };
   // The first-run checklist sits above the blocks until done; these tests start after it.
-  setPrefs({ ...DEFAULT_PREFS, audioChecked: true, setupDone: ["zoho", "practice"] });
+  setPrefs({
+    ...DEFAULT_PREFS,
+    audioChecked: true,
+    setupDone: ["zoho", "practice", "playbook", "invite", "messaging"],
+  });
 });
 
 /** The rendered direct children of a host view, by testID. */
@@ -117,33 +122,44 @@ function childIds(testID: string): string[] {
   return (host?.children ?? []).map((c) => c.props?.testID ?? "?");
 }
 
-describe("Quiet Home (UX2-10)", () => {
-  it("home shows at most four blocks", async () => {
+describe("Idle Call workspace (UX2-10, D-154)", () => {
+  it("shows the hero and conditional Up next cards with no clutter", async () => {
     signedIn("admin");
     mockCalls = [call(0)];
-    await wrap(<HomeScreen today={() => <ReactNative.View testID="needs-you" />} />, "admin");
+    await wrap(
+      <IdleWorkspace
+        computer
+        onStart={jest.fn()}
+        today={() => <ReactNative.View testID="needs-you" />}
+      />,
+      "admin",
+    );
     await waitFor(() => expect(screen.getByTestId("home-next-meeting")).toBeOnTheScreen());
-    const blocks = ["home-header", ...childIds("home-blocks")];
-    expect(blocks).toEqual(["home-header", "home-next-meeting", "home-needs-slot", "home-recent"]);
-    expect(blocks.length).toBeLessThanOrEqual(4);
+    expect(screen.getByTestId("idle-next")).toBeOnTheScreen();
+    expect(childIds("idle-up-next")).toEqual(["home-next-meeting", "needs-you", "home-recent"]);
     for (const gone of [
       "home-stat-calls",
       "home-last-tip",
       "home-company",
       "home-playbook",
       "home-my-questions",
+      "home-last-call",
     ])
       expect(screen.queryByTestId(gone)).toBeNull();
-    expect(screen.getByTestId("home-start")).toBeOnTheScreen();
+    expect(screen.getByTestId("start-call")).toBeOnTheScreen();
     await fireEvent.press(screen.getByTestId("home-next-meeting-prepare"));
   });
 
-  it("recent calls shows at most 5", async () => {
+  it("recent calls shows at most 3 and hides completely when empty", async () => {
     signedIn("agent");
-    mockCalls = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => call(i));
-    await wrap(<HomeScreen />);
-    const rows = childIds("home-recent").filter((id) => /^home-(last-call|recent-)/.test(id));
-    expect(rows).toHaveLength(5);
+    mockCalls = [];
+    await wrap(<IdleWorkspace computer onStart={jest.fn()} />);
+    expect(screen.queryByTestId("home-recent")).toBeNull();
+
+    mockCalls = [0, 1, 2, 3, 4, 5].map((i) => call(i));
+    await wrap(<IdleWorkspace computer onStart={jest.fn()} />);
+    const rows = childIds("home-recent").filter((id) => /^home-recent-/.test(id));
+    expect(rows).toHaveLength(3);
     expect(screen.getByTestId("home-see-all")).toBeOnTheScreen();
   });
 
@@ -156,7 +172,7 @@ describe("Quiet Home (UX2-10)", () => {
       page: 1,
     });
     signedIn("agent");
-    await wrap(<HomeScreen />);
+    await wrap(<IdleWorkspace computer onStart={jest.fn()} />);
     await waitFor(() => expect(api.zohoMeetings).toHaveBeenCalled());
     expect(screen.queryByTestId("home-next-meeting")).toBeNull();
   });

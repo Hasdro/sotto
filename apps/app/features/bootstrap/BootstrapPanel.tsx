@@ -29,16 +29,15 @@ function defaultFetch(): typeof fetch | undefined {
     : (require("expo/fetch") as { fetch: typeof fetch }).fetch;
 }
 
-export function useBootstrap() {
+export function useBootstrap(enabled = true) {
   const [state, setState] = useState<BootstrapState | null>(null);
-  const reload = useCallback(
-    () =>
-      bootstrapApi.state().then(
-        (s) => setState(s),
-        () => setState(null),
-      ),
-    [],
-  );
+  const reload = useCallback(() => {
+    if (!enabled) return Promise.resolve();
+    return bootstrapApi.state().then(
+      (s) => setState(s),
+      () => setState(null),
+    );
+  }, [enabled]);
   useEffect(() => {
     void reload();
   }, [reload]);
@@ -48,6 +47,7 @@ export function useBootstrap() {
 type PanelProps = {
   bundle: CallBundle | null;
   onApproved: () => void;
+  onChanged?: () => void;
   fetchFn?: typeof fetch;
 };
 
@@ -59,7 +59,7 @@ export function BootstrapPanel(props: PanelProps) {
   );
 }
 
-function Bootstrap({ bundle, onApproved, fetchFn }: PanelProps) {
+function Bootstrap({ bundle, onApproved, onChanged, fetchFn }: PanelProps) {
   const bt = useBootText();
   const { state, reload } = useBootstrap();
   const [source, setSource] = useState<BootstrapSource>("website");
@@ -106,6 +106,7 @@ function Bootstrap({ bundle, onApproved, fetchFn }: PanelProps) {
       const { added } = await bootstrapApi.drafts(source, pairs);
       setPhase({ kind: "added", count: added });
       void reload();
+      onChanged?.();
     } catch (err) {
       setPhase({ kind: "failed", error: err instanceof Error ? err.message : String(err) });
     }
@@ -207,6 +208,7 @@ function Bootstrap({ bundle, onApproved, fetchFn }: PanelProps) {
               d={d}
               onDone={(approved) => {
                 void reload();
+                onChanged?.();
                 if (approved) onApproved();
               }}
             />

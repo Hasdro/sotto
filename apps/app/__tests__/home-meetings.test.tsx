@@ -4,7 +4,7 @@ import { UIProvider } from "@sotto/ui";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { MeetingDetail } from "../features/crm/api";
 import { attachedBriefText, resetCall } from "../features/crm/attached";
-import { HomeMeetings } from "../features/crm/HomeMeetings";
+import { HomeMeetings, NextMeeting } from "../features/crm/HomeMeetings";
 import { mockLookup, mockMeetings } from "../features/crm/mock";
 import { whenText } from "../features/crm/UpcomingMeetings";
 import { LocaleProvider } from "../lib/locale";
@@ -148,5 +148,32 @@ describe("HomeMeetings", () => {
     await waitFor(() => expect(loaded).toHaveBeenCalled());
     expect(loaded.mock.calls[0][0][0].title).toBe("Acme renewal call");
     expect(screen.getAllByTestId(/^meeting-\d+$/).length).toBeLessThanOrEqual(3);
+  });
+
+  it("NextMeeting renders in the idle Call workspace only when a meeting is within 24h (D-154)", async () => {
+    signedIn({ state: "available" });
+    const soon = new Date(Date.now() + 3_600_000).toISOString();
+    const loaded = jest.fn();
+    await wrap(
+      <NextMeeting
+        source={{
+          meetings: async () => {
+            const base = await mockMeetings.meetings(1);
+            const first = base.meetings[0];
+            return {
+              meetings: first ? [{ ...first, id: ID, start: soon, end: soon }] : [],
+              more: false,
+              page: 1,
+            };
+          },
+          detail: mockMeetings.detail,
+        }}
+        brief={mockLookup.meetingBrief}
+        onLoaded={loaded}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("home-next-meeting")).toBeOnTheScreen());
+    expect(loaded).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("home-next-meeting")).toHaveTextContent(/Acme renewal call/);
   });
 });

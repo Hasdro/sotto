@@ -13,7 +13,6 @@ export type ViewRole = "agent" | "manager" | "admin";
 export const VIEW_ROLES: readonly ViewRole[] = ["agent", "manager", "admin"];
 
 export type Area =
-  | "/home"
   | "/call"
   | "/history"
   | "/playbook"
@@ -24,25 +23,15 @@ export type Area =
   | "/settings";
 
 /**
- * UX2-07 (D-144): the sidebar shows Home, Call, History and Playbook to agents (the playbook
- * read-only), adds Insights (`/reports`) for managers and Admin for admins. `/inbox` (Playbook ›
- * Open questions) and `/intelligence` (Insights › Patterns) are tabs now, kept here as areas so
- * the same table gates them; agents still never see escalations (draft D-050).
+ * UX3 (D-154): the sidebar shows Call, History and Playbook to agents (the playbook read-only),
+ * adds Insights (`/reports`) for managers and Admin for admins. `/inbox` (Playbook › Open
+ * questions) and `/intelligence` (Insights › Patterns) are tabs now, kept here as areas so the
+ * same table gates them; agents still never see escalations (draft D-050).
  */
 export const ROLE_AREAS: Record<ViewRole, readonly Area[]> = {
-  agent: ["/home", "/call", "/history", "/playbook", "/settings"],
-  manager: [
-    "/home",
-    "/call",
-    "/history",
-    "/playbook",
-    "/reports",
-    "/intelligence",
-    "/inbox",
-    "/settings",
-  ],
+  agent: ["/call", "/history", "/playbook", "/settings"],
+  manager: ["/call", "/history", "/playbook", "/reports", "/intelligence", "/inbox", "/settings"],
   admin: [
-    "/home",
     "/call",
     "/history",
     "/playbook",
@@ -65,7 +54,15 @@ const AREAS: readonly Area[] = [
 
 /** The gated area a path belongs to, or null for pages every role may open (e.g. /gallery). */
 export function areaOf(pathname: string): Area | null {
-  if (pathname === "/" || pathname === "") return "/call";
+  if (
+    pathname === "/" ||
+    pathname === "" ||
+    pathname === "/home" ||
+    pathname.startsWith("/home/") ||
+    pathname.startsWith("/home?")
+  ) {
+    return "/call";
+  }
   return AREAS.find((a) => pathname === a || pathname.startsWith(`${a}/`)) ?? null;
 }
 

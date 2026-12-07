@@ -50,10 +50,11 @@ describe("Context prep UI & live CallStatePanel wiring", () => {
     expect(ui.queryByTestId("quick-context-input")).toBeNull();
     expect(agentNote()).toBe("");
 
+    await fireEvent.press(ui.getByTestId("start-who-toggle"));
     await fireEvent(ui.getByTestId("prior-calls-toggle"), "valueChange", true);
     expect(priorCallsEnabled()).toBe(true);
 
-    await fireEvent.press(ui.getByRole("button", { name: "Start listening" }));
+    await fireEvent.press(ui.getByRole("button", { name: "Start call" }));
     expect(onStart).toHaveBeenCalledTimes(1);
   });
 
@@ -91,6 +92,8 @@ describe("Context prep UI & live CallStatePanel wiring", () => {
     );
     expect(ui.queryByTestId("quick-context-input")).toBeNull();
     expect(ui.getByText("مع من هذه المكالمة؟")).toBeTruthy();
+    expect(ui.queryByTestId("prior-calls-toggle")).toBeNull();
+    await fireEvent.press(ui.getByTestId("start-who-toggle"));
     expect(ui.getByTestId("prior-calls-toggle")).toBeTruthy();
   });
 });

@@ -8,6 +8,7 @@ import * as ReactNative from "react-native";
 import AdminKnowledgeRoute from "../app/admin/knowledge";
 import SettingsScreen from "../app/settings";
 import { ADMIN_GROUPS } from "../features/admin/pages";
+import { t } from "../lib/i18n";
 import { LocaleProvider } from "../lib/locale";
 import { RoleProvider, type ViewRole } from "../lib/role";
 
@@ -125,6 +126,17 @@ describe("personal Settings", () => {
     await wrap("agent");
     await fireEvent.press(screen.getByText("Advanced"));
     expect(screen.getByTestId("settings-record")).toBeOnTheScreen();
+  });
+
+  it("replays the tutorial on /call and localizes local models in EN and AR (D-154)", async () => {
+    signedIn("agent");
+    mockPush.mockReset();
+    await wrap("agent");
+    await fireEvent.press(screen.getByText("Advanced"));
+    await fireEvent.press(screen.getByTestId("settings-tutorial"));
+    expect(mockPush).toHaveBeenCalledWith("/call");
+    expect(t("settings.localModels", "en")).toBe("Local & offline models");
+    expect(t("settings.localModels", "ar")).toBe("النماذج المحلية ودون إنترنت");
   });
 });
 

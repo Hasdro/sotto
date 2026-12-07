@@ -59,7 +59,7 @@ export default function HistoryScreen() {
   if (!sampleDataAllowed()) {
     return (
       <Screen scroll maxWidth={layout.readableMaxWidth + 160} testID="history" style={styles.page}>
-        <PageHeader icon="history" title={t("history.title")} subtitle={t("history.subtitle")} />
+        <PageHeader icon="history" title={t("history.title")} />
         {mine && mine.length > 0 ? (
           <TextField
             accessibilityLabel={t("history.search")}
@@ -98,7 +98,7 @@ export default function HistoryScreen() {
   }
   return (
     <Screen scroll maxWidth={layout.readableMaxWidth + 160} testID="history" style={styles.page}>
-      <PageHeader icon="history" title={t("history.title")} subtitle={t("history.subtitle")} />
+      <PageHeader icon="history" title={t("history.title")} />
       {mine && mine.length > 0 ? (
         <>
           <Text variant="label" weight="medium" tone="muted" accessibilityRole="header">
@@ -296,7 +296,6 @@ function CallList({
                 <Fact icon="clock" text={formatTime(call.startedAt, locale)} />
                 <Fact icon="timer" text={t("history.minutes", { count: call.minutes })} />
                 <Fact icon="cards" text={t(countKey("home.cardsN", cards), { n: cards })} />
-                <Fact icon={meta.icon} text={sourceName(call.source ?? "computer", locale)} />
                 {call.success !== undefined ? (
                   <ChanceMeter success={call.success} testID={`history-chance-${call.id}`} />
                 ) : null}
