@@ -26,10 +26,11 @@ from tests.cloud.llm_mock import (
 )
 
 H = {"origin": ORIGIN}
+DEEPSEEK = "sk-ds-" + "p" * 30
 GROQ = "gsk_" + "p" * 30
 GEMINI = "gem_" + "g" * 30
 AAI = "aai-" + "q" * 20
-OWN_GROQ = "gsk_" + "o" * 30
+OWN_DEEPSEEK = "sk-ds-" + "o" * 30
 URL = "/api/v1/llm/stream"
 
 
@@ -45,6 +46,7 @@ def client(store: CloudStore, seed: Seed, upstream: Upstream) -> TestClient:
 
 def _platform_keys(owner: TestClient) -> None:
     for env, value in (
+        ("DEEPSEEK_API_KEY", DEEPSEEK),
         ("GROQ_API_KEY", GROQ),
         ("GEMINI_API_KEY", GEMINI),
         ("ASSEMBLYAI_API_KEY", AAI),
@@ -108,14 +110,14 @@ def test_bundle_has_no_keys_and_says_it_uses_the_proxy(
     s = sign_up()
     _platform_keys(owner)
     allow_byo(store, s)
-    own_key(store, s, "GROQ_API_KEY", OWN_GROQ)
+    own_key(store, s, "DEEPSEEK_API_KEY", OWN_DEEPSEEK)
     raw = owner.get("/api/v1/bundle", headers=s["auth"])
     b = raw.json()
     assert b["keys"] == {}
     assert b["llm_proxy"] is True
     assert b["v"] == 1
-    assert "GROQ_API_KEY" in b["key_status"]  # names and times only
-    for secret in (GROQ, GEMINI, AAI, OWN_GROQ):
+    assert "DEEPSEEK_API_KEY" in b["key_status"]  # names and times only
+    for secret in (DEEPSEEK, GROQ, GEMINI, AAI, OWN_DEEPSEEK):
         assert secret not in raw.text
 
 
@@ -147,8 +149,8 @@ def test_stream_follows_the_wire_contract(
         {"usage": {"input_tokens": 100000, "output_tokens": 50000}},
     ]
     assert ev[-1] == "[DONE]"
-    assert upstream.last_auth() == f"Bearer {GROQ}"
-    assert GROQ not in r.text
+    assert upstream.last_auth() == f"Bearer {DEEPSEEK}"
+    assert DEEPSEEK not in r.text
 
 
 def test_stream_without_vendor_usage_sends_no_usage_event(
@@ -472,26 +474,26 @@ def test_a_byo_key_serves_only_its_own_company(
     a = sign_up("Alpha", "admin@a.test")
     b = sign_up("Beta", "admin@b.test")
     allow_byo(store, a)
-    own_key(store, a, "GROQ_API_KEY", OWN_GROQ)
+    own_key(store, a, "DEEPSEEK_API_KEY", OWN_DEEPSEEK)
 
     # No platform key at all: B has nothing; A has its own.
     r = owner.post(URL, json=_payload(), headers=b["auth"])
     assert r.status_code == 400
     assert r.json()["code"] == "no_key"
     assert owner.post(URL, json=_payload(), headers=a["auth"]).status_code == 200
-    assert upstream.last_auth() == f"Bearer {OWN_GROQ}"
+    assert upstream.last_auth() == f"Bearer {OWN_DEEPSEEK}"
 
     _platform_keys(owner)
     assert owner.post(URL, json=_payload(), headers=b["auth"]).status_code == 200
-    assert upstream.last_auth() == f"Bearer {GROQ}"  # B never sees A's key
+    assert upstream.last_auth() == f"Bearer {DEEPSEEK}"  # B never sees A's key
     assert owner.post(URL, json=_payload(), headers=a["auth"]).status_code == 200
-    assert upstream.last_auth() == f"Bearer {OWN_GROQ}"
+    assert upstream.last_auth() == f"Bearer {OWN_DEEPSEEK}"
 
     # A BYO key does not work without the BYO entitlement.
     with store._tx() as db:
         db.execute("DELETE FROM company_byo WHERE company_id = ?", (a["company"]["id"],))
     assert owner.post(URL, json=_payload(), headers=a["auth"]).status_code == 200
-    assert upstream.last_auth() == f"Bearer {GROQ}"
+    assert upstream.last_auth() == f"Bearer {DEEPSEEK}"
 
 
 def _cap(owner: TestClient, s: dict[str, Any], usd: float | None) -> None:
@@ -507,7 +509,7 @@ def test_cap_withholds_platform_keys_but_not_byo(
     b = sign_up("Beta", "admin@b.test")
     _platform_keys(owner)
     allow_byo(store, b)
-    own_key(store, b, "GROQ_API_KEY", OWN_GROQ)
+    own_key(store, b, "DEEPSEEK_API_KEY", OWN_DEEPSEEK)
     for s in (a, b):
         # an earlier platform request already used the whole (tiny) budget
         owner.post(URL, json=_payload(), headers=s["auth"])
@@ -520,7 +522,7 @@ def test_cap_withholds_platform_keys_but_not_byo(
     assert upstream.requests == []
 
     assert owner.post(URL, json=_payload(), headers=b["auth"]).status_code == 200
-    assert upstream.last_auth() == f"Bearer {OWN_GROQ}"
+    assert upstream.last_auth() == f"Bearer {OWN_DEEPSEEK}"
 
 
 def test_ledger_enforces_the_cap_even_when_usage_reports_zero_cards(
@@ -549,7 +551,7 @@ def test_byo_requests_are_booked_at_zero_cost(
 ) -> None:
     s = sign_up()
     allow_byo(store, s)
-    own_key(store, s, "GROQ_API_KEY", OWN_GROQ)
+    own_key(store, s, "DEEPSEEK_API_KEY", OWN_DEEPSEEK)
     assert owner.post(URL, json=_payload(), headers=s["auth"]).status_code == 200
     row = _ledger(store, s["company"]["id"])[0]
     assert (row["key_source"], row["cost_usd"]) == ("company", 0.0)

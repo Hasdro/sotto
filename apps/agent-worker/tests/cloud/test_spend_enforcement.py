@@ -21,7 +21,7 @@ from tests.cloud.conftest import ORIGIN, OWNER_EMAIL, SignUp, fake_minter
 from tests.cloud.llm_mock import TINY_BODY, Upstream, proxy_client, stream_intake
 
 H = {"origin": ORIGIN}
-GROQ = "gsk_" + "p" * 30
+DEEPSEEK = "sk-ds-" + "p" * 30
 AAI = "aai-" + "q" * 20
 
 
@@ -85,10 +85,10 @@ def test_reaching_the_cap_withholds_platform_keys_and_stt_tokens(
 ) -> None:
     key = _Key(owner, upstream)
     s = sign_up()
-    owner.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ}, headers=H)
+    owner.put("/api/owner/keys/DEEPSEEK_API_KEY", json={"value": DEEPSEEK}, headers=H)
     owner.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": AAI}, headers=H)
     _cap(owner, s, 1_000.0)
-    assert key(s) == GROQ
+    assert key(s) == DEEPSEEK
     assert owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 200
 
     _report(owner, s, "c1")
@@ -99,7 +99,7 @@ def test_reaching_the_cap_withholds_platform_keys_and_stt_tokens(
     assert r.json()["code"] == "plan_blocked"
 
     _cap(owner, s, None)  # no cap: nothing enforced again
-    assert key(s) == GROQ
+    assert key(s) == DEEPSEEK
 
 
 def test_byo_keys_keep_working_at_the_cap(
@@ -109,12 +109,12 @@ def test_byo_keys_keep_working_at_the_cap(
     s = sign_up()
     allow_byo(store, s)
     owner.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": AAI}, headers=H)
-    own_groq = "gsk_" + "c" * 30
+    own_deepseek = "sk-ds-" + "c" * 30
     own_aai = "aai-" + "c" * 20
-    own_key(store, s, "GROQ_API_KEY", own_groq)
+    own_key(store, s, "DEEPSEEK_API_KEY", own_deepseek)
     _report(owner, s, "c1")
     _cap(owner, s, 0.000001)
-    assert key(s) == own_groq
+    assert key(s) == own_deepseek
     # No own STT key: the platform one is withheld.
     assert owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 402
     own_key(store, s, "ASSEMBLYAI_API_KEY", own_aai)
@@ -126,7 +126,7 @@ def test_llm_ledger_enforces_cap_despite_zero_ai_cards_usage_report(
 ) -> None:
     key = _Key(owner, upstream)
     s = sign_up()
-    owner.put("/api/owner/keys/GROQ_API_KEY", json={"value": GROQ}, headers=H)
+    owner.put("/api/owner/keys/DEEPSEEK_API_KEY", json={"value": DEEPSEEK}, headers=H)
     owner.put("/api/owner/keys/ASSEMBLYAI_API_KEY", json={"value": AAI}, headers=H)
     _cap(owner, s, 0.01)
 
@@ -136,13 +136,13 @@ def test_llm_ledger_enforces_cap_despite_zero_ai_cards_usage_report(
         s["company"]["id"],
         s["user"]["id"],
         "suggest",
-        "groq",
-        "openai/gpt-oss-20b",
+        "deepseek",
+        "deepseek-flash",
         "company",
         500_000,
         500_000,
     )
-    assert key(s) == GROQ
+    assert key(s) == DEEPSEEK
     assert owner.post("/api/v1/stt-token/assemblyai", headers=s["auth"]).status_code == 200
 
     # Platform ledger spend crosses $0.01; spoofed usage with ai_cards=0 cannot clear it.
@@ -150,8 +150,8 @@ def test_llm_ledger_enforces_cap_despite_zero_ai_cards_usage_report(
         s["company"]["id"],
         s["user"]["id"],
         "suggest",
-        "groq",
-        "openai/gpt-oss-20b",
+        "deepseek",
+        "deepseek-flash",
         "platform",
         100_000,
         50_000,

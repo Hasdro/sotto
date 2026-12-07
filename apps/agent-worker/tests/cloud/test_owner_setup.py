@@ -23,8 +23,7 @@ STANDALONE_PAGES = {"/owner/logs.html", "/owner/local-models.html"}
 H = {"origin": ORIGIN}
 # The keys the four live stages use by default (seed/models/default.yaml).
 LIVE_KEYS = {
-    "GROQ_API_KEY": "groq",
-    "GEMINI_API_KEY": "gemini",
+    "DEEPSEEK_API_KEY": "deepseek",
     "ASSEMBLYAI_API_KEY": "assemblyai",
     "SPEECHMATICS_API_KEY": "speechmatics",
 }
@@ -115,28 +114,27 @@ def test_one_unrelated_key_does_not_pass_the_providers_card(store: CloudStore, s
 def test_the_providers_card_passes_only_when_all_four_stages_have_a_working_key(
     store: CloudStore, seed: Seed
 ) -> None:
-    _save_key(store, "GROQ_API_KEY")
+    _save_key(store, "DEEPSEEK_API_KEY")
     card = _steps(store, seed)["providers"]
     assert card["ok"] is False
-    assert card["status"] == "Providers: 1 of 4 stages ready"
-    assert "Live suggestion (backup): no Google Gemini key" in card["detail"]
-    for env in ("GEMINI_API_KEY", "ASSEMBLYAI_API_KEY", "SPEECHMATICS_API_KEY"):
+    assert card["status"] == "Providers: 2 of 4 stages ready"
+    assert "Speech-to-text (main): no AssemblyAI key" in card["detail"]
+    for env in ("ASSEMBLYAI_API_KEY", "SPEECHMATICS_API_KEY"):
         _save_key(store, env)
     card = _steps(store, seed)["providers"]
     assert card["ok"] is True
     assert card["status"] == "Providers: main + backup LLM and STT ready ✓"
-    assert "Live suggestion (main): Groq key works" in card["detail"]
+    assert "Live suggestion (main): DeepSeek key works" in card["detail"]
 
 
 def test_a_failed_or_untested_key_is_not_ready(store: CloudStore, seed: Seed) -> None:
-    _save_key(store, "GROQ_API_KEY")
-    _save_key(store, "GEMINI_API_KEY", tested=False)
+    _save_key(store, "DEEPSEEK_API_KEY", tested=False)
     _save_key(store, "ASSEMBLYAI_API_KEY", tested=None)
     _save_key(store, "SPEECHMATICS_API_KEY")
     card = _steps(store, seed)["providers"]
     assert card["ok"] is False
-    assert card["status"] == "Providers: 2 of 4 stages ready"
-    assert "Live suggestion (backup): Google Gemini key failed its last test" in card["detail"]
+    assert card["status"] == "Providers: 1 of 4 stages ready"
+    assert "Live suggestion (main): DeepSeek key failed its last test" in card["detail"]
     assert "Speech-to-text (main): AssemblyAI key saved, not tested yet" in card["detail"]
 
 
@@ -288,19 +286,17 @@ def test_test_it_on_providers_tests_each_saved_key_with_its_vendor(
         assert r.status_code == 200, r.text
     vendors.listed.clear()
     vendors.minted.clear()
-    vendors.fail.add("gemini")
+    vendors.fail.add("deepseek")
     body = _test_it(console, "providers")
-    assert sorted(vendors.listed) == ["gemini", "groq"]
+    assert vendors.listed == ["deepseek"]
     assert sorted(vendors.minted) == ["assemblyai", "speechmatics"]
     assert body["step"]["id"] == "providers"
     assert body["step"]["ok"] is False
-    assert (
-        "Live suggestion (backup): Google Gemini key failed its last test" in body["step"]["detail"]
-    )
+    assert "Live suggestion (main): DeepSeek key failed its last test" in body["step"]["detail"]
     assert body["test"]["ok"] is False
     assert isinstance(body["test"]["at"], int)
     assert body["test"]["summary"] == (
-        "Tested 4 saved keys with their vendors: Groq, Google Gemini, AssemblyAI, Speechmatics."
+        "Tested 3 saved keys with their vendors: DeepSeek, AssemblyAI, Speechmatics."
     )
     vendors.fail.clear()
     body = _test_it(console, "providers")
@@ -320,14 +316,16 @@ def test_test_it_on_providers_with_no_key_calls_no_vendor(
 
 def test_test_it_names_the_stages_it_could_not_test(console: TestClient, vendors: Vendors) -> None:
     r = console.put(
-        "/api/owner/keys/GROQ_API_KEY", json={"value": "test-groq-key-0123456789"}, headers=H
+        "/api/owner/keys/DEEPSEEK_API_KEY",
+        json={"value": "test-deepseek-key-0123456789"},
+        headers=H,
     )
     assert r.status_code == 200, r.text
     vendors.listed.clear()
     body = _test_it(console, "providers")
-    assert vendors.listed == ["groq"]
+    assert vendors.listed == ["deepseek"]
     assert body["test"]["summary"] == (
-        "Tested 1 saved key with its vendor: Groq. No key to test for Live suggestion (backup),"
+        "Tested 1 saved key with its vendor: DeepSeek. No key to test for"
         " Speech-to-text (main), Speech-to-text (backup)."
     )
 

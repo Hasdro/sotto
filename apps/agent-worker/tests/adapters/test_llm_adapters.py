@@ -405,3 +405,118 @@ def test_adapters_create_keepalive_client_when_http_client_is_none() -> None:
     assert isinstance(a1._client._client._transport, httpx2.AsyncHTTPTransport)
     assert o1._client._client._transport._pool._keepalive_expiry == openai_adapter.KEEPALIVE_S
     assert a1._client._client._transport._pool._keepalive_expiry == anthropic_adapter.KEEPALIVE_S
+
+
+async def test_deepseek_drops_reasoning_content_and_parses_prompt_cache_hit_tokens() -> None:
+    sse = (
+        b'data: {"id":"d1","object":"chat.completion.chunk","created":1,"model":"deepseek-flash",'
+        b'"choices":[{"index":0,"delta":{"reasoning_content":"Hidden chain of thought."},'
+        b'"finish_reason":null}]}\n\n'
+        b'data: {"id":"d1","object":"chat.completion.chunk","created":1,"model":"deepseek-flash",'
+        b'"choices":[{"index":0,"delta":{"content":"SAY: Ten percent down."},'
+        b'"finish_reason":null}]}\n\n'
+        b'data: {"id":"d1","object":"chat.completion.chunk","created":1,"model":"deepseek-flash",'
+        b'"choices":[],"usage":{"prompt_tokens":200,"completion_tokens":8,'
+        b'"prompt_cache_hit_tokens":160,"prompt_cache_miss_tokens":40}}\n\n'
+        b"data: [DONE]\n\n"
+    )
+    rec = Recorder(sse)
+    llm = OpenAILLM(
+        model="deepseek-flash",
+        api_key="ds-key",
+        base_url="https://api.deepseek.com/v1",
+        provider="openai_compatible",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(rec)),
+    )
+    req = LLMRequest(
+        system="s",
+        messages=[Message(role="user", content="u")],
+        max_tokens=300,
+        temperature=0.2,
+        settings={"reasoning_effort": "none"},
+    )
+    chunks = [c async for c in llm.stream(req)]
+    assert "".join(c.text for c in chunks) == "SAY: Ten percent down."
+    assert str(rec.requests[0].url) == "https://api.deepseek.com/v1/chat/completions"
+    body = rec.json()
+    assert body["model"] == "deepseek-flash"
+    assert body["reasoning_effort"] == "none"
+    assert body["max_tokens"] == 300
+    assert body["temperature"] == 0.2
+    assert body["stream_options"] == {"include_usage": True}
+    usages = [c.usage for c in chunks if c.usage is not None]
+    assert len(usages) == 1
+    assert usages[0].prompt_tokens == 200
+    assert usages[0].completion_tokens == 8
+    assert usages[0].cached_tokens == 160
+    assert usages[0].cache_hit_ratio == pytest.approx(0.8)
+
+
+async def test_openai_compatible_caches_reasoning_effort_fallback_on_400_and_422() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body: dict[str, Any] = json.loads(request.content)
+        seen.append(body)
+        if "reasoning_effort" in body:
+            err = {"message": "Unknown field: reasoning_effort", "type": "invalid_request_error"}
+            return httpx2.Response(400, json={"error": err})
+        if "stream_options" in body:
+            err = {"message": "Extra inputs are not permitted", "type": "validation_error"}
+            return httpx2.Response(422, json={"error": err})
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, content=OPENAI_BODY
+        )
+
+    llm = OpenAILLM(
+        model="local-model",
+        api_key="unused",
+        base_url="http://127.0.0.1:11434/v1",
+        provider="openai_compatible",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+    )
+    req = LLMRequest(
+        system="s",
+        messages=[Message(role="user", content="u")],
+        max_tokens=100,
+        settings={"reasoning_effort": "none"},
+    )
+    assert "".join([c.text async for c in llm.stream(req)]) == "ANSWER: Yes."
+    assert len(seen) == 3
+    assert "reasoning_effort" in seen[0]
+    assert "stream_options" in seen[0]
+    assert "reasoning_effort" not in seen[1]
+    assert "stream_options" in seen[1]
+    assert "reasoning_effort" not in seen[2]
+    assert "stream_options" not in seen[2]
+
+    # Next call skips both rejected fields with 0 extra RTT.
+    assert "".join([c.text async for c in llm.stream(req)]) == "ANSWER: Yes."
+    assert len(seen) == 4
+    assert "reasoning_effort" not in seen[3]
+    assert "stream_options" not in seen[3]
+
+    # Generic unknown-field error after stream_options is stripped falls back on reasoning_effort.
+    seen2: list[dict[str, Any]] = []
+
+    def generic_handler(request: httpx2.Request) -> httpx2.Response:
+        body: dict[str, Any] = json.loads(request.content)
+        seen2.append(body)
+        if "stream_options" in body or "reasoning_effort" in body:
+            err = {"message": "Additional properties are not allowed", "type": "validation_error"}
+            return httpx2.Response(422, json={"error": err})
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, content=OPENAI_BODY
+        )
+
+    llm2 = OpenAILLM(
+        model="local-model",
+        api_key="unused",
+        base_url="http://127.0.0.1:11434/v1",
+        provider="openai_compatible",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(generic_handler)),
+    )
+    assert "".join([c.text async for c in llm2.stream(req)]) == "ANSWER: Yes."
+    assert len(seen2) == 3
+    assert "reasoning_effort" not in seen2[2]
+    assert "stream_options" not in seen2[2]

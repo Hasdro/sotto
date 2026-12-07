@@ -226,18 +226,29 @@ async function failure(res: Response, vendor: string): Promise<ProviderHttpError
   return new ProviderHttpError(message, res.status, detail, parseRetryAfterHeader(res));
 }
 
-function rejectsStreamOptions(err: ProviderHttpError): boolean {
+function rejectsUnknownField(err: ProviderHttpError): boolean {
   const msg = `${err.message} ${err.bodyDetail}`.toLowerCase();
-  if (msg.includes("stream_options")) return true;
   return ["unknown field", "unrecognized", "extra inputs", "additional properties"].some((h) =>
     msg.includes(h),
   );
+}
+
+function rejectsStreamOptions(err: ProviderHttpError): boolean {
+  const msg = `${err.message} ${err.bodyDetail}`.toLowerCase();
+  if (msg.includes("stream_options")) return true;
+  return rejectsUnknownField(err);
+}
+
+function rejectsReasoningEffort(err: ProviderHttpError): boolean {
+  const msg = `${err.message} ${err.bodyDetail}`.toLowerCase();
+  return msg.includes("reasoning_effort");
 }
 
 type RawOpenAIUsage = {
   prompt_tokens?: unknown;
   completion_tokens?: unknown;
   cached_tokens?: unknown;
+  prompt_cache_hit_tokens?: unknown;
   prompt_tokens_details?: { cached_tokens?: unknown } | null;
 };
 
@@ -246,7 +257,12 @@ function extractOpenAIUsage(raw: RawOpenAIUsage | null | undefined): LLMUsage | 
   const promptTokens = Number(raw.prompt_tokens ?? 0) || 0;
   const completionTokens = Number(raw.completion_tokens ?? 0) || 0;
   const cachedTokens =
-    Number(raw.prompt_tokens_details?.cached_tokens ?? raw.cached_tokens ?? 0) || 0;
+    Number(
+      raw.prompt_tokens_details?.cached_tokens ||
+        raw.prompt_cache_hit_tokens ||
+        raw.cached_tokens ||
+        0,
+    ) || 0;
   return {
     prompt_tokens: promptTokens,
     completion_tokens: completionTokens,
@@ -267,6 +283,8 @@ export class OpenAIChat implements LLMAdapter {
   private readonly fetchFn: Fetch;
 
   private supportsStreamOptions = true;
+
+  private supportsReasoningEffort = true;
 
   constructor(
     provider: string,
@@ -319,33 +337,35 @@ export class OpenAIChat implements LLMAdapter {
       body.max_tokens = req.max_tokens;
       body.temperature = req.temperature;
     }
-    if (req.settings.reasoning_effort != null)
+    if (this.supportsReasoningEffort && req.settings.reasoning_effort != null)
       body.reasoning_effort = req.settings.reasoning_effort;
-    let res = await this.fetchFn(this.url, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(body),
-      signal,
-    });
-    if (!res.ok) {
+    let res: Response;
+    for (;;) {
+      res = await this.fetchFn(this.url, {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal,
+      });
+      if (res.ok) break;
       const err = await failure(res, this.provider);
-      if (
-        "stream_options" in body &&
-        (err.statusCode === 400 || err.statusCode === 422) &&
-        rejectsStreamOptions(err)
-      ) {
+      if (err.statusCode !== 400 && err.statusCode !== 422) throw err;
+      if ("reasoning_effort" in body && rejectsReasoningEffort(err)) {
+        this.supportsReasoningEffort = false;
+        delete body.reasoning_effort;
+        continue;
+      }
+      if ("stream_options" in body && rejectsStreamOptions(err)) {
         this.supportsStreamOptions = false;
         delete body.stream_options;
-        res = await this.fetchFn(this.url, {
-          method: "POST",
-          headers: this.headers(),
-          body: JSON.stringify(body),
-          signal,
-        });
-        if (!res.ok || !res.body) throw await failure(res, this.provider);
-      } else {
-        throw err;
+        continue;
       }
+      if ("reasoning_effort" in body && rejectsUnknownField(err)) {
+        this.supportsReasoningEffort = false;
+        delete body.reasoning_effort;
+        continue;
+      }
+      throw err;
     }
     if (!res.body) throw await failure(res, this.provider);
     for await (const data of sseData(res.body)) {

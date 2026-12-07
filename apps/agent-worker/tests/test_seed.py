@@ -60,13 +60,33 @@ def test_live_stages_have_a_first_token_deadline_within_r2() -> None:
 
 
 def test_backup_is_a_different_provider_host_than_the_primary() -> None:
-    # R2: one provider outage must not take out both the primary and the backup.
+    # R2: STT primary and backup stay on distinct providers; all 11 LLM stages route to DeepSeek
+    # (D-157) with `reasoning_effort: none` and a tighter fallback budget on `suggest_backup`.
     stages = _models()["stages"]
-    primary, backup = stages["suggest"], stages["suggest_backup"]
-    assert (primary["provider"], primary.get("base_url")) != (
-        backup["provider"],
-        backup.get("base_url"),
+    assert stages["stt"]["provider"] != stages["stt_backup"]["provider"]
+    llm_stages = (
+        "trigger",
+        "suggest",
+        "suggest_backup",
+        "summary",
+        "judge",
+        "memory_merge",
+        "call_state",
+        "context_merge",
+        "context_intake",
+        "quality_judge",
+        "coach_llm",
     )
+    for name in llm_stages:
+        cfg = stages[name]
+        assert cfg["provider"] == "openai_compatible", name
+        assert cfg["base_url"] == "https://api.deepseek.com/v1", name
+        assert cfg["api_key_env"] == "DEEPSEEK_API_KEY", name
+        assert cfg["model"] in ("deepseek-flash", "deepseek-v4-pro"), name
+        assert cfg.get("settings", {}).get("reasoning_effort") == "none", name
+    primary, backup = stages["suggest"], stages["suggest_backup"]
+    assert backup["first_token_ms"] < primary["first_token_ms"]
+    assert backup["settings"]["max_tokens"] < primary["settings"]["max_tokens"]
 
 
 def test_compatible_stages_name_their_key_and_use_https() -> None:
