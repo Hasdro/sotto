@@ -32,7 +32,7 @@ import { useCloud } from "../lib/useCloud";
 const hovered = (state: object) => (state as { hovered?: boolean }).hovered === true;
 
 export function ProfilePopup({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { color, card } = useTheme();
+  const { color } = useTheme();
   const glass = useGlassStyle({ elevated: true });
   const { t, locale } = useI18n();
   const rtl = useDirection() === "rtl";
@@ -126,8 +126,8 @@ export function ProfilePopup({ open, onClose }: { open: boolean; onClose: () => 
         {me ? (
           <>
             <View style={styles.head}>
-              <View style={[styles.avatar, { backgroundColor: card.answer.fill }]}>
-                <Text variant="heading" weight="semibold" color={card.answer.text}>
+              <View style={[styles.avatar, { backgroundColor: color.bubble }]}>
+                <Text variant="heading" weight="semibold" color={color.text}>
                   {me.user.name.slice(0, 1).toUpperCase()}
                 </Text>
               </View>
@@ -138,7 +138,7 @@ export function ProfilePopup({ open, onClose }: { open: boolean; onClose: () => 
                 {me.company ? (
                   <Badge
                     label={t(`home.plan.${me.company.status}`)}
-                    tone={me.company.status === "active" ? "answer" : "question"}
+                    tone={me.company.status === "active" ? "success" : "info"}
                   />
                 ) : null}
               </View>

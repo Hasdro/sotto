@@ -2,6 +2,7 @@
 
 > **Status:** adopted 14 Nov 2026 (D-041, owner request). Replaces the "Prompter's box" visual style of `docs/DESIGN.md` §2–3; the product rules of DESIGN.md (the job of the interface, one loud thing, motion never on the read path, RTL) still hold.
 > **Source of the style:** the owner's reference `docs/design/reference/muse-ai/` (extracted from muse.ai on 14 Nov 2026). Where the reference and the generic `ui-ux-pro-max` suggestions disagree, the reference wins. Where the reference and our requirements disagree (44 pt targets, WCAG AA, a safety-critical warning card), the requirement wins and the exception is listed in §10.
+> **Amended 8 Dec 2026 (D-156):** card kinds carry their own hue (tinted fill, crisp border, accent stripe, labelled kind badge) and status comes from first-class `success` / `caution` / `danger` / `info` families. §1.2, §3.2, §3.3, §4.9, §4.11, §5.3 and §10 below reflect the amendment.
 > **Code:** `packages/ui/src/tokens.ts` (React Native, the source of truth), `packages/ui/tokens.css` (generated CSS variables for HTML pages), `packages/ui/components.css` (HTML component classes). Gallery: `/gallery` in the app; screenshots in `docs/design/screens/`.
 
 ---
@@ -9,14 +10,14 @@
 ## 1. Principles
 
 1. **Paper, not chrome.** A near-white canvas (`#fcfcfc`), flat cool-gray fills, no borders or shadows on content. Depth comes from one place: translucent **glass on floating chrome only**.
-2. **One accent, used once.** Blue `#005bbf` fills the single primary action of a view — and, on the live call, the suggestion card, which *is* the primary thing. Everything else is neutral. Semantic colours (green, amber, violet, red) appear only as small dots, icon discs, bars and labels.
+2. **One accent for chrome; meaning has its own colours (D-156).** Blue `#005bbf` fills the single primary action of a view, links, focus and the active nav indicator. Card kinds carry their own hue (answer emerald, question blue, objection amber, signal violet, warning rose/red, holding neutral) as a soft tint + crisp border + accent stripe + labelled badge, so intent reads in < 0.3 s mid-call. Status (good / caution / bad / info) always comes from the `success` / `caution` / `danger` / `info` families, never from card colours.
 3. **Soft geometry.** Pills for controls, 22 px bubbles with one 6 px tail corner, 12 px rows, 24 px sheets, a 32 px composer. Radius grows with the size of the thing.
 4. **Quiet type.** One family per script, three weights (400/500/600), sentence case, no letter-spacing tricks, no bold 700, no ALL CAPS.
 5. **Fast and level motion.** 100–300 ms, standard ease, fades over slides, skeletons over spinners, soft pulses for "working". Nothing on the card's read path.
 6. **The live call stays the product.** The design spends its boldness on the suggestion card. The live screen shows only the card, the call status and one collapsed context-rail toggle (R8).
 7. **Accessible by construction.** Text ≥ 4.5:1, control outlines and focus ≥ 3:1 (tested), visible focus rings, 44 pt targets, RTL mirrored, reduced motion honoured.
 
-**Avoid:** purple/blue gradients, glass on content cards, shadows on cards/rows, 8 px-radius buttons, a second accent colour, emoji as icons, dashboards of equally weighted cards, bold uppercase labels.
+**Avoid:** purple/blue gradients, glass on content cards, shadows on cards/rows, 8 px-radius buttons, a second *chrome* accent colour, card colours used for status (or status colours for card kinds), solid saturated card fills, emoji as icons, dashboards of equally weighted cards, bold uppercase labels.
 
 ## 2. How the skill output was used
 
@@ -49,23 +50,33 @@ The reference has no dark theme; dark is derived from the ramp (same radii, same
 | `borderStrong` | `#818487` | `#818487` | input and control outlines | ≥ 3 (WCAG 1.4.11) |
 | `primary` / `onPrimary` | `#005bbf` / `#ffffff` | `#6aa8f7` / `#0b1a2e` | the one primary action, links, focus | ≥ 4.5 |
 | `focus` | `#005bbf` | `#6aa8f7` | 2 px focus ring, 2 px offset | ≥ 3 |
-| `signal` / `signalFill` / `onSignalFill` | `#0064d4` / `#e6f0fb` / `#00408a` | `#6aa8f7` / `#1c2d45` / `#cfe2fb` | live dot, unread dot, active-nav tick | ≥ 4.5 |
-| `danger` / `onDanger` | `#cb0021` / `#ffffff` | `#ff7a85` / `#2a0608` | End call, destructive | ≥ 4.5 |
-| `positive` / `negative` | `#1a7f37` / `#cb0021` | `#4cc38a` / `#ff7a85` | good/bad values, status labels | ≥ 4.5 |
+| `signal` / `signalFill` / `onSignalFill` | `#0064d4` / `#e6f0fb` / `#00408a` | `#6aa8f7` / `#1c2d45` / `#cfe2fb` | unread dot, active-nav row fill + label, user chat bubble, live "tip" card | ≥ 4.5 |
+| `success` / `successFill` / `onSuccessFill` / `successBorder` / `onSuccess` | `#047857` / `#ecfdf5` / `#065f46` / `#059669` / `#ffffff` | `#34d399` / `#0a2a1f` / `#a7f3d0` / `#10b981` / `#022c22` | Live chip + dot, Likely, connected, setup complete, positive deltas | text ≥ 4.5; border ≥ 3 |
+| `caution` / `cautionFill` / `onCautionFill` / `cautionBorder` / `onCaution` | `#b45309` / `#fffbeb` / `#78350f` / `#b45309` / `#ffffff` | `#fbbf24` / `#2d1f04` / `#fde68a` / `#f59e0b` / `#2a1a00` | Unclear, pending, approximate, talking too much, risk callout stripe | text ≥ 4.5; border ≥ 3 |
+| `danger` / `dangerFill` / `onDangerFill` / `dangerBorder` / `onDanger` | `#cb0021` / `#fff1f2` / `#9f1239` / `#e11d48` / `#ffffff` | `#ff7a85` / `#3b0d16` / `#fecdd3` / `#f43f5e` / `#2a0608` | End call, destructive, Unlikely, recording dot, errors | text ≥ 4.5; border ≥ 3 |
+| `info` / `infoFill` / `onInfoFill` / `infoBorder` / `onInfo` | `#4338ca` / `#eef2ff` / `#3730a3` / `#6366f1` / `#ffffff` | `#a5b4fc` / `#1e1b4b` / `#c7d2fe` / `#818cf8` / `#1e1b4b` | Practice chip, plan/trial info, informational notes | text ≥ 4.5; border ≥ 3 |
+| `positive` / `negative` | = `success` / = `danger` | = `success` / = `danger` | deprecated aliases (one release) | ≥ 4.5 |
 | `notice*` | `#fdf1dc` / `#6b3d00` / `#8a5300` | `#3a2a08` / `#fbe3b0` / `#f3c76a` | the R2 "Not in playbook" pill | text ≥ 4.5; border ≥ 3 on card fills |
 | `toastFill` / `onToast` / `toastBorder` | `#ffffff` / `#111112` / `#e0e2e4` | `#28292b` / `#f3f4f5` / `#818487` | toast (glass on web) | ≥ 4.5 |
 | `inverseSurface` / `onInverseSurface` | `#28292b` / `#f3f4f5` | `#f3f4f5` / `#111112` | rare inverted slabs | ≥ 4.5 |
 | `scrim` @ `scrimOpacity` 0.24 | `#111112` | `#000000` | behind sheets (light, the page reads through) | — |
 
-### 3.3 Card palettes (`themes.*.card.<type>`)
+### 3.3 Card palettes (`themes.*.card.<type>`) — D-156
 
-| Key | Light | Dark | Use |
-|---|---|---|---|
-| `fill` / `text` / `muted` | `#f3f4f5` / `#111112` / `#5c5e61` | `#28292b` / `#f3f4f5` / `#a1a4a8` | compact cards and type badges: **neutral for every type** (tested) |
-| `accent` | answer `#1a7f37` · question `#005bbf` · objection `#a15c00` · signal `#6d3fc0` · warning `#cb0021` · holding `#5c5e61` | `#4cc38a` · `#6aa8f7` · `#e5a54b` · `#b08cf5` · `#ff7a85` · `#a1a4a8` | the only place the type's hue appears: compact bar, icon disc, badge dot |
-| `heroFill` / `heroText` / `heroMuted` | answer/question/objection/signal `#005bbf` / `#ffffff` / `#d6e6fa`; warning `#cb0021` / `#ffffff` / `#ffe4e6`; holding `#f3f4f5` / `#111112` / `#5c5e61` | `#2a6ccb` / `#ffffff` / `#eef4fd`; warning `#c0303f` / `#ffffff` / `#ffe4e6`; holding `#28292b` / `#f3f4f5` / `#a1a4a8` | the live hero card (§5.3) |
+Each kind: soft tinted **fill**, 1 px crisp **border**, **accent** (6 px hero / 4 px compact stripe on the reading-start edge, icon disc, kind-badge pill), **onAccent** (kind-badge label). Text is dark ink on every fill. `heroFill`/`heroText`/`heroMuted` equal `fill`/`text`/`muted` (kept for API stability).
 
-Colour is never the only signal: each type has its own glyph (`“ ? ≠ ↗ ! …`, mirrored in RTL) and its name in words.
+| Kind | Light fill / border / accent / onAccent | Dark fill / border / accent / onAccent |
+|---|---|---|
+| answer (emerald) | `#ecfdf5` / `#059669` / `#047857` / `#ffffff` | `#0a2a1f` / `#10b981` / `#34d399` / `#022c22` |
+| question (blue) | `#eff6ff` / `#3b82f6` / `#1d4ed8` / `#ffffff` | `#0c2240` / `#3b82f6` / `#60a5fa` / `#0b1a2e` |
+| objection (amber) | `#fffbeb` / `#b45309` / `#b45309` / `#ffffff` | `#2d1f04` / `#f59e0b` / `#fbbf24` / `#2a1a00` |
+| signal (violet) | `#f5f3ff` / `#8b5cf6` / `#6d28d9` / `#ffffff` | `#231a3f` / `#8b5cf6` / `#a78bfa` / `#1e1238` |
+| warning (rose/red) | `#fff1f2` / `#e11d48` / `#cb0021` / `#ffffff` | `#3b0d16` / `#f43f5e` / `#ff7a85` / `#2a0608` |
+| holding (neutral, dashed) | `#f3f4f5` / `#818487` / `#5c5e61` / `#ffffff` | `#1f1f20` / `#818487` / `#a1a4a8` / `#111112` |
+
+All kinds: `text` `#111112` / `#f3f4f5`; `muted` `#4b4d4f` / `#b5b7bb`. Tested (tokens.test.ts): text on fill ≥ 4.5, muted ≥ 4.5, badge label on accent ≥ 4.5, glyph (fill) on accent disc ≥ 4.5, stripe on fill ≥ 3, border ≥ 3 on background, surface and its own fill, R2 `noticeBorder` inside every card ≥ 3, every kind has a distinct fill and accent.
+
+Colour is never the only signal: each kind has its own glyph (`“ ? ≠ ↗ ! …`, mirrored in RTL) and its name in words on the kind badge — hue, glyph, word.
 
 ### 3.4 Speaker bubbles (`themes.*.speaker`)
 
@@ -154,7 +165,7 @@ Row with chevron (muted), 16 w500 label, optional muted summary, 44 px, 12 px ra
 Dense admin data: hairline-framed (radius 22) with hairline row rules, **no filled header and no zebra**; header 13 w500 muted, cells 14–16; hover row `surfaceSunken`; numbers right-aligned (inline-end) with tabular figures. Phone width: `stacked` label/value blocks.
 
 ### 4.9 Navigation
-- **Sidebar** (`NavRow`, `.ss-sidebar` / `.ss-nav-row`): 248 px column on the canvas (no fill), rows 44 px (HTML 36) with 12 px radius, 18 px icon + 16 px label; current = `surfaceSunken` fill + w500 + `aria-current="page"`; section labels 13 muted. Unread = 8 px `signal` dot.
+- **Sidebar** (`NavRow`, `.ss-sidebar` / `.ss-nav-row`): 248 px column on the canvas (no fill), rows 44 px (HTML 36) with 12 px radius, 18 px icon + 16 px label; current (D-156) = `signalFill` fill, `onSignalFill` label + icon, a 3 px `primary` indicator on the reading-start edge, w500, `aria-current="page"`; hover = `surfaceSunken`; section labels 13 muted. Unread = 8 px `signal` dot.
 - **Icon rail** (`.ss-rail`, optional for the owner console): 72 px, hairline end border, 44 px round backdrops.
 - **Phone** (< 900 px): top bar with a glass menu pill; drawer per D-023.
 - **Top-bar pills:** `GlassSurface` pills pinned to the top corners (status, account).
@@ -163,7 +174,7 @@ Dense admin data: hairline-framed (radius 22) with hairline row rules, **no fill
 Neutral: `surface` + hairline (RN) / `surfaceSunken` well (HTML), radius 22, label 13 muted, value 24 w600 tabular, hint 13 muted. Never a status colour; a row of tiles never competes with the card.
 
 ### 4.11 Badge (`Badge`, `.ss-badge`, `.ss-dot`, `.ss-status`)
-Pill, 13 w500, neutral `surfaceSunken` fill for every tone except `primary` and `notice`; type tones add only the accent dot. Status labels: coloured dot + coloured 13–15 w500 text (e.g. "● Tracking").
+Pill, 13 w500. Status tones (D-156) `success` / `caution` / `danger` / `info` use their `*Fill` + `on*Fill` text + solid dot (`.ss-badge--success` …); `neutral` is `surfaceSunken`; `primary` and `notice` as before. Card-kind tones (tinted fill, ink text, accent dot) only ever name a card kind — never a status. Status labels: coloured dot + coloured 13–15 w500 text (e.g. "● Tracking").
 
 ### 4.12 New building blocks (`chrome.tsx`)
 `GlassSurface` (floating chrome), `PageHeader` (34 px title + 18 px lead + actions; `compact` → 24 px), `NavRow`, `ListRow` (44 px round icon, title 16 w500, ≤ 3-line description 14 muted, trailing slot; no dividers, rows separated by space), `Skeleton` (pulse, hidden from AT).
@@ -177,19 +188,20 @@ Pill, 13 w500, neutral `surfaceSunken` fill for every tone except `primary` and 
 Canvas background. ≥ 900 px: 248 px sidebar (nav rows, wordmark top, account/profile at the bottom) + content column (768 px for reading pages, up to 1180 for tables), page padding 48/24. Top-corner glass pills for live status, health and account. < 900 px: glass top bar + drawer. One `PageHeader` per screen.
 
 ### 5.2 Live call (`/call`) — R1, R4, R8
-- Only three things: the **hero suggestion card**, the **call status** (text: "● Live 00:11", the dot in `signal`), and **one collapsed context-rail toggle** (`IconButton`). End call is the `danger` button. The rail (transcript, notes, brief, CRM) opens as a side panel ≥ 900 px or a `Sheet` below.
+- Only three things: the **hero suggestion card**, the **call status** (a `successFill` chip "● Live" with a `success` dot; a practice call uses `infoFill` / `info`; D-156), and **one collapsed context-rail toggle** (`IconButton`). End call is the `danger` button. The rail (transcript, notes, brief, CRM) opens as a side panel ≥ 900 px or a `Sheet` below.
 - The composer / scenario controls sit in a bottom glass capsule.
 - Older cards stack below as compact cards (one expanded at a time), `quiet` stepping back by colour, never opacity.
 
-### 5.3 The suggestion card states
+### 5.3 The suggestion card states (D-156)
 | State | Look |
 |---|---|
-| Hero, answer/question/objection/signal | reference bubble: radius 22 with a 6 px tail at the bottom of the reading-start side; **accent fill** (`heroFill`), white sentence 28/38 (36/48 wide) w500; white icon disc with the type glyph; source line 13 w500 `heroMuted` |
-| Hero, warning | same shape, **red** fill (the one semantic exception, safety) |
-| Hero, holding | pale `surfaceSunken` fill, 2 px dashed `accent` outline, dark text — provisional |
-| Streaming | caret `▍` in `heroMuted` after the text; `aria-busy`; no entrance animation |
+| Hero, any kind | reference bubble: radius 22 with a 6 px tail at the bottom of the reading-start side; the kind's **tinted fill**, 1 px `border`, **6 px `accent` stripe** on the reading-start edge; a **kind badge** (accent pill, `onAccent` glyph + kind word) above the sentence; dark-ink sentence 28/38 (36/48 wide) w500; source line 13 w500 `muted` |
+| Hero, warning | same shape in the rose/red tint with the red stripe and "Careful" badge (safety reads at a glance without a solid red slab) |
+| Hero, holding | neutral `#f3f4f5` / `#1f1f20` fill, 2 px dashed `accent` outline, no stripe, dark text — provisional |
+| Live tip (`presentation: "tip"`) | `signalFill` fill, `onSignalFill` text, hairline + 6 px `signal` stripe, `signal` badge |
+| Streaming | caret `▍` in `muted` after the text; `aria-busy`; no entrance animation |
 | R2 notice | pill (`noticeFill`/`noticeText`/`noticeBorder`) under the sentence |
-| Compact (older) | canvas fill, hairline, 4 px `accent` start bar, 20 px accent disc, 17/25 text, 2 lines; `expanded` shows all; `quiet` uses muted text |
+| Compact (older) | the kind's tinted fill, 1 px `border`, 4 px `accent` start stripe, 20 px accent disc, 17/25 text, 2 lines; `expanded` shows all; `quiet` uses the kind's `muted` ink |
 | Empty slot | keeps `heroMinHeight` 200 so the first card causes no layout jump; listening state may show a soft pulse outside the card |
 
 ### 5.4 Admin list / detail (web admin panel, Expo web)
@@ -270,8 +282,8 @@ Never hard-code a colour; use `var(--ss-…)`. Regenerate `tokens.css` with `pnp
 |---|---|---|
 | 36 px pills | 44 px in RN; 36 px drawn + 44 px hit area in HTML | 44 pt target rule (ENGINEERING §11) |
 | No form inputs observed | inputs with a `borderStrong` outline | WCAG 1.4.11 |
-| Semantic colours only as dots/labels | warning hero card is solid red | a "do not promise this" card must read as danger at a glance |
-| Accent only on the primary button | the hero card uses the accent | the card *is* the one primary thing on the live call |
+| Semantic colours only as dots/labels | every card kind has a soft tint, border, stripe and labelled badge (D-156) | agents must tell answer / question / objection / signal / warning apart in < 0.3 s mid-call |
+| Accent only on the primary button | the active nav row uses the calm signal tint + primary indicator (D-156) | a clear "you are here" |
 | No dark theme | dark derived from the ramp | R5a / R8 require light and dark |
 | No focus rings | 2 px accent ring, 2 px offset | WCAG 2.4.7 |
 | Page title 34/40 | 34/42 | Arabic ascenders/descenders |

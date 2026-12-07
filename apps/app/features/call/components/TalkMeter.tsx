@@ -106,7 +106,7 @@ export function TalkMeter(props: TalkMeterProps) {
   if (pct === null) return null;
 
   const label = COPY[locale].label;
-  const barColor = pct > AGENT_TOO_MUCH ? color.noticeBorder : color.primary;
+  const barColor = pct > AGENT_TOO_MUCH ? color.caution : color.primary;
 
   return (
     <View

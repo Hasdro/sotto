@@ -68,10 +68,10 @@ function BillingPanel({ info }: { info: BillingInfo }) {
         );
   const statusTone =
     info.status === "active"
-      ? ("primary" as const)
+      ? ("success" as const)
       : info.status === "trial"
-        ? ("notice" as const)
-        : ("warning" as const);
+        ? ("info" as const)
+        : ("danger" as const);
   const upgradeReady = info.upgrade_url !== null && !info.upgrade_url.startsWith("TODO-");
   const nextCharge =
     info.ends_at === null

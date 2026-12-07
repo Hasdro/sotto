@@ -461,7 +461,7 @@ function VersionRow(props: {
         <View style={styles.head}>
           <Text weight="semibold">{t("learning.version", { n: v.version })}</Text>
           <Badge label={ORIGIN[v.origin] ? t(ORIGIN[v.origin]) : v.origin} tone="neutral" />
-          {v.active ? <Badge label={t("learning.active")} tone="answer" /> : null}
+          {v.active ? <Badge label={t("learning.active")} tone="success" /> : null}
           {v.status === "pending" ? <Badge label={t("learning.pending")} tone="notice" /> : null}
           {v.status === "rejected" ? <Badge label={t("learning.rejected")} tone="neutral" /> : null}
         </View>

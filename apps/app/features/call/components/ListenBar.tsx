@@ -125,7 +125,7 @@ export function ListenBar({ state, source, vendor, partial, onToggle }: Props) {
           />
         ) : null}
         {source === "mic" ? (
-          <Badge tone="objection" label={t("call.listen.approximate")} testID="approximate" />
+          <Badge tone="caution" label={t("call.listen.approximate")} testID="approximate" />
         ) : null}
       </View>
     </View>

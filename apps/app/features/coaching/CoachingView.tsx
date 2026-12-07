@@ -207,7 +207,7 @@ function PersonCard({ person: p }: { person: CoachPerson }) {
  * skill to practise is marked "Focus". Colours follow the call review (green ≥ 7, amber ≥ 4). */
 function SkillBars({ person: p }: { person: CoachPerson }) {
   const { t } = useI18n();
-  const { color, card } = useTheme();
+  const { color } = useTheme();
   const shown = SKILLS.filter((s) => p.skills[s] !== undefined);
   if (shown.length === 0) return null;
   return (
@@ -215,8 +215,7 @@ function SkillBars({ person: p }: { person: CoachPerson }) {
       {shown.map((s) => {
         const v = p.skills[s] ?? 0;
         const focus = s === p.weakest;
-        const fill =
-          v >= 7 ? card.answer.accent : v >= 4 ? card.objection.accent : card.warning.accent;
+        const fill = v >= 7 ? color.success : v >= 4 ? color.caution : color.danger;
         return (
           <View key={s} style={styles.skill} testID={`coach-skill-${p.user_id}-${s}`}>
             <View style={styles.head}>
@@ -228,7 +227,7 @@ function SkillBars({ person: p }: { person: CoachPerson }) {
               >
                 {t(SKILL_KEY[s])}
               </Text>
-              {focus ? <Badge label={t("coaching.focus")} tone="objection" /> : null}
+              {focus ? <Badge label={t("coaching.focus")} tone="caution" /> : null}
               <Text variant="label" weight="semibold" style={styles.num}>
                 {`${Math.round(v * 10) / 10}/10`}
               </Text>

@@ -107,6 +107,7 @@ export function CallHeader({
           ) : null}
           {phase === "live" && !ending ? (
             <LiveStatus
+              practice={practice}
               tip={`${t(mode === "live" ? "call.mode.live" : "call.mode.fake")} · ${t(
                 mode === "live" ? "call.mode.liveHint" : "call.mode.fakeHint",
               )}`}
@@ -162,7 +163,11 @@ export function CallHeader({
 }
 
 /** "Live" with its dot; hover or focus shows the AI mode (UX-06a). */
-function LiveStatus({ tip }: { tip: string }) {
+/**
+ * D-156: a real live call is the success family (green chip, green dot); a practice call is the
+ * info family, so "live with a customer" never looks like a rehearsal or a link.
+ */
+function LiveStatus({ tip, practice }: { tip: string; practice: boolean }) {
   const { color } = useTheme();
   // Floating chrome (D-041): the tooltip is glass.
   const glass = useGlassStyle();
@@ -178,10 +183,17 @@ function LiveStatus({ tip }: { tip: string }) {
       onHoverOut={() => setShown(false)}
       onFocus={() => setShown(true)}
       onBlur={() => setShown(false)}
-      style={[styles.status, { backgroundColor: color.signalFill }]}
+      style={[styles.status, { backgroundColor: practice ? color.infoFill : color.successFill }]}
     >
-      <View style={[styles.liveDot, { backgroundColor: color.signal }]} />
-      <Text variant="label" weight="medium" color={color.onSignalFill}>
+      <View
+        testID="status-live-dot"
+        style={[styles.liveDot, { backgroundColor: practice ? color.info : color.success }]}
+      />
+      <Text
+        variant="label"
+        weight="medium"
+        color={practice ? color.onInfoFill : color.onSuccessFill}
+      >
         {t("call.status.live")}
       </Text>
       {shown ? (

@@ -3,9 +3,11 @@
  *
  * Direction "Quiet Paper Glass" (D-041, docs/design/DESIGN-SYSTEM.md), from the owner's muse-ai
  * reference (docs/design/reference/muse-ai): a near-white canvas, flat cool-gray surfaces, pill
- * controls, translucent glass on floating chrome only, one blue accent, one sans family at
- * 400/500/600. The live suggestion card is the one place the accent is large (DESIGN-SYSTEM §5.3).
- * Every text/fill pair the app uses is contrast-tested in tokens.test.ts.
+ * controls, translucent glass on floating chrome only, one blue accent for chrome, one sans family
+ * at 400/500/600. D-156 amends D-041: card kinds carry their own hue (tinted fill, crisp border,
+ * accent stripe, labelled kind badge) so intent reads at a glance, and "good / caution / bad /
+ * info" come from first-class status families (`success`, `caution`, `danger`, `info`), never
+ * from card colours. Every text/fill pair the app uses is contrast-tested in tokens.test.ts.
  *
  * `packages/ui/tokens.css` mirrors these values as CSS custom properties for the HTML surfaces
  * (owner console, Zoho pages, landing); tokens.test.ts keeps the two in step.
@@ -54,17 +56,20 @@ export const gray = {
 } as const satisfies Record<number, Hex>;
 
 /**
- * fill: compact-card and badge fill (neutral) · text: sentence on fill · muted: meta line on fill ·
- * accent: the type's semantic hue, used only small (compact bar, icon disc, badge dot).
- * heroFill / heroText / heroMuted: the live hero card. It is the one large use of the accent
- * blue (the single primary thing in the live view); warning is the one semantic exception (red,
- * for safety); holding stays a pale neutral because it is provisional.
+ * Per card kind (D-156): fill: the soft tint of the kind's hue (hero, compact card, kind badge
+ * tone) · text: sentence on fill (dark ink) · muted: meta line on fill · border: 1 px crisp edge
+ * (≥ 3:1 on the page and on its own fill) · accent: the kind's hue, for the reading-start stripe,
+ * icon disc and kind-badge pill · onAccent: the kind-badge label on the accent pill.
+ * heroFill / heroText / heroMuted equal fill / text / muted (kept for API stability): hero and
+ * compact differ by size and stripe width, not by colour. Holding is neutral and dashed.
  */
 export type CardColors = {
   fill: Hex;
   text: Hex;
   muted: Hex;
+  border: Hex;
   accent: Hex;
+  onAccent: Hex;
   heroFill: Hex;
   heroText: Hex;
   heroMuted: Hex;
@@ -93,10 +98,35 @@ export type Theme = {
     onPrimary: Hex;
     /** Keyboard focus ring (≥ 3:1 on background). */
     focus: Hex;
-    /** End call, destructive actions. */
+    /**
+     * Status families (D-156). Each has a solid (text-safe on background/surface, dots, icons,
+     * solid chips), a soft `*Fill` with `on*Fill` text, a crisp `*Border` (≥ 3:1) and `on*`
+     * (label on a solid chip). success: live, likely, connected, done · caution: unclear,
+     * pending, approximate · danger: end call, unlikely, recording, destructive · info: practice,
+     * informational notes. Card colours never carry status.
+     */
+    success: Hex;
+    successFill: Hex;
+    onSuccessFill: Hex;
+    successBorder: Hex;
+    onSuccess: Hex;
+    caution: Hex;
+    cautionFill: Hex;
+    onCautionFill: Hex;
+    cautionBorder: Hex;
+    onCaution: Hex;
+    /** End call, destructive actions, unlikely outcomes, the recording dot. */
     danger: Hex;
+    dangerFill: Hex;
+    onDangerFill: Hex;
+    dangerBorder: Hex;
     onDanger: Hex;
-    /** Text for good/bad states, e.g. a benchmark that meets or misses R1. */
+    info: Hex;
+    infoFill: Hex;
+    onInfoFill: Hex;
+    infoBorder: Hex;
+    onInfo: Hex;
+    /** Deprecated aliases (one release): `positive` = `success`, `negative` = `danger`. */
     positive: Hex;
     negative: Hex;
     /** Inverted fill (light theme toasts). */
@@ -122,7 +152,7 @@ export type Theme = {
     signalFill: Hex;
     onSignalFill: Hex;
   };
-  /** Per card type: a neutral fill plus one small semantic hue (icon disc, bar, badge dot). */
+  /** Per card kind: a tinted fill, crisp border, accent stripe and kind-badge colours (D-156). */
   card: Record<CardKind, CardColors>;
   /** Transcript bubbles: the customer and the agent at a glance (owner, 22 Oct). */
   speaker: Record<"customer" | "agent", { fill: Hex; text: Hex; label: Hex }>;
@@ -148,9 +178,27 @@ const light: Theme = {
     primary: "#005bbf",
     onPrimary: "#ffffff",
     focus: "#005bbf",
+    success: "#047857",
+    successFill: "#ecfdf5",
+    onSuccessFill: "#065f46",
+    successBorder: "#059669",
+    onSuccess: "#ffffff",
+    caution: "#b45309",
+    cautionFill: "#fffbeb",
+    onCautionFill: "#78350f",
+    cautionBorder: "#b45309",
+    onCaution: "#ffffff",
     danger: "#cb0021",
+    dangerFill: "#fff1f2",
+    onDangerFill: "#9f1239",
+    dangerBorder: "#e11d48",
     onDanger: "#ffffff",
-    positive: "#1a7f37",
+    info: "#4338ca",
+    infoFill: "#eef2ff",
+    onInfoFill: "#3730a3",
+    infoBorder: "#6366f1",
+    onInfo: "#ffffff",
+    positive: "#047857",
     negative: "#cb0021",
     inverseSurface: "#28292b",
     onInverseSurface: "#f3f4f5",
@@ -168,58 +216,70 @@ const light: Theme = {
   },
   card: {
     answer: {
-      fill: "#f3f4f5",
+      fill: "#ecfdf5",
       text: "#111112",
-      muted: "#5c5e61",
-      accent: "#1a7f37",
-      heroFill: "#005bbf",
-      heroText: "#ffffff",
-      heroMuted: "#d6e6fa",
+      muted: "#4b4d4f",
+      border: "#059669",
+      accent: "#047857",
+      onAccent: "#ffffff",
+      heroFill: "#ecfdf5",
+      heroText: "#111112",
+      heroMuted: "#4b4d4f",
     },
     question: {
-      fill: "#f3f4f5",
+      fill: "#eff6ff",
       text: "#111112",
-      muted: "#5c5e61",
-      accent: "#005bbf",
-      heroFill: "#005bbf",
-      heroText: "#ffffff",
-      heroMuted: "#d6e6fa",
+      muted: "#4b4d4f",
+      border: "#3b82f6",
+      accent: "#1d4ed8",
+      onAccent: "#ffffff",
+      heroFill: "#eff6ff",
+      heroText: "#111112",
+      heroMuted: "#4b4d4f",
     },
     objection: {
-      fill: "#f3f4f5",
+      fill: "#fffbeb",
       text: "#111112",
-      muted: "#5c5e61",
-      accent: "#a15c00",
-      heroFill: "#005bbf",
-      heroText: "#ffffff",
-      heroMuted: "#d6e6fa",
+      muted: "#4b4d4f",
+      border: "#b45309",
+      accent: "#b45309",
+      onAccent: "#ffffff",
+      heroFill: "#fffbeb",
+      heroText: "#111112",
+      heroMuted: "#4b4d4f",
     },
     signal: {
-      fill: "#f3f4f5",
+      fill: "#f5f3ff",
       text: "#111112",
-      muted: "#5c5e61",
-      accent: "#6d3fc0",
-      heroFill: "#005bbf",
-      heroText: "#ffffff",
-      heroMuted: "#d6e6fa",
+      muted: "#4b4d4f",
+      border: "#8b5cf6",
+      accent: "#6d28d9",
+      onAccent: "#ffffff",
+      heroFill: "#f5f3ff",
+      heroText: "#111112",
+      heroMuted: "#4b4d4f",
     },
     warning: {
-      fill: "#f3f4f5",
+      fill: "#fff1f2",
       text: "#111112",
-      muted: "#5c5e61",
+      muted: "#4b4d4f",
+      border: "#e11d48",
       accent: "#cb0021",
-      heroFill: "#cb0021",
-      heroText: "#ffffff",
-      heroMuted: "#ffe4e6",
+      onAccent: "#ffffff",
+      heroFill: "#fff1f2",
+      heroText: "#111112",
+      heroMuted: "#4b4d4f",
     },
     holding: {
       fill: "#f3f4f5",
       text: "#111112",
-      muted: "#5c5e61",
+      muted: "#4b4d4f",
+      border: "#818487",
       accent: "#5c5e61",
+      onAccent: "#ffffff",
       heroFill: "#f3f4f5",
       heroText: "#111112",
-      heroMuted: "#5c5e61",
+      heroMuted: "#4b4d4f",
     },
   },
   speaker: {
@@ -250,9 +310,27 @@ const dark: Theme = {
     primary: "#6aa8f7",
     onPrimary: "#0b1a2e",
     focus: "#6aa8f7",
+    success: "#34d399",
+    successFill: "#0a2a1f",
+    onSuccessFill: "#a7f3d0",
+    successBorder: "#10b981",
+    onSuccess: "#022c22",
+    caution: "#fbbf24",
+    cautionFill: "#2d1f04",
+    onCautionFill: "#fde68a",
+    cautionBorder: "#f59e0b",
+    onCaution: "#2a1a00",
     danger: "#ff7a85",
+    dangerFill: "#3b0d16",
+    onDangerFill: "#fecdd3",
+    dangerBorder: "#f43f5e",
     onDanger: "#2a0608",
-    positive: "#4cc38a",
+    info: "#a5b4fc",
+    infoFill: "#1e1b4b",
+    onInfoFill: "#c7d2fe",
+    infoBorder: "#818cf8",
+    onInfo: "#1e1b4b",
+    positive: "#34d399",
     negative: "#ff7a85",
     inverseSurface: "#f3f4f5",
     onInverseSurface: "#111112",
@@ -270,58 +348,70 @@ const dark: Theme = {
   },
   card: {
     answer: {
-      fill: "#28292b",
+      fill: "#0a2a1f",
       text: "#f3f4f5",
-      muted: "#a1a4a8",
-      accent: "#4cc38a",
-      heroFill: "#2a6ccb",
-      heroText: "#ffffff",
-      heroMuted: "#eef4fd",
+      muted: "#b5b7bb",
+      border: "#10b981",
+      accent: "#34d399",
+      onAccent: "#022c22",
+      heroFill: "#0a2a1f",
+      heroText: "#f3f4f5",
+      heroMuted: "#b5b7bb",
     },
     question: {
-      fill: "#28292b",
+      fill: "#0c2240",
       text: "#f3f4f5",
-      muted: "#a1a4a8",
-      accent: "#6aa8f7",
-      heroFill: "#2a6ccb",
-      heroText: "#ffffff",
-      heroMuted: "#eef4fd",
+      muted: "#b5b7bb",
+      border: "#3b82f6",
+      accent: "#60a5fa",
+      onAccent: "#0b1a2e",
+      heroFill: "#0c2240",
+      heroText: "#f3f4f5",
+      heroMuted: "#b5b7bb",
     },
     objection: {
-      fill: "#28292b",
+      fill: "#2d1f04",
       text: "#f3f4f5",
-      muted: "#a1a4a8",
-      accent: "#e5a54b",
-      heroFill: "#2a6ccb",
-      heroText: "#ffffff",
-      heroMuted: "#eef4fd",
+      muted: "#b5b7bb",
+      border: "#f59e0b",
+      accent: "#fbbf24",
+      onAccent: "#2a1a00",
+      heroFill: "#2d1f04",
+      heroText: "#f3f4f5",
+      heroMuted: "#b5b7bb",
     },
     signal: {
-      fill: "#28292b",
+      fill: "#231a3f",
       text: "#f3f4f5",
-      muted: "#a1a4a8",
-      accent: "#b08cf5",
-      heroFill: "#2a6ccb",
-      heroText: "#ffffff",
-      heroMuted: "#eef4fd",
+      muted: "#b5b7bb",
+      border: "#8b5cf6",
+      accent: "#a78bfa",
+      onAccent: "#1e1238",
+      heroFill: "#231a3f",
+      heroText: "#f3f4f5",
+      heroMuted: "#b5b7bb",
     },
     warning: {
-      fill: "#28292b",
+      fill: "#3b0d16",
       text: "#f3f4f5",
-      muted: "#a1a4a8",
+      muted: "#b5b7bb",
+      border: "#f43f5e",
       accent: "#ff7a85",
-      heroFill: "#c0303f",
-      heroText: "#ffffff",
-      heroMuted: "#ffe4e6",
+      onAccent: "#2a0608",
+      heroFill: "#3b0d16",
+      heroText: "#f3f4f5",
+      heroMuted: "#b5b7bb",
     },
     holding: {
-      fill: "#28292b",
+      fill: "#1f1f20",
       text: "#f3f4f5",
-      muted: "#a1a4a8",
+      muted: "#b5b7bb",
+      border: "#818487",
       accent: "#a1a4a8",
-      heroFill: "#28292b",
+      onAccent: "#111112",
+      heroFill: "#1f1f20",
       heroText: "#f3f4f5",
-      heroMuted: "#a1a4a8",
+      heroMuted: "#b5b7bb",
     },
   },
   speaker: {
@@ -452,8 +542,10 @@ export const easing = {
 export const size = {
   /** Thick strokes: holding-card outline, listening outline, radio ring. */
   stroke: 2,
-  /** Compact-card bar and the listening mark's bars. */
+  /** Compact-card accent stripe and the listening mark's bars. */
   bar: 4,
+  /** The hero card's reading-start accent stripe (D-156). */
+  heroStripe: 6,
   /** The hero card's voice bar (kept for API; the muse card has no bar, see SuggestionCard). */
   voiceBar: 8,
   /** Badge and speaker-chip dots. */

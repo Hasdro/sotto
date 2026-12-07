@@ -149,7 +149,7 @@ async function hasMicrophone(): Promise<boolean> {
 
 export function Health() {
   const { t } = useI18n();
-  const { color, card } = useTheme();
+  const { color } = useTheme();
   const [state, setState] = useState<"idle" | "running" | "done">("idle");
   const [rows, setRows] = useState<HealthRow[]>([]);
   const run = async () => {
@@ -163,7 +163,7 @@ export function Health() {
     setState("done");
   };
   const tone = (r: HealthRow) =>
-    r.tone === "ok" ? color.positive : r.tone === "warn" ? card.warning.accent : color.textMuted;
+    r.tone === "ok" ? color.success : r.tone === "warn" ? color.caution : color.textMuted;
   return (
     <View style={styles.wrap} testID="health">
       <Text variant="body" tone="muted">

@@ -85,7 +85,7 @@ export function ListenStart({
   const tc = useCallText();
   const { t } = useI18n();
   const zoho = useFeature("zoho");
-  const { card } = useTheme();
+  const { color } = useTheme();
   const wide = useIsWide();
   const { autoPickup } = usePrefs();
   const quick = useQuickContext();
@@ -153,9 +153,15 @@ export function ListenStart({
         </View>
       </View>
       {watching ? (
-        <View style={[styles.watch, { backgroundColor: card.answer.fill }]}>
-          <View style={[styles.liveDot, { backgroundColor: card.answer.accent }]} />
-          <Text variant="label" weight="medium" color={card.answer.text}>
+        <View
+          testID="start-watching"
+          style={[
+            styles.watch,
+            { backgroundColor: color.successFill, borderColor: color.successBorder },
+          ]}
+        >
+          <View style={[styles.liveDot, { backgroundColor: color.success }]} />
+          <Text variant="label" weight="medium" color={color.onSuccessFill}>
             {tc("start.watching")}
           </Text>
         </View>

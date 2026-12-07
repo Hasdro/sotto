@@ -1,12 +1,14 @@
 /**
  * The hero of the product (DESIGN-SYSTEM §5.3): one suggestion, read at arm's length in one second.
  *
- * Quiet Paper Glass (D-041): the hero is the reference's message bubble (22 px, one 6 px tail
- * corner at the bottom of the reading-start side, flat, no border, no shadow) filled with the one
- * accent, because it is the single primary thing in the live view. Warning is red; holding is a
- * pale neutral with a dashed outline. Nothing is printed above the sentence but the type's icon
- * (UX-12). Source and the R2 notice are one short line under the sentence, and the
- * card prints no timing (UX-11; R1 timing is logged per card, not shown to the agent).
+ * Meaningful colour (D-156, amends D-041): every card kind has its own hue, so intent reads in
+ * under 0.3 s mid-call. The card is the reference's message bubble (22 px, one 6 px tail corner at
+ * the bottom of the reading-start side) in the kind's soft tinted fill, with a 1 px crisp border,
+ * an accent stripe on the reading-start edge (6 px hero, 4 px compact) and a labelled kind badge
+ * (accent pill, `onAccent` glyph + word): hue, glyph and word, so colour is never the only cue.
+ * The sentence stays dark ink on the pale tint. Holding is neutral with a dashed outline; a live
+ * "tip" uses the calm signal tint. Source and the R2 notice are one short line under the
+ * sentence, and the card prints no timing (UX-11; R1 timing is logged per card, not shown).
  *
  * Text arrives as a stream; the component renders whatever it is given with no entrance
  * animation, so the first delta is visible on the very next frame (R1). A caret marks a card
@@ -134,6 +136,19 @@ export function SuggestionCard({
     .filter(Boolean)
     .join(". ");
 
+  const fill = isTip ? theme.color.signalFill : c.fill;
+  const ink = isTip ? theme.color.onSignalFill : c.text;
+  const muted = isTip ? theme.color.onSignalFill : c.muted;
+  const accent = isTip ? theme.color.signal : c.accent;
+  const onAccent = isTip ? theme.color.onPrimary : c.onAccent;
+  const edge = holding
+    ? { borderColor: c.accent, borderStyle: "dashed" as const, borderWidth: sizes.stroke }
+    : {
+        borderColor: isTip ? theme.color.border : c.border,
+        borderWidth: 1,
+        borderStartColor: accent,
+      };
+
   if (variant === "compact") {
     return (
       <View
@@ -142,35 +157,29 @@ export function SuggestionCard({
         accessibilityLabel={a11yLabel}
         style={[
           styles.compact,
-          { backgroundColor: theme.color.background, borderColor: theme.color.border },
-          holding
-            ? { borderColor: c.accent, borderStyle: "dashed", borderStartWidth: sizes.stroke }
-            : { borderStartColor: isTip ? theme.color.signal : c.accent },
+          { backgroundColor: fill },
+          edge,
+          holding ? null : { borderStartWidth: sizes.bar },
         ]}
       >
-        <Disc
-          glyph={glyph}
-          fill={isTip ? theme.color.signal : c.accent}
-          ink={isTip ? theme.color.onPrimary : c.fill}
-          size={sizes.iconSm}
-        />
+        <Disc glyph={glyph} fill={accent} ink={isTip ? onAccent : c.fill} size={sizes.iconSm} />
         <View style={styles.compactBody}>
           <Text
             variant="cardCompact"
-            tone={quiet ? "muted" : "default"}
+            color={quiet ? muted : ink}
             numberOfLines={expanded ? undefined : 2}
           >
             {text}
           </Text>
           {labelled && !live ? (
-            <Text variant="label" tone="muted" testID={id("kind")}>
-              <Text variant="label" weight="semibold" tone="muted">
+            <Text variant="label" color={muted} testID={id("kind")}>
+              <Text variant="label" weight="semibold" color={muted}>
                 {strings.type}
               </Text>
               {shown || sourceLine ? ` · ${shown ?? sourceLine}` : ""}
             </Text>
           ) : shown ? (
-            <Text variant="label" tone="muted" numberOfLines={1}>
+            <Text variant="label" color={muted} numberOfLines={1}>
               {shown}
             </Text>
           ) : null}
@@ -179,9 +188,9 @@ export function SuggestionCard({
     );
   }
 
-  const heroFill = isTip ? theme.color.signalFill : c.heroFill;
-  const heroText = isTip ? theme.color.onSignalFill : c.heroText;
-  const heroMuted = isTip ? theme.color.onSignalFill : c.heroMuted;
+  const heroFill = isTip ? fill : c.heroFill;
+  const heroText = isTip ? ink : c.heroText;
+  const heroMuted = isTip ? muted : c.heroMuted;
 
   return (
     <View
@@ -192,21 +201,24 @@ export function SuggestionCard({
       style={[
         styles.hero,
         { backgroundColor: heroFill },
-        isTip
-          ? {
-              borderColor: theme.color.border,
-              borderWidth: 1,
-              borderStartWidth: sizes.bar,
-              borderStartColor: theme.color.signal,
-            }
-          : null,
-        holding
-          ? { borderColor: c.accent, borderStyle: "dashed", borderWidth: sizes.stroke }
-          : null,
+        edge,
+        holding ? null : { borderStartWidth: sizes.heroStripe },
       ]}
     >
       <View testID={id("meta")} style={styles.meta}>
-        <Disc glyph={glyph} fill={heroText} ink={heroFill} size={sizes.iconMd} />
+        <View
+          testID={id("badge")}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[styles.kindBadge, { backgroundColor: accent }]}
+        >
+          <Text variant="label" weight="semibold" color={onAccent}>
+            {glyph}
+          </Text>
+          <Text variant="label" weight="semibold" color={onAccent} numberOfLines={1}>
+            {strings.type}
+          </Text>
+        </View>
       </View>
       <Text
         testID={id("text")}
@@ -281,6 +293,15 @@ const styles = StyleSheet.create({
     minHeight: layout.heroMinHeight,
   },
   meta: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  kindBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: space.xs + 2,
+    paddingHorizontal: space.sm + 2,
+    paddingVertical: space.xs - 1,
+    borderRadius: radius.pill,
+  },
   notice: {
     alignSelf: "flex-start",
     borderWidth: 1,
@@ -291,8 +312,6 @@ const styles = StyleSheet.create({
   compact: {
     borderRadius: radius.lg,
     borderBottomStartRadius: radius.sm,
-    borderWidth: 1,
-    borderStartWidth: sizes.bar,
     paddingVertical: space.md,
     paddingHorizontal: space.lg,
     flexDirection: "row",

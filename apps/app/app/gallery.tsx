@@ -50,7 +50,15 @@ import { cloudOrigin } from "../lib/cloud";
 import { directionOf, formatNumber, type Locale, t as translate } from "../lib/i18n";
 import { personaFor } from "../lib/role";
 
-const TYPES: readonly CardType[] = ["answer", "question", "objection", "warning", "holding"];
+const TYPES: readonly CardType[] = [
+  "answer",
+  "question",
+  "objection",
+  "signal",
+  "warning",
+  "holding",
+];
+const STATUS = ["success", "caution", "danger", "info"] as const;
 
 /** One example of each source: the answer card shows the R2 notice of an AI answer. */
 const sourceFor = (type: CardType) =>
@@ -105,7 +113,7 @@ function Variant({ scheme, locale }: { scheme: ThemeName; locale: Locale }) {
           {/* D-041 Quiet Paper Glass: floating glass pill, page header, nav rows, list rows. */}
           <GlassSurface style={styles.glassBar}>
             <Wordmark name={t("app.name")} />
-            <Badge tone="signal" dot label={t("call.status.live")} />
+            <Badge tone="success" dot label={t("call.status.live")} />
           </GlassSurface>
           <PageHeader
             title={t("admin.team")}
@@ -239,12 +247,78 @@ function Variant({ scheme, locale }: { scheme: ThemeName; locale: Locale }) {
             <Text variant="body">{t("call.listeningBody")}</Text>
           </Sheet>
           <Stack direction="row" gap="sm" wrap>
-            <Badge tone="warning" dot label={t("call.status.live")} />
-            <Badge tone="answer" label={t("call.mode.live")} />
-            <Badge tone="objection" label={t("inbox.status.open")} />
+            <Badge tone="success" dot label={t("call.status.live")} />
+            <Badge tone="info" label={t("call.mode.fake")} />
+            <Badge tone="caution" label={t("inbox.status.open")} />
             <Badge tone="notice" label={t("call.mockBadge")} />
-            <Badge tone="objection" dot label={t("call.approximate")} />
+            <Badge tone="caution" dot label={t("call.approximate")} />
             <Badge label={t("role.agent")} />
+          </Stack>
+          {/* D-156: every semantic colour in this theme — status families and card kinds. */}
+          <Stack gap="sm" testID={id("semantic")}>
+            <Text variant="heading" weight="semibold" accessibilityRole="header">
+              {ct("ui.semantic.title")}
+            </Text>
+            <Stack direction="row" gap="sm" wrap>
+              {STATUS.map((s) => (
+                <Badge key={s} tone={s} dot label={ct(`ui.semantic.${s}`)} />
+              ))}
+            </Stack>
+            <View style={styles.swatches}>
+              {STATUS.map((s) => {
+                const c = themes[scheme].color;
+                const cap = `${s[0]?.toUpperCase()}${s.slice(1)}` as Capitalize<typeof s>;
+                return (
+                  <View
+                    key={s}
+                    testID={id(`swatch-${s}`)}
+                    style={[
+                      styles.swatch,
+                      { backgroundColor: c[`${s}Fill`], borderColor: c[`${s}Border`] },
+                    ]}
+                  >
+                    <View style={[styles.swatchChip, { backgroundColor: c[s] }]}>
+                      <Text variant="label" weight="semibold" color={c[`on${cap}`]}>
+                        {ct(`ui.semantic.${s}`)}
+                      </Text>
+                    </View>
+                    <Text variant="label" weight="medium" color={c[`on${cap}Fill`]}>
+                      {ct(`ui.semantic.${s}`)}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+            <View style={styles.swatches}>
+              {TYPES.map((k) => {
+                const c = themes[scheme].card[k];
+                return (
+                  <View
+                    key={k}
+                    testID={id(`swatch-card-${k}`)}
+                    style={[
+                      styles.swatch,
+                      styles.swatchCard,
+                      {
+                        backgroundColor: c.fill,
+                        borderColor: c.border,
+                        borderStartColor: c.accent,
+                      },
+                      k === "holding" ? styles.dashed : null,
+                    ]}
+                  >
+                    <View style={[styles.swatchChip, { backgroundColor: c.accent }]}>
+                      <Text variant="label" weight="semibold" color={c.onAccent}>
+                        {t(`card.type.${k}`)}
+                      </Text>
+                    </View>
+                    <Text variant="label" color={c.text}>
+                      {t(`card.type.${k}`)}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
           </Stack>
           <SegmentedControl
             accessibilityLabel={t("call.composer.who")}
@@ -318,6 +392,22 @@ function Variant({ scheme, locale }: { scheme: ThemeName; locale: Locale }) {
 
 const styles = StyleSheet.create({
   mascots: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  swatches: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  swatch: {
+    gap: space.xs,
+    padding: space.sm,
+    minWidth: 120,
+    borderWidth: 1,
+    borderRadius: radius.lg,
+  },
+  swatchCard: { borderStartWidth: 4 },
+  dashed: { borderStyle: "dashed", borderStartWidth: 1 },
+  swatchChip: {
+    alignSelf: "flex-start",
+    paddingHorizontal: space.sm,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+  },
   mood: { alignItems: "center", gap: 4 },
   page: { padding: space.lg },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: space.lg },

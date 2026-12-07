@@ -301,7 +301,7 @@ function PrepCoachInner({ callId, onGamePlanChange }: Props) {
             <Text variant="label" weight="semibold" tone="muted">
               {tc("plan.title")}
             </Text>
-            {savedNotice ? <Badge label={tc("plan.saved")} tone="answer" /> : null}
+            {savedNotice ? <Badge label={tc("plan.saved")} tone="success" /> : null}
           </View>
           {errorNotice ? (
             <Text

@@ -96,6 +96,12 @@ const en = {
   "ui.sample.save": "Save client",
   "ui.sample.deleted": "Note deleted",
   "ui.sample.sheet": "Open sheet",
+  /** D-156: the gallery's semantic-colour swatches (dev page). */
+  "ui.semantic.title": "Semantic colours",
+  "ui.semantic.success": "Success",
+  "ui.semantic.caution": "Caution",
+  "ui.semantic.danger": "Danger",
+  "ui.semantic.info": "Info",
   /** D-073: practice call in a real account. */
   "practice.title": "Try a practice call",
   "practice.body":
@@ -211,6 +217,11 @@ const ar: Record<CallTextKey, string> = {
   "ui.sample.save": "احفظ العميل",
   "ui.sample.deleted": "حُذفت الملاحظة",
   "ui.sample.sheet": "افتح اللوحة",
+  "ui.semantic.title": "الألوان الدلالية",
+  "ui.semantic.success": "نجاح",
+  "ui.semantic.caution": "تنبيه",
+  "ui.semantic.danger": "خطر",
+  "ui.semantic.info": "معلومة",
   "practice.title": "جرّب مكالمة تدريبية",
   "practice.body":
     "مكالمة مكتوبة مسبقًا مدتها 30 ثانية. ترى البطاقات التي سيحصل عليها فريقك من دليل شركتك. لا يُحفظ شيء ولا يُقيَّم ولا يُرسل.",
