@@ -4,26 +4,10 @@ const DAY = 86400000;
 let companies = [];
 
 const fmtNum = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString());
-const fmtDateTime = (ms) => {
-  if (!ms) return "—";
-  try {
-    return `${new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dubai", year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms))} GST`;
-  } catch {
-    return new Date(ms).toLocaleString();
-  }
-};
-const fmtDate = (t) =>
-  t
-    ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
-    : "—";
-const fmtWhen = (t) => {
-  if (!t) return "never";
-  const d = Date.now() - t;
-  if (d < 60000) return "just now";
-  if (d < 3600000) return `${Math.round(d / 60000)} min ago`;
-  if (d < DAY) return `${Math.round(d / 3600000)} h ago`;
-  return `${Math.round(d / DAY)} days ago`;
-};
+// Timestamps come from format.js (SS-402). fmtDay is a calendar-day bucket label, not a timestamp.
+const fmtDay = (t) =>
+  new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const fmtWhen = fmtTimeWithAgo;
 
 api.onUnauthorized = (path) => {
   if (path === "/api/owner/login") return false;
@@ -267,7 +251,9 @@ async function loadOverview() {
   renderAttention(att);
   const k = $("#kpis");
   const p95Tone = speedTone(s.p95_ms_30d);
-  const p95Calls = s.p95_calls_30d ? ` · ${fmtNum(s.p95_calls_30d)} calls` : "";
+  const p95Calls = s.p95_calls_30d
+    ? ` · ${fmtNum(s.p95_calls_30d)} ${plural(s.p95_calls_30d, "call")}`
+    : "";
   const monthLabel = new Date(s.now).toLocaleDateString("en-US", {
     month: "short",
     year: "numeric",
@@ -291,7 +277,7 @@ async function loadOverview() {
     kpi(
       `Calls · ${monthLabel}`,
       s.month.calls,
-      `${fmtNum(s.month.minutes)} minute${s.month.minutes === 1 ? "" : "s"}`,
+      `${fmtNum(s.month.minutes)} ${plural(s.month.minutes, "minute")}`,
     ),
     kpi(`Cards · ${monthLabel}`, s.month.cards, `${fmtNum(s.month.holding_lines)} holding lines`),
     speedTile,
@@ -300,7 +286,7 @@ async function loadOverview() {
   if (stamp) {
     const at = s.computed_at || s.now;
     stamp.textContent = at
-      ? `Snapshot updated ${new Date(at).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })} · 30-day chart total: ${fmtNum(s.calls_30d ?? 0)} calls`
+      ? `Snapshot updated ${fmtTime(at)} · 30-day chart total: ${fmtNum(s.calls_30d ?? 0)} ${plural(s.calls_30d ?? 0, "call")}`
       : "";
   }
   drawChart($("#chart"), s.daily, s.now);
@@ -325,7 +311,7 @@ async function loadOverview() {
                 "tr",
                 { onclick: () => openCompany(c.id) },
                 h("td", {}, c.name, h("span", { class: "meta" }, c.admin_email || "")),
-                h("td", {}, `${c.days_left} day(s) left`),
+                h("td", {}, `${c.days_left} ${plural(c.days_left, "day", "days")} left`),
                 h("td", {}, `${c.minutes_used} / ${c.minutes_month} min`),
               ),
             ),
@@ -368,7 +354,7 @@ function renderChartTable(el, daily, now) {
     h(
       "tr",
       {},
-      h("th", { scope: "row" }, fmtDate(d * DAY)),
+      h("th", { scope: "row" }, fmtDay(d * DAY)),
       h("td", { class: "num" }, fmtNum(byDay[d]?.calls || 0)),
       h("td", { class: "num" }, fmtNum(byDay[d]?.minutes || 0)),
     ),
@@ -437,9 +423,10 @@ function drawChart(el, daily, now) {
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("role", "img");
+  const callTotal = calls.reduce((a, b) => a + b, 0);
   svg.setAttribute(
     "aria-label",
-    `Calls per day for the last 30 days; total ${calls.reduce((a, b) => a + b, 0)} calls`,
+    `Calls per day for the last 30 days; total ${callTotal} ${plural(callTotal, "call")}`,
   );
   const add = (tag, attrs, text) => {
     const e = document.createElementNS(NS, tag);
@@ -861,7 +848,7 @@ function renderFeatures(data) {
             "td",
             {},
             f.killed_at
-              ? h("span", { class: "status bad" }, `Killed since ${fmtDate(f.killed_at)}`)
+              ? h("span", { class: "status bad" }, `Killed since ${fmtTime(f.killed_at)}`)
               : h("span", { class: "status ok" }, "Live"),
             f.built ? null : h("small", { class: "kill-note" }, " Not released yet"),
           ),
@@ -1050,11 +1037,11 @@ async function loadAudit(resetOffset = true) {
           h(
             "tr",
             {},
-            h("td", {}, fmtDateTime(a.at)),
+            h("td", {}, fmtTime(a.at)),
             h("td", {}, a.company || "—"),
             h("td", {}, a.actor || "—"),
             h("td", {}, a.action),
-            window.AuditView.detailCell(h, a.detail, fmtDateTime),
+            window.AuditView.detailCell(h, a.detail, fmtTime),
             window.AuditView.ipCell(h, a.ip),
           ),
         )
@@ -1111,9 +1098,8 @@ $("#pwForm").addEventListener("submit", async (e) => {
 });
 
 // --- Zoho platform client (D-031): write-only; the server never sends the ID or secret back ---
-// SS-307: a write-only field never shows its value; a chip says it is saved and when. Dates
-// keep the account page's existing format until SS-402 unifies them.
-const savedOn = (t) => new Date(t).toLocaleString();
+// SS-307: a write-only field never shows its value; a chip says it is saved and when.
+const savedOn = fmtTime;
 function setSavedChips(c, ids) {
   for (const id of ids) {
     const chip = $(`#${id}`);
@@ -1124,7 +1110,7 @@ function setSavedChips(c, ids) {
 function zohoState(c) {
   setSavedChips(c, ["zohoIdChip", "zohoSecretChip"]);
   $("#zohoState").textContent = c.configured
-    ? `Saved (${c.dc}) on ${new Date(c.updated_at).toLocaleString()}. Paste new values to replace it.`
+    ? `Saved (${c.dc}) on ${fmtTime(c.updated_at)}. Paste new values to replace it.`
     : "No platform client yet.";
   $("#zohoRemove").hidden = !c.configured;
 }
@@ -1183,7 +1169,7 @@ $("#zohoRemove").addEventListener("click", async () => {
 function smtpState(c) {
   setSavedChips(c, ["smtpUserChip", "smtpPassChip"]);
   $("#smtpState").textContent = c.configured
-    ? `Saved: ${c.host}:${c.port}, from ${c.from_name} <${c.from_address}>, on ${new Date(c.updated_at).toLocaleString()}.`
+    ? `Saved: ${c.host}:${c.port}, from ${c.from_name} <${c.from_address}>, on ${fmtTime(c.updated_at)}.`
     : "No platform mailbox yet.";
   if (c.configured) {
     $("#smtpHost").value = c.host;
@@ -1296,7 +1282,7 @@ function githubState(c) {
   setSavedChips(c, ["githubTokenChip"]);
   window.ReportIssue.setReady(c);
   $("#githubState").textContent = c.configured
-    ? `Saved · repo ${c.repo} · on ${new Date(c.updated_at).toLocaleString()}. Paste a new token to replace it.`
+    ? `Saved · repo ${c.repo} · on ${fmtTime(c.updated_at)}. Paste a new token to replace it.`
     : "No GitHub repo set yet.";
   if (c.configured && c.repo) $("#githubRepo").value = c.repo;
   $("#githubRemove").hidden = !c.configured;
@@ -1396,7 +1382,7 @@ function bugStatusPill(s) {
   );
 }
 function renderBugs() {
-  $("#bugCount").textContent = `${bugReports.length} report${bugReports.length === 1 ? "" : "s"}`;
+  $("#bugCount").textContent = `${bugReports.length} ${plural(bugReports.length, "report")}`;
   $("#bugs tbody").replaceChildren(
     ...(bugReports.length
       ? bugReports.map((r) => bugRow(r))

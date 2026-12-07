@@ -1,7 +1,6 @@
 // Company profile (round 2, D-078): one page per company, opened in a new tab from Companies.
 // Same origin, same owner sign-in. Plain JS, no build step, strict CSP (no inline code).
 
-const DAY = 86400000;
 const id = new URLSearchParams(location.search).get("id");
 let c = null;
 
@@ -19,18 +18,7 @@ const tileState = {
 let currentTile = null; // section key open in #tileDialog, or null
 
 const fmtNum = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString());
-const fmtDate = (t) =>
-  t
-    ? new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
-    : "—";
-const fmtWhen = (t) => {
-  if (!t) return "never";
-  const d = Date.now() - t;
-  if (d < 60000) return "just now";
-  if (d < 3600000) return `${Math.round(d / 60000)} min ago`;
-  if (d < DAY) return `${Math.round(d / 3600000)} h ago`;
-  return `${Math.round(d / DAY)} days ago`;
-};
+const fmtWhen = fmtTimeWithAgo;
 
 api.onUnauthorized = () => {
   $("#signedOut").hidden = false;
@@ -107,13 +95,15 @@ function tileSummary(key) {
         dot: c.suspended ? "bad" : c.status === "trial" ? "warn" : "ok",
         head: c.plan,
         sub:
-          c.days_left !== null ? `${c.days_left} days left` : `${c.seats_used} / ${c.seats} seats`,
+          c.days_left !== null
+            ? `${c.days_left} ${plural(c.days_left, "day", "days")} left`
+            : `${c.seats_used} / ${c.seats} seats`,
       };
     case "users":
       return {
         dot: "neutral",
         head: String(c.users.length),
-        sub: c.users.length === 1 ? "user" : "users",
+        sub: plural(c.users.length, "user"),
       };
     case "integrations": {
       const parts = [
@@ -145,7 +135,7 @@ function tileSummary(key) {
         dot: m.unavailable ? "bad" : m.companyRoutes ? "ok" : "neutral",
         head: `${m.companyRoutes} of ${m.stages} custom`,
         sub: m.unavailable
-          ? `${m.unavailable} model${m.unavailable === 1 ? "" : "s"} unavailable`
+          ? `${m.unavailable} ${plural(m.unavailable, "model")} unavailable`
           : "stages",
       };
     }
@@ -155,20 +145,22 @@ function tileSummary(key) {
       return {
         dot: eng.customized ? "ok" : "neutral",
         head: eng.customized ? `${eng.customized} differ` : "Same as platform",
-        sub: eng.customized ? `from platform, of ${eng.total} settings` : `${eng.total} settings`,
+        sub: eng.customized
+          ? `from platform, of ${eng.total} ${plural(eng.total, "setting")}`
+          : `${eng.total} ${plural(eng.total, "setting")}`,
       };
     }
     case "devices":
       return {
         dot: "neutral",
         head: String(c.devices.length),
-        sub: c.devices.length === 1 ? "device" : "devices",
+        sub: plural(c.devices.length, "device"),
       };
     case "calls":
       return {
         dot: "neutral",
         head: String(c.calls.length),
-        sub: c.calls.length === 1 ? "recent call" : "recent calls",
+        sub: plural(c.calls.length, "recent call"),
       };
     case "audit":
       return { dot: "neutral", head: String(c.audit.length), sub: "audit entries" };
@@ -309,8 +301,8 @@ async function load() {
   document.title = `${c.name} · AGN Sales Shield · Owner`;
   $("#cName").textContent = c.name;
   $("#cMeta").textContent =
-    `${c.plan} · ${c.seats_used} / ${c.seats} seats · ` +
-    `${fmtNum(c.minutes_used)} / ${fmtNum(c.minutes_month)} minutes this month`;
+    `${c.plan} · ${c.seats_used} / ${c.seats} ${plural(c.seats, "seat")} · ` +
+    `${fmtNum(c.minutes_used)} / ${fmtNum(c.minutes_month)} ${plural(c.minutes_month, "minute")} this month`;
   $("#page").hidden = false;
   renderStats();
   renderPlan();
@@ -383,14 +375,16 @@ function renderStats() {
         h(
           "span",
           {},
-          c.days_left !== null ? `${c.days_left} days left (${fmtDate(c.ends_at)})` : c.plan,
+          c.days_left !== null
+            ? `${c.days_left} ${plural(c.days_left, "day", "days")} left (${fmtTime(c.ends_at)})`
+            : c.plan,
         ),
       ),
       h(
         "div",
         {},
         h("b", {}, `${fmtNum(c.minutes_used)} / ${fmtNum(c.minutes_month)}`),
-        h("span", {}, "minutes this month"),
+        h("span", {}, `${plural(c.minutes_month, "minute")} this month`),
       ),
       h("div", {}, h("b", {}, `${c.seats_used} / ${c.seats}`), h("span", {}, "seats used")),
     ),
@@ -441,7 +435,7 @@ function renderPlan() {
       !(await confirmAction({
         title: `Suspend ${c.name}?`,
         body: "Live calls are blocked immediately; sign-in and history stay available.",
-        blast: `Affects: ${c.users.length} user(s) at ${c.name}.`,
+        blast: `Affects: ${c.users.length} ${plural(c.users.length, "user")} at ${c.name}.`,
         confirmLabel: "Suspend company",
       }))
     )
@@ -582,7 +576,8 @@ function renderDevices() {
 
 const CALLS_SHOWN = 50; // owner_company() returns the latest 50 calls, no day window
 function renderCalls() {
-  $("#callsTitle").textContent = `Recent calls (${c.calls.length}) · last ${CALLS_SHOWN} calls`;
+  $("#callsTitle").textContent =
+    `Recent calls (${c.calls.length}) · last ${CALLS_SHOWN} ${plural(CALLS_SHOWN, "call")}`;
   $("#calls").replaceChildren(
     table(
       ["When", "Agent", "Length", "Cards", "Holding", "p95"],
@@ -634,7 +629,7 @@ function renderAudit(resetOffset = false) {
                 h("td", {}, fmtWhen(a.at)),
                 h("td", {}, a.actor || "—"),
                 h("td", {}, a.action),
-                window.AuditView.detailCell(h, a.detail, fmtDate),
+                window.AuditView.detailCell(h, a.detail, fmtTime),
                 window.AuditView.ipCell(h, a.ip),
               ),
             )
@@ -671,7 +666,7 @@ function renderDanger() {
     h(
       "p",
       {},
-      `Deleting ${c.name} permanently removes its ${c.users.length} user(s), ${c.devices.length} device(s), calls and settings. There is no undo.`,
+      `Deleting ${c.name} permanently removes its ${c.users.length} ${plural(c.users.length, "user")}, ${c.devices.length} ${plural(c.devices.length, "device")}, calls and settings. There is no undo.`,
     ),
     h(
       "button",
@@ -683,7 +678,7 @@ function renderDanger() {
             !(await confirmAction({
               title: `Delete ${c.name}?`,
               body: "Permanently deletes this company, its users, devices, calls, and settings. This cannot be undone.",
-              blast: `Affects: ${c.users.length} user(s), ${c.devices.length} device(s) · irreversible.`,
+              blast: `Affects: ${c.users.length} ${plural(c.users.length, "user")}, ${c.devices.length} ${plural(c.devices.length, "device")} · irreversible.`,
               confirmLabel: "Delete company",
               requireText: c.name,
             }))
@@ -981,7 +976,7 @@ async function renderAgn() {
       ? h(
           "p",
           { id: "agnExplain", class: "note" },
-          `Creating adds ${missing.length} custom ${missing.length === 1 ? "field" : "fields"} to the Deals module in this company's own Zoho CRM, through ${data.connected_as}'s connection: ${missing
+          `Creating adds ${missing.length} custom ${plural(missing.length, "field")} to the Deals module in this company's own Zoho CRM, through ${data.connected_as}'s connection: ${missing
             .map((f) => f.label)
             .join(
               ", ",
@@ -1001,13 +996,15 @@ async function renderAgn() {
                   body: { confirm: true },
                 });
                 renderAgn();
-                toast(`Created ${data.created.length || "no"} field(s)`);
+                toast(
+                  `Created ${data.created.length || "no"} ${plural(data.created.length, "field")}`,
+                );
               } catch (err) {
                 msg.textContent = err.message;
               }
             },
           },
-          `Create ${missing.length} missing field(s) on Deals`,
+          `Create ${missing.length} missing ${plural(missing.length, "field")} on Deals`,
         )
       : h(
           "p",
@@ -1117,7 +1114,7 @@ async function renderGallabox() {
               [
                 "Connected",
                 status.channel.label || null,
-                `${status.templates.length} template(s) allowed`,
+                `${status.templates.length} ${plural(status.templates.length, "template")} allowed`,
               ]
                 .filter(Boolean)
                 .join(" · "),
@@ -1906,7 +1903,7 @@ async function renderModels() {
     unavailable,
   };
   $("#modelsTitle").textContent =
-    `Models (${routes.stages.length} stages` +
+    `Models (${routes.stages.length} ${plural(routes.stages.length, "stage")}` +
     (unavailable ? ` · ${unavailable} unavailable` : "") +
     ")";
   const modelsBar = window.SaveBar.create({
@@ -2053,7 +2050,7 @@ function renderEngineConfig(data) {
   tileState.engine = { total: settings.length, customized: customCount };
   $("#engineTitle").textContent = ENGINE_TITLE;
   $("#engineDiff").textContent =
-    `${customCount} of ${settings.length} settings differ from platform. Each one is marked "Differs from platform"; the rest follow the platform.`;
+    `${customCount} of ${settings.length} ${plural(settings.length, "setting")} differ from platform. Each one is marked "Differs from platform"; the rest follow the platform.`;
 
   const byCat = new Map();
   for (const s of settings) {
@@ -2236,7 +2233,11 @@ function renderEngineConfig(data) {
       }
       await refreshCompanyAudit();
       renderEngineConfig(next);
-      toast(keys.length === 1 ? `Saved ${keys[0]}` : `Saved ${keys.length} settings`);
+      toast(
+        keys.length === 1
+          ? `Saved ${keys[0]}`
+          : `Saved ${keys.length} ${plural(keys.length, "setting")}`,
+      );
       return true;
     },
   });
