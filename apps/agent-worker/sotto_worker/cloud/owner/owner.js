@@ -687,7 +687,7 @@ function renderFeatures(data) {
         h(
           "tr",
           {},
-          h("th", { scope: "row" }, featureLabel(f.id)),
+          h("th", { scope: "row" }, h("div", { class: "label-stack" }, featureLabel(f.id))),
           h(
             "td",
             {},
@@ -763,7 +763,7 @@ function renderMatrixForCompany() {
         h(
           "tr",
           {},
-          h("th", { scope: "row" }, featureLabel(f.id)),
+          h("th", { scope: "row" }, h("div", { class: "label-stack" }, featureLabel(f.id))),
           h(
             "td",
             { class: "center" },

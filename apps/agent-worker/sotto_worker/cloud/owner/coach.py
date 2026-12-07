@@ -75,8 +75,39 @@ def make_owner_coach_routes(
         )
         return JSONResponse(out, headers=NO_STORE)
 
+    async def update_companies(request: Request, who: Principal) -> Response:
+        data = await body(request)
+        raw = data.get("companies")
+        if not isinstance(raw, list) or not raw:
+            raise CloudError("invalid", "companies must be a non-empty list")
+        items: list[dict[str, Any]] = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                raise CloudError("invalid", "each company entry must be an object")
+            cid = entry.get("id")
+            if not isinstance(cid, str) or not cid:
+                raise CloudError("invalid", "each company entry needs an id string")
+            clear_cap = "cap_usd" in entry and entry["cap_usd"] is None
+            items.append(
+                {
+                    "company_id": cid,
+                    "cap_usd": None if clear_cap else _opt_float(entry, "cap_usd"),
+                    "cost_per_min_usd": _opt_float(entry, "cost_per_min_usd"),
+                    "enabled": _opt_bool(entry, "enabled"),
+                    "stages_configured": _opt_bool(entry, "stages_configured"),
+                    "clear_cap": clear_cap,
+                }
+            )
+        out = coach.configure_companies_coach(who, items, ip=ip_of(request))
+        return JSONResponse({"companies": out}, headers=NO_STORE)
+
     return [
         Route("/api/owner/coach/companies", owner_route(list_companies), methods=["GET"]),
+        Route(
+            "/api/owner/coach/companies",
+            owner_route(update_companies, mutating=True),
+            methods=["PUT"],
+        ),
         Route("/api/owner/coach/companies/{company_id}", owner_route(get_company), methods=["GET"]),
         Route(
             "/api/owner/coach/companies/{company_id}",

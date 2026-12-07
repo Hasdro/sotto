@@ -30,12 +30,14 @@
     const byId = (list) => new Map((list || []).map((e) => [e.id, e]));
     const features = byId(reg?.features);
     const prompts = byId(reg?.prompts);
+    const stages = byId(reg?.stages);
     const engine = byId(reg?.engine_settings);
     const patterns = reg?.engine_patterns || [];
     return {
       groups: [...(reg?.feature_groups || [])],
       featureEntry: (id) => features.get(id) || null,
       promptEntry: (id) => prompts.get(id) || null,
+      stageEntry: (id) => stages.get(id) || null,
       engineEntry: (key) => {
         const hit = engine.get(key);
         if (hit) return hit;
@@ -55,6 +57,7 @@
     [/^(owner\.)?features\./, "featureEntry"],
     [/^(owner\.)?engine\./, "engineEntry"],
     [/^(owner\.)?prompt\./, "promptEntry"],
+    [/^(owner\.route\.|routing_job\.|owner\.stage\.)/, "stageEntry"],
   ];
   // "verdicts.skip=false" under owner.engine.platform.set ->
   // { name: "Allow staying silent", key: "verdicts.skip", rest: " = false" }; null otherwise.

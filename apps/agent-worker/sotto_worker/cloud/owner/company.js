@@ -1908,16 +1908,28 @@ async function renderModels() {
           return false;
         }
       }
-      for (const sid of keys) {
-        try {
+      try {
+        if (keys.length === 1) {
+          const sid = keys[0];
           await api(`/api/owner/companies/${id}/routes/${sid}`, {
             method: "PUT",
             body: { provider: now[sid].provider, model: now[sid].model },
           });
-        } catch (err) {
-          toast(`${stageLabels[sid]}: ${err.message}`);
-          return false;
+        } else {
+          await api(`/api/owner/companies/${id}/routes`, {
+            method: "PUT",
+            body: {
+              routes: keys.map((sid) => ({
+                stage: sid,
+                provider: now[sid].provider,
+                model: now[sid].model,
+              })),
+            },
+          });
         }
+      } catch (err) {
+        toast(keys.length === 1 ? `${stageLabels[keys[0]]}: ${err.message}` : err.message);
+        return false;
       }
       toast("Saved — the next call uses it");
       renderModels();
@@ -2231,12 +2243,10 @@ function renderEngineConfig(data) {
     onSave: async (keys, now) => {
       let next = null;
       try {
-        for (const key of keys) {
-          next = await api(`/api/owner/companies/${encodeURIComponent(id)}/engine-config`, {
-            method: "PATCH",
-            body: { [key]: now[key] },
-          });
-        }
+        next = await api(`/api/owner/companies/${encodeURIComponent(id)}/engine-config`, {
+          method: "PATCH",
+          body: Object.fromEntries(keys.map((key) => [key, now[key]])),
+        });
       } catch (err) {
         toast(err.message);
         return false;

@@ -29,27 +29,27 @@ each with its commit; everything else is still open.
 | Setup "Test it" tests nothing: it re-reads `GET /api/owner/setup` and adds "(verified)", even to a failing card (now `owner/setup.js:41`, `:47`). | `verification-u2-u3-u5-u6.md` › U5, defect 1; `phase-4-report.md` › Notes (SS-405) | **fixed** `a439e64` (D-146): `POST /api/owner/setup/{id}/test` runs the card's real check and says what it checked; never "verified". Tests: `test_owner_setup.py`, TD-1, SS-405 |
 | Setup's Local models card can never fail: `"ok": True` (`owner/setup.py:58`). | same, defect 2 | **fixed** `a439e64` (D-146): fails when a company has local models on and cloud backup off. Tests: `test_owner_setup.py`, TD-1 |
 | Setup's Providers card passes on any one key (`owner/setup.py:30`) while its text says "Primary + backup LLM and STT connected". | same, defect 3 | **fixed** `a439e64` (D-146): checks the four stages its text names, each with a working AGN key, and lists them. Tests: `test_owner_setup.py`, TD-1 |
-| Prompt studio: Test and Publish reload the editor, so text not yet saved as a draft is lost. | `phase-3-report.md` › Notes (SS-304) | open |
-| A section save that covers several rows stops at the first failure and does not roll back the rows already saved. | `phase-1-report.md` › Notes (SS-106) | open |
+| Prompt studio: Test and Publish reload the editor, so text not yet saved as a draft is lost. | `phase-3-report.md` › Notes (SS-304) | **fixed** (`owner/platform.js`): `loadPrompts({ preserveDraft: true })` preserves unsaved body, addendum, and company mode on Test, Publish, Roll back, and Back to default. Test: `TD-6` |
+| A section save that covers several rows stops at the first failure and does not roll back the rows already saved. | `phase-1-report.md` › Notes (SS-106) | **fixed** (D-149): single-request transactional batch saves for engine defaults, company engine config, company model routes (`PUT /routes`), and Voice Coach (`PUT /coach/companies`). Tests: `test_owner_batch_save.py`, `TD-7` |
 
 ## 4. P2 layout items not reached (SS-404)
 
-| Item | Where recorded |
-|---|---|
-| Features matrix at 390 px: the feature name runs into its description. Needs an HTML change (a block element or line break before `span.meta`). | `responsive-checklist.md` › Known issues and › Needs HTML; `phase-4-report.md` › Notes |
-| Local models page title wraps to three lines at 768 px. | `responsive-checklist.md` › Known issues |
-| The section strip and footer strip scroll sideways at 899 px and below with no overflow cue. | same |
-| Wide tables (Companies, Features, Audit, Health, Spend, company devices and calls) scroll inside their own box at 390 px. | same |
-| Long button labels that wrap at 390 px stay pill-shaped. | same |
+| Item | Where recorded | Status |
+|---|---|---|
+| Features matrix at 390 px: the feature name runs into its description. Needs an HTML change (a block element or line break before `span.meta`). | `responsive-checklist.md` › Known issues and › Needs HTML; `phase-4-report.md` › Notes | **fixed** (`owner/owner.js`, `owner.css`): wrapped row labels in `.label-stack` flex column and un-cramped `#matrix` so name/description/key stack cleanly. Test: `TD-8` |
+| Local models page title wraps to three lines at 768 px. | `responsive-checklist.md` › Known issues | **fixed** (`owner/shell.js`): wrapped title + lead inside `.page-head-text` matching console/company headers. Test: `TD-8` |
+| The section strip and footer strip scroll sideways at 899 px and below with no overflow cue. | same | **fixed** (`owner/shared.js`, `owner.css`): `scrollbar-width: thin` plus RTL-aware `data-overflow` inset shadow cues on `.tabs`, `.who`, and `.table-wrap`. Test: `TD-8` |
+| Wide tables (Companies, Features, Audit, Health, Spend, company devices and calls) scroll inside their own box at 390 px. | same | **fixed** (`owner/owner.css`, `shared.js`): tightened small-screen cell padding, `overscroll-behavior-x: contain`, and `data-overflow` scroll cues (`#matrix` fits cleanly without scroll). Test: `TD-8` |
+| Long button labels that wrap at 390 px stay pill-shaped. | same | **fixed** (`owner/owner.css`): `.ss-main button:not(.ss-icon-btn)` switches to `var(--ss-radius-lg)` at `<= 520px`. Test: `TD-8` |
 
 ## 5. Labels and formats not covered
 
-| Item | Where recorded |
-|---|---|
-| Route and routing-job audit details still start with the raw stage id (stages are not in the label registry). | `phase-4-report.md` › Notes (SS-401) |
-| Decision and requirement codes inside toasts are not links. | same |
-| Models keep their catalogue names (R6 keeps model names in `seed/models`). Kept on purpose. | same |
-| Chart day labels, the seed price date ("checked 2026-11-14") and schedule text ("Daily 08:00") keep their own formats; they are not timestamps. Kept on purpose. | `phase-4-report.md` › Notes (SS-402) |
+| Item | Where recorded | Status |
+|---|---|---|
+| Route and routing-job audit details still start with the raw stage id (stages are not in the label registry). | `phase-4-report.md` › Notes (SS-401) | **fixed** (`seed/registry.json`, `owner/routes.py`, `owner/labels.js`): added all 11 stages + `stageEntry` for `owner.route.*`, `routing_job.*`, and `owner.stage.*` audit rows. Tests: `test_owner_registry.py`, `labels.test.cjs`, `TD-9` |
+| Decision and requirement codes inside toasts are not links. | same | **fixed** (`owner/shared.js`, `owner.css`): `toast()` renders glossary links via `Labels.codeSpan` and pauses auto-hide on hover/focus. Test: `TD-9` |
+| Models keep their catalogue names (R6 keeps model names in `seed/models`). Kept on purpose. | same | kept on purpose |
+| Chart day labels, the seed price date ("checked 2026-11-14") and schedule text ("Daily 08:00") keep their own formats; they are not timestamps. Kept on purpose. | `phase-4-report.md` › Notes (SS-402) | kept on purpose |
 
 ## 6. Known limits kept on purpose (recorded so nobody files them again)
 

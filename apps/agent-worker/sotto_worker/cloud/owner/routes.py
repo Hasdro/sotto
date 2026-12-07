@@ -75,10 +75,11 @@ def load_registry(seed: Seed, path: Path = REGISTRY_FILE) -> dict[str, Any]:
         "feature_groups": [str(g) for g in raw["feature_groups"]],
         "features": [dict(f) for f in raw["features"]],
         "prompts": [dict(p) for p in raw["prompts"]],
+        "stages": [dict(s) for s in raw["stages"]],
         "engine_settings": engine,
         "engine_patterns": [dict(p) for p in raw["engine_patterns"]],
     }
-    for kind in ("features", "prompts", "engine_settings", "engine_patterns"):
+    for kind in ("features", "prompts", "stages", "engine_settings", "engine_patterns"):
         seen: set[str] = set()
         for e in out[kind]:
             ident = str(e.get("id") or e.get("prefix") or "")
@@ -425,6 +426,28 @@ def make_routes(
             str(data.get("model", "")),
             ip=ip_of(r),
         )
+        return JSONResponse(
+            platform.company_routes_out(store, seed, r.path_params["id"]), headers=NO_STORE
+        )
+
+    async def o_company_routes_put(r: Request, who: Principal) -> Response:
+        data = await body(r)
+        raw = data.get("routes")
+        if not isinstance(raw, list) or not raw:
+            raise CloudError("invalid", "routes must be a non-empty list")
+        items: list[tuple[str, str, str]] = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                raise CloudError("invalid", "each route must be an object")
+            stage = entry.get("stage")
+            provider = entry.get("provider")
+            model = entry.get("model")
+            if not (
+                isinstance(stage, str) and isinstance(provider, str) and isinstance(model, str)
+            ):
+                raise CloudError("invalid", "each route needs stage, provider, and model strings")
+            items.append((stage, provider, model))
+        platform.set_company_routes(store, seed, who, r.path_params["id"], items, ip=ip_of(r))
         return JSONResponse(
             platform.company_routes_out(store, seed, r.path_params["id"]), headers=NO_STORE
         )
@@ -1164,6 +1187,7 @@ def make_routes(
         o("routes/{stage}/rollback", o_route_rollback, "POST"),
         o("routes/{stage}/test", o_route_test, "POST"),
         o("companies/{id}/routes", o_company_routes),
+        o("companies/{id}/routes", o_company_routes_put, "PUT"),
         o("companies/{id}/routes/{stage}", o_company_route_put, "PUT"),
         o("companies/{id}/routes/{stage}", o_company_route_delete, "DELETE"),
         o("companies/{id}/providers", o_company_providers),
