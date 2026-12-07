@@ -19,7 +19,10 @@ export function briefLines(
 ): string[] {
   // A brief saved before it had parts: only its sentence.
   if (!Array.isArray(content.meetings)) return [content.summary_text];
-  const dated = content.meetings.flatMap((m) => {
+  const dated = [
+    ...content.meetings,
+    ...(content.next_meeting ? [content.next_meeting] : []),
+  ].flatMap((m) => {
     if (!m.start) return [];
     const days = daysFromToday(m.start, now);
     return days === null ? [] : [{ title: m.title, start: m.start, days }];
