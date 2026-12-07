@@ -156,16 +156,26 @@
       onSave: async (keys) => {
         const ids = [...new Set(keys.map((k) => k.slice(0, k.lastIndexOf(":"))))];
         statusEl.textContent = `Saving ${ids.length} ${plural(ids.length, "company", "companies")}…`;
+        const payloadFor = (id) => {
+          const it = byId.get(id);
+          const rawCap = it.capInput.value.trim();
+          return {
+            stages_configured: it.stages.checked,
+            enabled: it.enabled.checked,
+            cap_usd: rawCap === "" ? null : Number(rawCap),
+          };
+        };
         try {
-          for (const id of ids) {
-            const it = byId.get(id);
-            const rawCap = it.capInput.value.trim();
-            await coachRequest(`/api/owner/coach/companies/${encodeURIComponent(id)}`, {
+          if (ids.length === 1) {
+            await coachRequest(`/api/owner/coach/companies/${encodeURIComponent(ids[0])}`, {
+              method: "PUT",
+              body: JSON.stringify(payloadFor(ids[0])),
+            });
+          } else {
+            await coachRequest("/api/owner/coach/companies", {
               method: "PUT",
               body: JSON.stringify({
-                stages_configured: it.stages.checked,
-                enabled: it.enabled.checked,
-                cap_usd: rawCap === "" ? null : Number(rawCap),
+                companies: ids.map((id) => ({ id, ...payloadFor(id) })),
               }),
             });
           }

@@ -196,6 +196,63 @@
       "description": "Owner-gated local STT/voice endpoint."
     }
   ],
+  "stages": [
+    {
+      "id": "stt",
+      "name": "Speech-to-text (main)",
+      "description": "Primary speech-to-text model transcribing live call audio."
+    },
+    {
+      "id": "stt_backup",
+      "name": "Speech-to-text (backup)",
+      "description": "Fallback speech-to-text model used if the main transcriber fails."
+    },
+    {
+      "id": "trigger",
+      "name": "Question detector",
+      "description": "Detects when a customer turn needs a live suggestion card."
+    },
+    {
+      "id": "suggest",
+      "name": "Live suggestion (main)",
+      "description": "Primary model generating live coaching cards during calls."
+    },
+    {
+      "id": "suggest_backup",
+      "name": "Live suggestion (backup)",
+      "description": "Fallback model taking over when the main suggestion model stalls."
+    },
+    {
+      "id": "call_state",
+      "name": "Live call state",
+      "description": "Tracks call progression, commitments, and qualification state live."
+    },
+    {
+      "id": "context_merge",
+      "name": "Context merge",
+      "description": "Merges newly discovered context into the active company brief."
+    },
+    {
+      "id": "context_intake",
+      "name": "Context chat intake",
+      "description": "Guides onboarding chat to build a company context profile."
+    },
+    {
+      "id": "summary",
+      "name": "After-call summary",
+      "description": "Writes the after-call summary and follow-up actions."
+    },
+    {
+      "id": "quality_judge",
+      "name": "Live card quality judge",
+      "description": "Scores live suggestion cards after a call for quality."
+    },
+    {
+      "id": "judge",
+      "name": "Quality judge",
+      "description": "Evaluates model outputs in replay and routing benchmarks."
+    }
+  ],
   "prompts": [
     {
       "id": "call_state",

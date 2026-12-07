@@ -207,6 +207,12 @@ input[type="checkbox"] {
 .raw-key {
   display: block;
 }
+.label-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
 .label-desc,
 .raw-key {
   color: var(--ss-text-muted);
@@ -336,7 +342,7 @@ input[type="checkbox"] {
     flex: 1 0 100%;
     flex-direction: row;
     overflow-x: auto;
-    scrollbar-width: none;
+    scrollbar-width: thin;
   }
   .tabs button {
     inline-size: auto;
@@ -822,6 +828,11 @@ dialog p {
   transform: translateX(-50%);
   z-index: 20;
 }
+.toast a.code-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 [dir="rtl"] .toast {
   transform: translateX(50%);
 }
@@ -863,21 +874,24 @@ dialog p {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+#matrix {
+  min-inline-size: 0;
+}
 #matrix tbody th,
 #matrix thead th:first-child {
-  position: sticky;
-  inset-inline-start: 0;
-  z-index: 2;
-  background: var(--ss-surface);
   text-align: start;
   color: var(--ss-text);
   font-size: var(--ss-text-secondary);
   font-weight: var(--ss-weight-medium);
-  border-inline-end: 1px solid var(--ss-border);
+  white-space: normal;
 }
 #matrix th,
 #matrix td {
   white-space: nowrap;
+}
+#matrix tbody th,
+#matrix thead th:first-child {
+  white-space: normal;
 }
 #matrix .center {
   text-align: center;
@@ -1571,18 +1585,33 @@ summary {
     flex-wrap: nowrap;
     min-inline-size: 0;
     overflow-x: auto;
-    scrollbar-width: none;
+    scrollbar-width: thin;
   }
   .who > * {
     flex: none;
   }
-  #matrix tbody th,
-  #matrix thead th:first-child {
-    inline-size: 11rem;
-    min-inline-size: 11rem;
-    max-inline-size: 11rem;
-    white-space: normal;
-  }
+}
+.tabs,
+.who,
+.table-wrap {
+  scrollbar-width: thin;
+}
+[data-overflow="end"] {
+  box-shadow: inset -12px 0 10px -10px var(--ss-border-strong);
+}
+[data-overflow="start"] {
+  box-shadow: inset 12px 0 10px -10px var(--ss-border-strong);
+}
+[data-overflow="both"] {
+  box-shadow:
+    inset 12px 0 10px -10px var(--ss-border-strong),
+    inset -12px 0 10px -10px var(--ss-border-strong);
+}
+[dir="rtl"] [data-overflow="end"] {
+  box-shadow: inset 12px 0 10px -10px var(--ss-border-strong);
+}
+[dir="rtl"] [data-overflow="start"] {
+  box-shadow: inset -12px 0 10px -10px var(--ss-border-strong);
 }
 /* Call logs and Local models: the header strip (SS-312) and each row share one grid. */
 #logs-company-list .row,
@@ -1607,12 +1636,12 @@ summary {
   margin-top: 0;
 }
 @media (max-width: 520px) {
-  /* The pinned name column stays under half of the table box, so the checkboxes stay reachable. */
-  #matrix tbody th,
-  #matrix thead th:first-child {
-    inline-size: 7.5rem;
-    min-inline-size: 7.5rem;
-    max-inline-size: 7.5rem;
+  .table-wrap {
+    overscroll-behavior-x: contain;
+  }
+  .table-wrap th,
+  .table-wrap td {
+    padding: var(--ss-space-sm) var(--ss-space-md);
   }
   /* The header would take a fifth of a 844 px screen: let it scroll away with the page. */
   .side {
@@ -1633,10 +1662,11 @@ summary {
   #local-models-list .row > :first-child {
     flex-basis: 100%;
   }
-  .ss-main button {
+  .ss-main button:not(.ss-icon-btn) {
     max-inline-size: 100%;
     white-space: normal;
     text-align: center;
+    border-radius: var(--ss-radius-lg);
   }
 }
 

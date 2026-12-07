@@ -443,7 +443,7 @@ function activePromptSource(promptItem, scope, companyId, companyMode = "inherit
 
 // SS-401: the picker shows each prompt's registry name; its description and raw key sit under it.
 let promptLabels = null;
-async function loadPrompts() {
+async function loadPrompts(opts = {}) {
   const companyId = $("#promptScope").value === "company" ? promptCompanySel.getValue() : "";
   const url = companyId
     ? `/api/owner/prompts?company_id=${encodeURIComponent(companyId)}`
@@ -460,7 +460,8 @@ async function loadPrompts() {
   ownerCompanies = (await api("/api/owner/companies")).companies;
   promptCompanySel.setOptions(ownerCompanies.map((c) => ({ value: c.id, label: c.name })));
   window.Validate.refreshAll();
-  renderPrompt(true);
+  const keepDraft = Boolean(opts?.preserveDraft) && promptDirty();
+  renderPrompt(!keepDraft, keepDraft);
 }
 
 async function refreshPromptPreview() {
@@ -590,7 +591,7 @@ function publishControls(v) {
       () =>
         run(async () => {
           await api(`/api/owner/prompts/${v.id}/publish`, { method: "POST", body: {} });
-          await loadPrompts();
+          await loadPrompts({ preserveDraft: true });
         }, `v${v.version} is live`),
       "primary",
     );
@@ -678,10 +679,16 @@ function renderPrompt(resetBody, preserveMode = false) {
           { class: "act" },
           btn("Test", (e) =>
             run(async () => {
-              e.target.disabled = true;
-              e.target.textContent = "Testing…";
-              await api(`/api/owner/prompts/${v.id}/test`, { method: "POST", body: {} });
-              await loadPrompts();
+              const target = e.currentTarget;
+              target.disabled = true;
+              target.textContent = "Testing…";
+              try {
+                await api(`/api/owner/prompts/${v.id}/test`, { method: "POST", body: {} });
+                await loadPrompts({ preserveDraft: true });
+              } finally {
+                target.disabled = false;
+                target.textContent = "Test";
+              }
             }, `v${v.version} tested`),
           ),
           ...publishControls(v),
@@ -689,7 +696,7 @@ function renderPrompt(resetBody, preserveMode = false) {
             ? btn("Back to default", () =>
                 run(async () => {
                   await api(`/api/owner/prompts/${v.id}/unpublish`, { method: "POST", body: {} });
-                  await loadPrompts();
+                  await loadPrompts({ preserveDraft: true });
                 }, "Default version is live again"),
               )
             : null,
@@ -898,9 +905,10 @@ function renderEngineDefaults(data) {
     fields: engineFields,
     onSave: async (keys, now) => {
       try {
-        for (const key of keys) {
-          await api("/api/owner/engine-defaults", { method: "PATCH", body: { [key]: now[key] } });
-        }
+        await api("/api/owner/engine-defaults", {
+          method: "PATCH",
+          body: Object.fromEntries(keys.map((key) => [key, now[key]])),
+        });
       } catch (err) {
         toast(err.message);
         return false;

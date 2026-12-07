@@ -746,6 +746,82 @@ def company_routes_out(store: CloudStore, seed: Seed, company_id: str) -> dict[s
     return {"stages": stages, "byo": byo_on(store, company_id)}
 
 
+def _upsert_company_route(
+    db: Any,
+    store: CloudStore,
+    owner: Principal,
+    company_id: str,
+    stage: str,
+    provider_id: str,
+    model: str,
+    *,
+    ip: str,
+    updated_at: int,
+) -> None:
+    prev_row = db.execute(
+        "SELECT provider_id, model FROM company_routes WHERE company_id = ? AND stage = ?",
+        (company_id, stage),
+    ).fetchone()
+    prev_val = f"{prev_row['provider_id']}/{prev_row['model']}" if prev_row else None
+    db.execute(
+        "INSERT INTO company_routes(company_id, stage, provider_id, model, updated_at)"
+        " VALUES (?,?,?,?,?) ON CONFLICT(company_id, stage) DO UPDATE SET"
+        " provider_id = excluded.provider_id, model = excluded.model,"
+        " updated_at = excluded.updated_at",
+        (company_id, stage, provider_id, model, updated_at),
+    )
+    store.audit(
+        db,
+        "owner.route.set",
+        f"{stage}={provider_id}/{model}",
+        company_id=company_id,
+        actor=owner,
+        ip=ip,
+        setting_key=f"route.{stage}",
+        previous_value=prev_val,
+        new_value=f"{provider_id}/{model}",
+    )
+
+
+def set_company_routes(
+    store: CloudStore,
+    seed: Seed,
+    owner: Principal,
+    company_id: str,
+    routes: list[tuple[str, str, str]],
+    *,
+    ip: str,
+) -> None:
+    """Atomically set one or more stage routes for a company (D-149)."""
+    _owner(owner)
+    store.company_row(company_id)
+    if not routes:
+        raise CloudError("invalid", "routes must be a non-empty list")
+    seen: set[str] = set()
+    for stage, _provider_id, _model in routes:
+        if stage in seen:
+            raise CloudError("invalid", f"duplicate stage {stage}")
+        seen.add(stage)
+    catalog = company_catalog(store, seed, company_id)
+    for stage, provider_id, model in routes:
+        check_route(seed, stage, provider_id, model, catalog=catalog)
+        require_fresh_benchmark(store, stage, provider_id, model)
+    updated_at = now_ms()
+    with store._tx() as db:
+        for stage, provider_id, model in routes:
+            _upsert_company_route(
+                db,
+                store,
+                owner,
+                company_id,
+                stage,
+                provider_id,
+                model,
+                ip=ip,
+                updated_at=updated_at,
+            )
+
+
 def set_company_route(
     store: CloudStore,
     seed: Seed,
@@ -760,35 +836,7 @@ def set_company_route(
     """The vendor sets one company's route from the company profile. Routing overrides are
     decoupled from BYO billing: keys still come from AGN unless BYO is enabled and the company
     supplied that provider's key (D-140)."""
-    _owner(owner)
-    store.company_row(company_id)
-    catalog = company_catalog(store, seed, company_id)
-    check_route(seed, stage, provider_id, model, catalog=catalog)
-    require_fresh_benchmark(store, stage, provider_id, model)
-    with store._tx() as db:
-        prev_row = db.execute(
-            "SELECT provider_id, model FROM company_routes WHERE company_id = ? AND stage = ?",
-            (company_id, stage),
-        ).fetchone()
-        prev_val = f"{prev_row['provider_id']}/{prev_row['model']}" if prev_row else None
-        db.execute(
-            "INSERT INTO company_routes(company_id, stage, provider_id, model, updated_at)"
-            " VALUES (?,?,?,?,?) ON CONFLICT(company_id, stage) DO UPDATE SET"
-            " provider_id = excluded.provider_id, model = excluded.model,"
-            " updated_at = excluded.updated_at",
-            (company_id, stage, provider_id, model, now_ms()),
-        )
-        store.audit(
-            db,
-            "owner.route.set",
-            f"{stage}={provider_id}/{model}",
-            company_id=company_id,
-            actor=owner,
-            ip=ip,
-            setting_key=f"route.{stage}",
-            previous_value=prev_val,
-            new_value=f"{provider_id}/{model}",
-        )
+    set_company_routes(store, seed, owner, company_id, [(stage, provider_id, model)], ip=ip)
 
 
 def reset_company_route(

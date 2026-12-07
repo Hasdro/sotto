@@ -26,8 +26,12 @@
         h(
           "header",
           { class: "page-head" },
-          h("h1", { class: "ss-page-title" }, host.dataset.title || ""),
-          lead ? h("p", { class: "ss-lead ss-muted" }, lead) : "",
+          h(
+            "div",
+            { class: "page-head-text" },
+            h("h1", { class: "ss-page-title" }, host.dataset.title || ""),
+            lead ? h("p", { class: "ss-lead ss-muted" }, lead) : "",
+          ),
         ),
       );
     }

@@ -103,6 +103,15 @@ def test_every_prompt_key_in_seed_prompts_has_an_entry(
     assert ids == sorted(_seed_prompt_keys()) == sorted(seed.prompts)
 
 
+def test_every_stage_in_catalog_has_an_entry(registry: dict[str, Any], seed: Seed) -> None:
+    stages = registry.get("stages") or []
+    assert [s["id"] for s in stages] == list(seed.catalog.stages.keys())
+    for s in stages:
+        assert set(s) >= {"id", "name", "description"}, s
+        assert s["name"] == seed.catalog.stages[s["id"]].label
+        assert s["description"].strip()
+
+
 def test_every_engine_setting_key_has_an_entry(registry: dict[str, Any], seed: Seed) -> None:
     missing = sorted(k for k in _all_engine_keys(seed) if _resolve(registry, k) is None)
     assert missing == []

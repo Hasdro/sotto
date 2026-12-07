@@ -337,9 +337,8 @@ class CoachStore:
 
     # --- Voice Coach Config & Monthly USD Cap (V2) -----------------------------------------------
 
-    def configure_company_coach(
+    def _prepare_company_coach(
         self,
-        owner: Principal,
         company_id: str,
         *,
         cap_usd: float | None = None,
@@ -347,11 +346,8 @@ class CoachStore:
         enabled: bool | None = None,
         stages_configured: bool | None = None,
         clear_cap: bool = False,
-        ip: str = "",
-        now: int | None = None,
-    ) -> dict[str, Any]:
-        if owner.role != "owner":
-            raise CloudError("forbidden", "only the platform owner configures voice coach")
+        t: int,
+    ) -> tuple[str, float | None, float, int, int, int, int]:
         self.s.company_row(company_id)
         if (
             not clear_cap
@@ -375,7 +371,6 @@ class CoachStore:
             raise CloudError("invalid", "enabled must be a boolean")
         if stages_configured is not None and not isinstance(stages_configured, bool):
             raise CloudError("invalid", "stages_configured must be a boolean")
-        t = self.clock() if now is None else now
         existing = self.s._q(
             "SELECT cap_usd, cost_per_min_usd, enabled, stages_configured, allow_admin_transcript"
             " FROM coach_caps WHERE company_id=?",
@@ -403,35 +398,102 @@ class CoachStore:
             else (int(cur["stages_configured"]) if cur else 0)
         )
         next_allow = int(cur["allow_admin_transcript"]) if cur else 0
+        return (company_id, next_cap, next_cpm, next_enabled, next_stages, next_allow, t)
+
+    def _write_company_coach(
+        self,
+        db: Any,
+        owner: Principal,
+        row: tuple[str, float | None, float, int, int, int, int],
+        *,
+        ip: str,
+    ) -> None:
+        company_id, next_cap, _next_cpm, next_enabled, next_stages, _allow, _t = row
+        db.execute(
+            "INSERT INTO coach_caps"
+            "(company_id, cap_usd, cost_per_min_usd, enabled, stages_configured,"
+            " allow_admin_transcript, updated_at)"
+            " VALUES (?,?,?,?,?,?,?)"
+            " ON CONFLICT(company_id) DO UPDATE SET"
+            " cap_usd=excluded.cap_usd, cost_per_min_usd=excluded.cost_per_min_usd,"
+            " enabled=excluded.enabled, stages_configured=excluded.stages_configured,"
+            " updated_at=excluded.updated_at",
+            row,
+        )
+        self.s.audit(
+            db,
+            "owner.voice_coach.configure",
+            f"enabled={next_enabled} stages={next_stages} cap={next_cap}",
+            company_id=company_id,
+            actor=owner,
+            ip=ip,
+        )
+
+    def configure_company_coach(
+        self,
+        owner: Principal,
+        company_id: str,
+        *,
+        cap_usd: float | None = None,
+        cost_per_min_usd: float | None = None,
+        enabled: bool | None = None,
+        stages_configured: bool | None = None,
+        clear_cap: bool = False,
+        ip: str = "",
+        now: int | None = None,
+    ) -> dict[str, Any]:
+        if owner.role != "owner":
+            raise CloudError("forbidden", "only the platform owner configures voice coach")
+        t = self.clock() if now is None else now
+        row = self._prepare_company_coach(
+            company_id,
+            cap_usd=cap_usd,
+            cost_per_min_usd=cost_per_min_usd,
+            enabled=enabled,
+            stages_configured=stages_configured,
+            clear_cap=clear_cap,
+            t=t,
+        )
         with self.s._tx() as db:
-            db.execute(
-                "INSERT INTO coach_caps"
-                "(company_id, cap_usd, cost_per_min_usd, enabled, stages_configured,"
-                " allow_admin_transcript, updated_at)"
-                " VALUES (?,?,?,?,?,?,?)"
-                " ON CONFLICT(company_id) DO UPDATE SET"
-                " cap_usd=excluded.cap_usd, cost_per_min_usd=excluded.cost_per_min_usd,"
-                " enabled=excluded.enabled, stages_configured=excluded.stages_configured,"
-                " updated_at=excluded.updated_at",
-                (
-                    company_id,
-                    next_cap,
-                    next_cpm,
-                    next_enabled,
-                    next_stages,
-                    next_allow,
-                    t,
-                ),
-            )
-            self.s.audit(
-                db,
-                "owner.voice_coach.configure",
-                f"enabled={next_enabled} stages={next_stages} cap={next_cap}",
-                company_id=company_id,
-                actor=owner,
-                ip=ip,
-            )
+            self._write_company_coach(db, owner, row, ip=ip)
         return self.cap_status(company_id, now=t)
+
+    def configure_companies_coach(
+        self,
+        owner: Principal,
+        items: list[dict[str, Any]],
+        *,
+        ip: str = "",
+        now: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Atomically configure Voice Coach settings for one or more companies (D-149)."""
+        if owner.role != "owner":
+            raise CloudError("forbidden", "only the platform owner configures voice coach")
+        if not items:
+            raise CloudError("invalid", "companies must be a non-empty list")
+        t = self.clock() if now is None else now
+        seen: set[str] = set()
+        rows: list[tuple[str, float | None, float, int, int, int, int]] = []
+        for item in items:
+            cid = item["company_id"]
+            if cid in seen:
+                raise CloudError("invalid", f"duplicate company {cid}")
+            seen.add(cid)
+            rows.append(
+                self._prepare_company_coach(
+                    cid,
+                    cap_usd=item.get("cap_usd"),
+                    cost_per_min_usd=item.get("cost_per_min_usd"),
+                    enabled=item.get("enabled"),
+                    stages_configured=item.get("stages_configured"),
+                    clear_cap=bool(item.get("clear_cap")),
+                    t=t,
+                )
+            )
+        with self.s._tx() as db:
+            for row in rows:
+                self._write_company_coach(db, owner, row, ip=ip)
+        return [self.cap_status(row[0], now=t) for row in rows]
 
     def set_admin_transcript_visibility(
         self,
