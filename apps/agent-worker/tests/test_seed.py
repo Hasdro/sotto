@@ -185,6 +185,7 @@ def test_suggest_prompt_has_static_prefix_cache_split_and_four_verdicts() -> Non
         "tone.banned",
         "call.game_plan",
         "call.context_brief",
+        "call.vertical",  # D-158: static, so the prefix cache holds within one vertical
     }
     expected_turn_vars = {
         "turn.kind",

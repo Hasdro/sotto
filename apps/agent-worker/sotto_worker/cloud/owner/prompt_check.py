@@ -51,6 +51,7 @@ _SESSION_LIVE_VARIABLES = frozenset(
         "agent.style_memory",
         "call.game_plan",
         "call.context_brief",
+        "call.vertical",
         "call.allowed_verdicts",
         "call.recent_cards",
         "call.state",
@@ -78,6 +79,10 @@ MOCK_VARIABLES: dict[str, str] = {
     "tone.banned": "Certainly, I understand, Great question, Thank you for sharing",
     "call.game_plan": "Open with discovery on current tooling, confirm timeline, propose pilot.",
     "call.context_brief": "Follow-up with operations lead; price-sensitive on annual tier.",
+    "call.vertical": (
+        "Vertical: Zoho\nAbout: Zoho CRM for growing sales teams.\n"
+        "- Who buys: Head of sales\nHow to steer: Ask what CRM they use today."
+    ),
     "turn.kind": "question",
     "card.language": "English",
     "call.allowed_verdicts": "SKIP, SAY, TIP, WARNING, NO_SAFE_ANSWER",

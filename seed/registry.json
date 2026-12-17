@@ -172,6 +172,12 @@
       "description": "Generate initial playbook from website/Zoho."
     },
     {
+      "id": "call_verticals",
+      "name": "Selling verticals",
+      "group": "Live call",
+      "description": "Company list of verticals; the agent picks one per call as live-card context."
+    },
+    {
       "id": "setup_guide",
       "name": "Setup guide",
       "group": "Admin & Platform",
@@ -435,6 +441,11 @@
       "id": "context_sources.crm:zoho",
       "name": "Zoho CRM brief",
       "description": "Adds the Zoho brief for this call: deal, contact and meeting."
+    },
+    {
+      "id": "context_sources.vertical",
+      "name": "Selling vertical",
+      "description": "Adds the vertical the agent picked for this call: what is sold, to whom, and how to steer."
     },
     {
       "id": "timing.complete_silence_ms",

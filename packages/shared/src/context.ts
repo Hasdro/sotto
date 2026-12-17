@@ -14,6 +14,7 @@ export const KNOWN_CONTEXT_SOURCE_KINDS = [
   "prior_calls",
   "game_plan",
   "crm:zoho",
+  "vertical",
 ] as const;
 
 export type KnownContextSourceKind = (typeof KNOWN_CONTEXT_SOURCE_KINDS)[number];
@@ -44,4 +45,41 @@ export type ContextSource = z.infer<typeof ContextSource>;
 /** Validates and parses an untrusted ContextSource entry. */
 export function parseContextSource(input: unknown): ContextSource {
   return ContextSource.parse(input);
+}
+
+/**
+ * Selling verticals (D-158): what the agent is selling on this call. A company keeps a list;
+ * the agent picks one at call start and its metadata + prompt reach `{{call.vertical}}`.
+ * Limits match the server (`cloud/verticals/store.py`).
+ */
+export const VERTICAL_LIMITS = {
+  name: 60,
+  description: 200,
+  metadataPairs: 12,
+  metadataKey: 40,
+  metadataValue: 200,
+  prompt: 1200,
+} as const;
+
+export const VerticalMetadataPair = z.strictObject({
+  key: z.string().trim().min(1).max(VERTICAL_LIMITS.metadataKey),
+  value: z.string().trim().min(1).max(VERTICAL_LIMITS.metadataValue),
+});
+
+export const Vertical = z.strictObject({
+  id: z.string().min(1),
+  name: z.string().trim().min(1).max(VERTICAL_LIMITS.name),
+  description: z.string().max(VERTICAL_LIMITS.description),
+  metadata: z.array(VerticalMetadataPair).max(VERTICAL_LIMITS.metadataPairs),
+  prompt: z.string().max(VERTICAL_LIMITS.prompt),
+  archived: z.boolean(),
+  updated_at: z.int().nonnegative(),
+});
+
+export type VerticalMetadataPair = z.infer<typeof VerticalMetadataPair>;
+export type Vertical = z.infer<typeof Vertical>;
+
+/** Validates and parses an untrusted Vertical (bundle or API payload). */
+export function parseVertical(input: unknown): Vertical {
+  return Vertical.parse(input);
 }

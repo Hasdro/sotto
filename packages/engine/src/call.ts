@@ -31,6 +31,7 @@ import {
   type Speaker,
   type StageRoute,
 } from "./types.ts";
+import type { VerticalContext } from "./vertical.ts";
 
 const STT_KEY_ENV: Record<string, string> = {
   assemblyai: "ASSEMBLYAI_API_KEY",
@@ -227,6 +228,8 @@ export type LocalCallDeps = {
   contextBrief?: string | (() => string | null | undefined) | undefined;
   /** Agent 3: live prep game plan reader ("" = none). */
   gamePlan?: (() => string | null | undefined) | undefined;
+  /** D-158: the selling vertical picked for this call (null = none). */
+  vertical?: (() => VerticalContext | null | undefined) | undefined;
 };
 
 function percentile(sorted: number[], p: number): number | null {
@@ -392,6 +395,7 @@ export class LocalCall {
       holdingAtMs: deps.runtime.holdingAtMs,
       lateAnswerUntilMs: deps.runtime.lateAnswerUntilMs,
       localBadge: deps.runtime.localBadge,
+      vertical: deps.vertical,
     });
   }
 

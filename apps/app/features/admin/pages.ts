@@ -94,6 +94,13 @@ export const ADMIN_GROUPS: readonly AdminGroup[] = [
         terms: "tone wording cards النبرة البطاقات",
       },
       { href: "/playbook", label: "admin.playbookLink", icon: "playbook" },
+      // D-158: selling verticals; outside /admin so sales managers reach it too.
+      {
+        href: "/verticals",
+        label: { en: "Verticals", ar: "القطاعات" },
+        icon: "target",
+        terms: "verticals products product lines selling القطاعات المنتجات",
+      },
       {
         href: "/admin/coach",
         label: { en: "Coach", ar: "المدرب" },

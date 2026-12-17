@@ -144,6 +144,7 @@ async function measure(stage: string) {
       "call.game_plan": b.game_plan?.trim() || "(none)",
       "call.state": "(none yet)",
       "call.context_brief": "(none)",
+      "call.vertical": "(none)",
       "call.allowed_verdicts": "SKIP, SAY, TIP, WARNING",
       "call.recent_cards": "(none)",
       "playbook.match": "",

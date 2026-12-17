@@ -466,6 +466,7 @@ async def replay_live(
     config: RoutingConfig | None = None,
     backup_disabled: Sequence[str] = (),
     adapter_factory: Callable[[StageRoute, Clock, Mapping[str, str]], LLMAdapter] | None = None,
+    vertical: Mapping[str, Any] | None = None,
 ) -> ReplayReport:
     """Replay scripted calls through real or injected adapters on a real clock."""
     clock = RealClock()
@@ -563,6 +564,7 @@ async def replay_live(
                 on_timing=on_timing,
                 context_brief=scenario.context_brief,
                 game_plan=scenario.game_plan,
+                vertical=vertical,
                 on_call_state=on_call_state,
             )
             with contextlib.suppress(TimeoutError):
@@ -726,6 +728,7 @@ async def run_bakeoff(
     final_after_t0_ms: int = 350,
     force_fake: bool = False,
     adapter_factory: Callable[[StageRoute, Clock, Mapping[str, str]], LLMAdapter] | None = None,
+    vertical: Mapping[str, Any] | None = None,
 ) -> list[CandidateResult]:
     """Run all candidate suggest routes over the same scenarios and return comparison results."""
     base_cfg = base_config or RoutingConfig.load(SEED / "models" / "default.yaml")
@@ -765,6 +768,7 @@ async def run_bakeoff(
             config=cfg,
             backup_disabled=("suggest_backup",),
             adapter_factory=adapter_factory,
+            vertical=vertical,
         )
         cost_usd = estimate_per_call_token_cost(
             rep,

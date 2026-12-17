@@ -46,6 +46,7 @@ import { OpenQuestions } from "../features/inbox/OpenQuestions";
 import { type PlaybookEntry, searchPlaybook } from "../features/playbook/mock";
 import { Suggestions, useSuggestions } from "../features/playbook/Suggestions";
 import { type EntryInput, parseTags, useServerPlaybook } from "../features/playbook/server";
+import { ManageVerticalsLink } from "../features/verticals/ManageLink";
 import { cloudActive, cloudState, sampleDataAllowed } from "../lib/cloud";
 import { formatDate } from "../lib/format";
 import type { StringKey } from "../lib/i18n";
@@ -167,6 +168,7 @@ function Answers() {
         </View>
       </View>
       {/* INT-15 & D-154: suggestions + bootstrap drafts collapsed in one Disclosure when n > 0. */}
+      {canEdit && cloudActive() ? <ManageVerticalsLink /> : null}
       {canEdit && cloudActive() ? (
         <PlaybookSuggestionsGroup onApproved={() => void server.reload()} />
       ) : null}

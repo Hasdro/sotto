@@ -233,6 +233,13 @@
       "requires": [],
       "depends": [],
       "built": true
+    },
+    {
+      "id": "call_verticals",
+      "roles": ["admin", "manager", "agent"],
+      "requires": [],
+      "depends": [],
+      "built": true
     }
   ]
 }

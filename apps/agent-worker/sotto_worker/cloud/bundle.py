@@ -128,6 +128,7 @@ def build_bundle(
     engine_config: Mapping[str, Any] | None = None,
     company_addendum: Mapping[str, str] | None = None,
     llm_proxy: bool = False,
+    verticals: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """`routes` are the effective choices (AGN's platform routes, plus the company's own under
     BYO). `prompts`: the effective prompt versions (DD-2); `demoted`: vendors demoted for
@@ -269,6 +270,8 @@ def build_bundle(
         "engine_config": resolved_engine,
         "company_addendum": dict(company_addendum) if company_addendum else {},
         "playbook": own + (seed.playbook if samples else []),
+        # D-158: the company's active selling verticals; a fresh company has none.
+        "verticals": list(verticals or []),
         "scenarios": seed.scenarios if samples else [],
         "practice": seed.practice,
         "keys": keys,
