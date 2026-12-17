@@ -576,7 +576,8 @@
     "agent_note": true,
     "prior_calls": true,
     "game_plan": true,
-    "crm:zoho": true
+    "crm:zoho": true,
+    "vertical": true
    },
    "timing": {
     "complete_silence_ms": 350,
@@ -882,6 +883,7 @@
     "sample": true
    }
   ],
+  "verticals": [],
   "scenarios": [
    {
     "id": "price-objection",

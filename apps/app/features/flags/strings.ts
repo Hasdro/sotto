@@ -68,6 +68,7 @@ const en: Text = {
     voice_coach: "Voice coach",
     morning_brief: "Morning brief",
     company_intelligence: "Company Intelligence",
+    call_verticals: "Selling verticals",
   },
   about: {
     call_review: "Scores and coaching after each call.",
@@ -106,6 +107,7 @@ const en: Text = {
     morning_brief: "Daily 08:00 brief with today's meetings, a tip, and pending call reviews.",
     company_intelligence:
       "Aggregated objection themes, missed opportunities, recurring questions, and playbook gaps.",
+    call_verticals: "Pick what you sell on each call so live cards steer for that product line.",
   },
   state: {
     available: "On",
@@ -173,6 +175,7 @@ const ar: Text = {
     voice_coach: "المدرب الصوتي",
     morning_brief: "موجز الصباح",
     company_intelligence: "ذكاء الشركة",
+    call_verticals: "قطاعات البيع",
   },
   about: {
     call_review: "تقييم وتوجيه بعد كل مكالمة.",
@@ -210,6 +213,7 @@ const ar: Text = {
     morning_brief: "موجز يومي الساعة 08:00 باجتماعات اليوم ونصيحة ومراجعات معلقة.",
     company_intelligence:
       "تجميع الاعتراضات الشائعة والفرص الضائعة والأسئلة المتكررة وفجوات الدليل.",
+    call_verticals: "اختر ما تبيعه في كل مكالمة لتوجّه البطاقات المباشرة نحو خط المنتج هذا.",
   },
   state: {
     available: "مفعّلة",

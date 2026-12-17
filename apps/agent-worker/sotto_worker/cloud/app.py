@@ -91,6 +91,8 @@ from sotto_worker.cloud.scheduler import routes as followup_routes
 from sotto_worker.cloud.scheduler.runner import DAY_MS, Scheduler
 from sotto_worker.cloud.store import EMAIL as EMAIL_SHAPE
 from sotto_worker.cloud.store import CloudError, CloudStore, Principal, now_ms, plan_state
+from sotto_worker.cloud.verticals import VerticalsStore
+from sotto_worker.cloud.verticals import routes as verticals_routes
 from sotto_worker.cloud.zoho import lookup as zoho_lookup
 from sotto_worker.cloud.zoho import routes as zoho_routes
 from sotto_worker.cloud.zoho import webhooks as zoho_webhooks
@@ -495,6 +497,7 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
     coaching = CoachingStore(store)
     intel = IntelligenceStore(store)
     card_tone = CardToneStore(store)
+    verticals = VerticalsStore(store)  # D-158
     memory = MemoryStore(store)
     memory_api.configure(memory)
     coach = CoachStore(store, clock=config.clock)
@@ -1552,6 +1555,12 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             dna=store.dna_row(who.company) if ai_knowledge_on else None,
             engine_config=store.effective_engine_config(who.company, routing=eff_routing),
             company_addendum=store.effective_company_addenda(who.company),
+            # D-158: the company's active selling verticals ([] when off or none).
+            verticals=(
+                verticals.active(who.company)
+                if store.feature_state(who, "call_verticals").state == "available"
+                else []
+            ),
             keys={},  # SEC-01: no vendor key ever reaches a device; LLM calls use the proxy
             llm_proxy=True,
         )
@@ -3048,6 +3057,9 @@ def create_cloud_app(config: CloudConfig, store: CloudStore, seed: Seed) -> Head
             ip_of=ip_of,
             origin=config.public_origin or "http://localhost:8788",
             mailer=platform_mailer.resolve,
+        ),
+        *verticals_routes.make_routes(
+            verticals=verticals, app_route=app_route, body=body, ip_of=ip_of
         ),
         *intelligence_routes.make_routes(
             intel=intel,

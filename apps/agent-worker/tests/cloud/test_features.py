@@ -62,6 +62,7 @@ def test_every_existing_capability_and_every_planned_one_is_in_the_catalog() -> 
     round4_live_cards = {"card_style_v2", "call_state", "talk_meter"}
     round4_voice_coach = {"prep_coach", "voice_coach", "morning_brief"}
     round9_intelligence = {"company_intelligence"}
+    verticals = {"call_verticals"}  # D-158, on by default
     assert set(features.CATALOG) == (
         existing
         | learning
@@ -73,8 +74,10 @@ def test_every_existing_capability_and_every_planned_one_is_in_the_catalog() -> 
         | round4_live_cards
         | round4_voice_coach
         | round9_intelligence
+        | verticals
         | {"zoho"}
     )
+    assert evaluate("call_verticals", "agent", NONE).state == "available"
     assert "playbook_bootstrap" in features.DEFAULT_OFF
     assert evaluate("playbook_bootstrap", "agent", NONE).state == "no_permission"
     assert all(features.CATALOG[f].built for f in existing | learning)

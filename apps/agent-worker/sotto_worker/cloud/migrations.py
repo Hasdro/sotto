@@ -160,6 +160,7 @@ def _build_migrations() -> tuple[Migration, ...]:
     from sotto_worker.cloud.routing import store as routing_store
     from sotto_worker.cloud.scheduler import plans as scheduler_plans
     from sotto_worker.cloud.scheduler import runner as scheduler_runner
+    from sotto_worker.cloud.verticals import store as verticals_store
     from sotto_worker.cloud.zoho import webhooks as zoho_webhooks
 
     def apply_core_added_columns(db: sqlite3.Connection) -> None:
@@ -200,6 +201,7 @@ def _build_migrations() -> tuple[Migration, ...]:
         _ddl_migration(25, "scheduler_runner", (scheduler_runner.SCHEMA,)),
         _ddl_migration(26, "zoho_webhooks", (zoho_webhooks.SCHEMA,)),
         _ddl_migration(27, "company_monthly_spend", (metering_store.MONTHLY_SPEND_SCHEMA,)),
+        _ddl_migration(28, "verticals", (verticals_store.SCHEMA,)),
     )
 
 

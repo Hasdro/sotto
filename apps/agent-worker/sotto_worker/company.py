@@ -53,6 +53,7 @@ DEFAULT_CONTEXT_SOURCES: dict[str, bool] = {
     "prior_calls": True,
     "game_plan": True,
     "crm:zoho": True,
+    "vertical": True,
 }
 
 DEFAULT_TIMING_MS: dict[str, int] = {
