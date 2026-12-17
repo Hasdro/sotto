@@ -234,7 +234,8 @@ export function ListenStart({
 }
 
 const styles = StyleSheet.create({
-  panel: { gap: space.lg, padding: space.xl },
+  // D-158: a dropdown popover (source, vertical) may extend past the card and over the next one.
+  panel: { gap: space.lg, padding: space.xl, overflow: "visible", zIndex: 1 },
   panelNarrow: { padding: space.lg },
   head: { flexDirection: "row", alignItems: "center", gap: space.lg, flexWrap: "wrap" },
   headText: { flex: 1, gap: space.xs, minWidth: 220 },

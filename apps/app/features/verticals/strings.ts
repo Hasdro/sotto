@@ -8,9 +8,7 @@ import { useI18n } from "../../lib/locale";
 
 const en = {
   "picker.prefix": "Selling",
-  "picker.label": "Choose what you are selling on this call",
   "picker.none": "No vertical",
-  "picker.noneBody": "Cards use only the playbook and company profile",
   "picker.switched": "Vertical changed; the next card uses {name}.",
   "admin.title": "Verticals",
   "admin.intro":
@@ -48,9 +46,7 @@ export type VerticalTextKey = keyof typeof en;
 
 const ar: Record<VerticalTextKey, string> = {
   "picker.prefix": "نبيع",
-  "picker.label": "اختر ما تبيعه في هذه المكالمة",
   "picker.none": "بلا قطاع",
-  "picker.noneBody": "تعتمد البطاقات على الدليل وملف الشركة فقط",
   "picker.switched": "تغيّر القطاع؛ البطاقة التالية تعتمد {name}.",
   "admin.title": "القطاعات",
   "admin.intro":

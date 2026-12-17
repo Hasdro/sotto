@@ -20,22 +20,22 @@ export function VerticalPicker({ testID = "vertical-picker" }: { testID?: string
   const verticals = cloud.status === "signed_in" ? (cloud.bundle?.verticals ?? []) : [];
   if (gate.state !== "available" || verticals.length === 0) return null;
   const value = chosen && verticals.some((v) => v.id === chosen) ? chosen : NONE;
+  const options = [
+    { value: NONE, label: tv("picker.none") },
+    ...verticals.map((v) => ({ value: v.id, label: v.name })),
+  ];
+  const shown = options.find((o) => o.value === value)?.label ?? tv("picker.none");
+  // WCAG 2.5.3: the accessible name is the visible chip text ("Selling: Zoho"), and the rows
+  // show only the name, so each row's name matches what it shows.
   return (
     <Dropdown<string>
       variant="chip"
       prefix={tv("picker.prefix")}
       active={value !== NONE}
-      accessibilityLabel={tv("picker.label")}
+      accessibilityLabel={`${tv("picker.prefix")}: ${shown}`}
       value={value}
       onChange={(id) => selectVertical(user, id === NONE ? null : id)}
-      options={[
-        { value: NONE, label: tv("picker.none"), description: tv("picker.noneBody") },
-        ...verticals.map((v) => ({
-          value: v.id,
-          label: v.name,
-          ...(v.description ? { description: v.description } : {}),
-        })),
-      ]}
+      options={options}
       testID={testID}
     />
   );
