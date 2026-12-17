@@ -174,35 +174,33 @@ class VerticalsStore:
         self, who: Principal, vertical_id: str, data: Mapping[str, Any], *, ip: str = ""
     ) -> dict[str, Any]:
         who.require(*EDITORS)
-        self._one(who, vertical_id)
+        current = _row(self._one(who, vertical_id))
         fields = clean_vertical(data, partial=True)
         restore = data.get("archived") is False
         if not fields and not restore:
             raise CloudError("invalid", "send at least one field to change")
-        sets: list[str] = []
-        args: list[Any] = []
-        for k, v in fields.items():
-            col = "metadata_json" if k == "metadata" else k
-            sets.append(f"{col} = ?")
-            args.append(json.dumps(v) if k == "metadata" else v)
-        if restore:
-            sets.append("archived = 0")
-        sets += ["updated_at = ?", "updated_by = ?"]
-        args += [now_ms(), who.user_id]
+        merged = {**current, **fields}
         with self.s._tx() as db:
             db.execute(
-                f"UPDATE verticals SET {', '.join(sets)} WHERE id = ? AND company_id = ?",
-                (*args, vertical_id, who.company),
+                "UPDATE verticals SET name = ?, description = ?, metadata_json = ?, prompt = ?,"
+                " archived = ?, updated_at = ?, updated_by = ? WHERE id = ? AND company_id = ?",
+                (
+                    merged["name"],
+                    merged["description"],
+                    json.dumps(merged["metadata"]),
+                    merged["prompt"],
+                    0 if restore else int(current["archived"]),
+                    now_ms(),
+                    who.user_id,
+                    vertical_id,
+                    who.company,
+                ),
             )
-            row = db.execute(
-                "SELECT name FROM verticals WHERE id = ? AND company_id = ?",
-                (vertical_id, who.company),
-            ).fetchone()
             changed = ", ".join(sorted([*fields, *(["archived"] if restore else [])]))
             self.s.audit(
                 db,
                 "vertical.restored" if restore and not fields else "vertical.updated",
-                f"{row['name']}: {changed}",
+                f"{merged['name']}: {changed}",
                 company_id=who.company,
                 actor=who,
                 ip=ip,

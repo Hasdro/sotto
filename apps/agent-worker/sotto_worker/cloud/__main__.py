@@ -25,7 +25,7 @@ from sotto_worker.cloud.passwords import new_temporary_password
 from sotto_worker.cloud.recordings import Recordings
 from sotto_worker.cloud.store import CloudStore
 from sotto_worker.outbox import EmailMessage
-from sotto_worker.runtime import REPO_ROOT
+from sotto_worker.runtime import REPO_ROOT, SEED
 from sotto_worker.server.vault import MIN_SECRET_CHARS, Vault
 
 DEFAULT_DATA = REPO_ROOT / ".sotto-data" / "cloud"
@@ -95,6 +95,28 @@ def backup(env: Mapping[str, str]) -> Path:
     return target
 
 
+def add_verticals_cmd(env: Mapping[str, str], company: str, seed_dir: Path | None = None) -> int:
+    """D-158: adds (or updates, by name) the seed verticals of one named company. Only a company
+    with its own file in `seed/verticals/` gets any; a re-run never duplicates."""
+    import yaml
+
+    from sotto_worker.cloud.verticals import VerticalsStore
+
+    store = open_store(env)
+    company_id = store.company_by_name(company)
+    if company_id is None:
+        print(f"no single company named {company!r}", file=sys.stderr)
+        return 1
+    path = (seed_dir or SEED / "verticals") / f"{company.strip().lower().replace(' ', '-')}.yaml"
+    if not path.exists():
+        print(f"no seed verticals for {company!r} ({path.name})", file=sys.stderr)
+        return 1
+    items = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+    out = VerticalsStore(store).upsert_seed(company_id, items)
+    print(f"{out['added']} verticals added, {out['updated']} updated for {company}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="sotto-cloud")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -112,6 +134,8 @@ def main(argv: list[str] | None = None) -> int:
     test.add_argument("--to", required=True)
     examples = sub.add_parser("add-examples")
     examples.add_argument("--company", required=True, help="the company's name, e.g. Zylker")
+    add_verticals = sub.add_parser("add-verticals")
+    add_verticals.add_argument("--company", required=True, help="the company's name, e.g. Zylker")
     bench = sub.add_parser("benchmark")
     bench.add_argument("--provider", required=True, help="catalog vendor id, e.g. groq")
     bench.add_argument("--model", required=True)
@@ -176,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
         n = store.add_examples(company_id, Seed.load().examples)
         print(f"{n} example answers added to {args.company}")
         return 0
+    if args.cmd == "add-verticals":
+        return add_verticals_cmd(env, args.company)
     if args.cmd == "create-owner":
         store = open_store(env)
         if store.owner_exists():

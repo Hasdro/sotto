@@ -62,7 +62,9 @@ def test_admin_and_manager_write_agent_only_reads(
     r = client.post(API, json=ZOHO, headers=manager)
     assert r.status_code == 201, r.text
     v = r.json()
-    assert v["name"] == "Zoho" and v["archived"] is False and v["metadata"] == ZOHO["metadata"]
+    assert v["name"] == "Zoho"
+    assert v["archived"] is False
+    assert v["metadata"] == ZOHO["metadata"]
     r = client.post(API, json={**ZOHO, "name": "Gallabox"}, headers=s["auth"])
     assert r.status_code == 201, r.text
 
@@ -86,16 +88,19 @@ def test_admin_and_manager_write_agent_only_reads(
 
     # Edit, archive, restore: each is audited.
     r = client.patch(f"{API}/{v['id']}", json={"prompt": "New steer."}, headers=manager)
-    assert r.status_code == 200 and r.json()["prompt"] == "New steer."
+    assert r.status_code == 200
+    assert r.json()["prompt"] == "New steer."
     r = client.delete(f"{API}/{v['id']}", headers=manager)
-    assert r.status_code == 200 and r.json()["archived"] is True
+    assert r.status_code == 200
+    assert r.json()["archived"] is True
     assert [x["name"] for x in client.get(API, headers=agent).json()["verticals"]] == ["Gallabox"]
     every = client.get(f"{API}?all=1", headers=manager).json()["verticals"]
     assert [(x["name"], x["archived"]) for x in every] == [("Gallabox", False), ("Zoho", True)]
     bundle = client.get("/api/v1/bundle", headers=agent).json()
     assert [x["name"] for x in bundle["verticals"]] == ["Gallabox"]
     r = client.patch(f"{API}/{v['id']}", json={"archived": False}, headers=s["auth"])
-    assert r.status_code == 200 and r.json()["archived"] is False
+    assert r.status_code == 200
+    assert r.json()["archived"] is False
     assert _audit(store, s["company"]["id"]) == [
         "vertical.created",
         "vertical.created",
@@ -142,7 +147,8 @@ def test_company_b_cannot_read_insert_update_or_archive_company_a_verticals(
     assert client.get("/api/v1/bundle", headers=hb).json()["verticals"] == []
     # Update / archive A's row by id: not found, and A's row is unchanged.
     r = client.patch(f"{API}/{va['id']}", json={"prompt": "hijack"}, headers=hb)
-    assert r.status_code == 404 and r.json()["code"] == "not_found"
+    assert r.status_code == 404
+    assert r.json()["code"] == "not_found"
     r = client.delete(f"{API}/{va['id']}", headers=hb)
     assert r.status_code == 404
     mine = client.get(API, headers=a["auth"]).json()["verticals"]
@@ -158,9 +164,7 @@ def test_company_b_cannot_read_insert_update_or_archive_company_a_verticals(
     assert _audit(store, b["company"]["id"]) == ["vertical.created"]
 
 
-def test_off_by_org_hides_verticals_and_refuses_routes(
-    client: TestClient, sign_up: SignUp
-) -> None:
+def test_off_by_org_hides_verticals_and_refuses_routes(client: TestClient, sign_up: SignUp) -> None:
     s = sign_up()
     h = s["auth"]
     assert client.post(API, json=ZOHO, headers=h).status_code == 201
@@ -187,3 +191,45 @@ def test_seed_upsert_is_idempotent_and_restores_archived(store: CloudStore) -> N
     active = v.active(company_id)
     assert [x["name"] for x in active] == ["Zoho", "Gallabox"]
     assert active[0]["prompt"] == ZOHO["prompt"]
+
+
+# --- seed + CLI (D-158) -------------------------------------------------------------------------
+def test_zylker_seed_has_three_verticals_within_limits_and_no_prices() -> None:
+    import re
+
+    import yaml
+
+    from sotto_worker.cloud.verticals.store import clean_vertical
+    from sotto_worker.runtime import SEED
+
+    items = yaml.safe_load((SEED / "verticals" / "zylker.yaml").read_text(encoding="utf-8"))
+    assert [i["name"] for i in items] == ["Zoho", "Gallabox", "Claude Lab"]
+    for item in items:
+        clean_vertical(item)  # raises on any over-limit field
+        text = " ".join([item["description"], item["prompt"], str(item["metadata"])])
+        # No prices, discounts, SLAs or dates (suggest.md: only the playbook states those).
+        assert not re.search(r"[$€£₹]|\d+\s*%|\bSLA\b|\b20\d\d\b|\bper (month|user|seat)\b", text)
+
+
+def test_cli_adds_zylker_verticals_once_and_nobody_else(
+    tmp_path: Any, monkeypatch: Any, capsys: Any
+) -> None:
+    import os
+
+    from sotto_worker.cloud import __main__ as cli
+
+    monkeypatch.setenv("SOTTO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("SOTTO_SECRET_KEY", "k" * 40)
+    store = cli.open_store(os.environ)
+    zylker, _ = store.signup(company="Zylker", name="Z", email="z@zylker.test", password=PASSWORD)
+    other, _ = store.signup(company="Acme", name="A", email="a@acme.test", password=PASSWORD)
+    assert cli.main(["add-verticals", "--company", "Zylker"]) == 0
+    assert "3 verticals added, 0 updated" in capsys.readouterr().out
+    assert cli.main(["add-verticals", "--company", "zylker"]) == 0
+    assert "0 verticals added, 3 updated" in capsys.readouterr().out
+    v = VerticalsStore(cli.open_store(os.environ))
+    assert [x["name"] for x in v.active(zylker)] == ["Zoho", "Gallabox", "Claude Lab"]
+    assert v.active(other) == []
+    assert cli.main(["add-verticals", "--company", "Acme"]) == 1  # no seed file: nothing added
+    assert cli.main(["add-verticals", "--company", "Nobody"]) == 1
+    assert v.active(other) == []
