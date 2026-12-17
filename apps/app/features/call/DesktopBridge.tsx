@@ -11,6 +11,7 @@ import { useCallSource } from "../../lib/callSource";
 import { desktop, type MiniState, type Shortcut } from "../../lib/desktop";
 import { usePrefs } from "../../lib/prefs";
 import { selectCards } from "../cards/reducer";
+import { canRegenerate } from "./components/CardStack";
 import type { CallSession } from "./useCallSession";
 
 /** The newest card's sentence as the agent says it: without the "WHY:" insight (C1). */
@@ -60,6 +61,13 @@ export function miniStateOf(session: CallSession, source: string | null): MiniSt
             label: hero.label,
             text: formatted.copyText,
             done: hero.done,
+            // D-159: the mini window's "Another card" (same rules as the main window's button).
+            ...(session.regenerate && session.pace != null && canRegenerate(hero)
+              ? {
+                  regenerable: true,
+                  regenerating: session.state.regenerate?.status === "running",
+                }
+              : {}),
           }
         : null,
     partial: session.state.partial,
@@ -110,7 +118,7 @@ export function DesktopBridge({
   useEffect(() => {
     const d = desktop();
     if (!d?.onShortcut) return;
-    return d.onShortcut((s: Shortcut | "open") => {
+    return d.onShortcut((s: Shortcut | "open" | "regenerate") => {
       const now = latest.current;
       if (s === "listen") {
         if (now.state.phase === "live") now.end();
@@ -130,6 +138,9 @@ export function DesktopBridge({
         if (miniRef.current) d.showMini?.(true);
       } else if (s === "open") {
         router.navigate("/call");
+      } else if (s === "regenerate") {
+        const hero = selectCards(now.state.cards)[0];
+        if (hero && now.state.phase === "live" && canRegenerate(hero)) now.regenerate?.(hero.id);
       }
     });
   }, [activate, router]);

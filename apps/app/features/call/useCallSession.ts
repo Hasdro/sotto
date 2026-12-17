@@ -8,9 +8,10 @@ import { callSource, setCallSource } from "../../lib/callSource";
 import { desktop } from "../../lib/desktop";
 import type { Locale } from "../../lib/i18n";
 import { PipelineSupervisor, type PipelineSupervisorState } from "../../lib/pipelineSupervisor";
-import { prefs } from "../../lib/prefs";
+import { prefs, setPrefs, usePrefs } from "../../lib/prefs";
 import { saveRecording, setCallBusy } from "../../lib/recordings";
 import { useCloud } from "../../lib/useCloud";
+import { stateOf } from "../flags/catalog";
 import {
   type Bridge,
   type BridgeHandlers,
@@ -53,7 +54,15 @@ export type CallSession = {
   pipeline?: PipelineSupervisorState;
   /** After the call (D-155): leave the ended screen for the idle start screen. Never listens. */
   dismissEnded: () => void;
+  /** D-159: the pace bar's step (1–5), remembered on this device; null when `call_pace` is off. */
+  pace?: number | null;
+  setPace?: (step: number) => void;
+  /** D-159: asks for a different card for the same customer turn; false while one runs. */
+  regenerate?: (cardId: string) => boolean;
 };
+
+/** D-159: an unanswered Regenerate releases its button after this long. */
+export const REGENERATE_TIMEOUT_MS = 10_000;
 
 export type MicState = "off" | "starting" | "on" | MicError;
 
@@ -169,6 +178,48 @@ export function useCallSession(opts: {
 
   const send = useCallback((msg: DemoClientMessage) => bridge.current?.send(msg) ?? false, []);
 
+  // ---- D-159 / M-006: pace bar and Regenerate ----
+  const paceOn =
+    cloud.status !== "signed_in" || stateOf(cloud.me?.features, "call_pace").state === "available";
+  const { callPace } = usePrefs();
+  const pace = paceOn ? callPace : null;
+  const paceRef = useRef(pace);
+  paceRef.current = pace;
+  /** Sent before every start so the engine opens the call at the agent's last step. */
+  const sendPace = useCallback(() => {
+    const step = paceRef.current;
+    if (step !== null) send({ type: "pace", step });
+  }, [send]);
+  const setPace = useCallback(
+    (step: number) => {
+      const next = Math.min(5, Math.max(1, Math.round(step)));
+      setPrefs({ callPace: next });
+      if (paceRef.current !== null) send({ type: "pace", step: next });
+    },
+    [send],
+  );
+  const regenerateRef = useRef(state.regenerate);
+  regenerateRef.current = state.regenerate;
+  const regenerate = useCallback(
+    (cardId: string) => {
+      if (paceRef.current === null || regenerateRef.current?.status === "running") return false;
+      if (!send({ type: "regenerate", card_id: cardId })) return false;
+      dispatch({ type: "regenerate_requested", cardId });
+      return true;
+    },
+    [send],
+  );
+  const running = state.regenerate?.status === "running" ? state.regenerate.cardId : null;
+  useEffect(() => {
+    if (running === null) return;
+    const id = setTimeout(
+      () => dispatch({ type: "regenerate_timeout", cardId: running }),
+      REGENERATE_TIMEOUT_MS,
+    );
+    return () => clearTimeout(id);
+  }, [running]);
+  // ---- end D-159 ----
+
   const [mic, setMic] = useState<MicState>("off");
   const [source, setSource] = useState<AudioSource>("mic");
   const micHandle = useRef<MicHandle | null>(null);
@@ -268,9 +319,10 @@ export function useCallSession(opts: {
     start: useCallback(
       (scenarioId) => {
         setCallSource("practice");
+        sendPace();
         return send({ type: "start", scenario_id: scenarioId });
       },
-      [send],
+      [send, sendPace],
     ),
     say: useCallback((speaker, text) => send({ type: "say", speaker, text }), [send]),
     // The clock stops when the agent ends the call (UX-007), not when the engine finishes.
@@ -288,10 +340,14 @@ export function useCallSession(opts: {
     startListening: useCallback(
       (which: AudioSource) => {
         if (!callSource()) setCallSource(which === "mic" ? "mic" : "computer");
+        sendPace();
         if (send({ type: "start", scenario_id: null })) toggleMic(which);
       },
-      [send, toggleMic],
+      [send, toggleMic, sendPace],
     ),
     pipeline,
+    pace,
+    setPace,
+    regenerate,
   };
 }

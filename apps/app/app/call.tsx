@@ -252,6 +252,12 @@ export function CallView({
       vendor={vendor}
       partial={state.partial}
       onToggle={() => session.toggleMic()}
+      // D-159: the pace bar rides in the listen bar (no new chrome, R8).
+      pace={
+        session.pace != null && session.setPace
+          ? { step: session.pace, onChange: session.setPace }
+          : null
+      }
     />
   );
   // PROD-002: the desktop app's floating card, one click from the call (also ⌃⌥M from any app).
@@ -424,6 +430,12 @@ export function CallView({
             listening={live}
             speaking={Boolean(state.partial)}
             practice={practice}
+            // D-159: Regenerate on the live AI card (call_pace on).
+            regenerate={
+              session.regenerate && session.pace != null
+                ? { onPress: session.regenerate, state: state.regenerate ?? null }
+                : null
+            }
           />
         </SafeBoundary>
       ) : null}

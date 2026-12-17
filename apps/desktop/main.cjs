@@ -289,7 +289,10 @@ ipcMain.on("mini-action", (event, action) => {
     mainWin.show();
     mainWin.focus();
   }
-  if (["open", "copy", "listen"].includes(action)) mainWin?.webContents.send("shortcut", action);
+  // D-159: "regenerate" asks the main window (which owns the call) for another card.
+  if (["open", "copy", "listen", "regenerate"].includes(action)) {
+    mainWin?.webContents.send("shortcut", action);
+  }
 });
 
 // Shortcuts from any app (⌃⌥ on macOS, Ctrl+Shift+Alt on Windows; see shortcutsFor above).

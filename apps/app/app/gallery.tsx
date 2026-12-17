@@ -44,6 +44,8 @@ import {
 import { Redirect } from "expo-router";
 import { useState } from "react";
 import { Platform, ScrollView, StyleSheet, View } from "react-native";
+import { CardStack } from "../features/call/components/CardStack";
+import { ListenBar } from "../features/call/components/ListenBar";
 import { cardStrings } from "../features/call/components/strings";
 import { CALL_TEXT, type CallTextKey } from "../features/call/strings";
 import { cloudOrigin } from "../lib/cloud";
@@ -98,6 +100,7 @@ function Variant({ scheme, locale }: { scheme: ThemeName; locale: Locale }) {
   const [done, setDone] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [rated, setRated] = useState<"up" | "down" | null>(null);
+  const [pace, setPace] = useState(4);
   const id = (part: string) => `gallery-${part}-${scheme}-${locale}`;
   return (
     <UIProvider scheme={scheme} direction={dir}>
@@ -176,6 +179,40 @@ function Variant({ scheme, locale }: { scheme: ThemeName; locale: Locale }) {
             done
             strings={cardStrings(t, "objection", "playbook")}
           />
+          {/* D-159: the live AI card with Regenerate, and the pace bar in the listen bar. */}
+          <View testID={id("call-pace")} style={styles.pace}>
+            <CardStack
+              wide={false}
+              listening
+              cards={[
+                {
+                  id: `pace-${scheme}-${locale}`,
+                  callId: "gallery",
+                  type: "answer",
+                  source: "ai",
+                  presentation: "say",
+                  label: null,
+                  text: t("call.pick.body"),
+                  done: true,
+                  turnKey: "gallery",
+                  firstSeenAt: 0,
+                  shownAfterMs: 600,
+                  timing: null,
+                  chunks: {},
+                  doneSeq: 1,
+                },
+              ]}
+              regenerate={{ onPress: () => {}, state: null }}
+            />
+            <ListenBar
+              state="on"
+              source="computer"
+              vendor="AssemblyAI"
+              partial={null}
+              onToggle={() => {}}
+              pace={{ step: pace, onChange: setPace }}
+            />
+          </View>
           <Stack direction="row" gap="sm" wrap>
             <Button label={t("call.pick.start")} />
             <Button variant="secondary" label={t("call.offline.retry")} />
@@ -411,6 +448,7 @@ const styles = StyleSheet.create({
   mood: { alignItems: "center", gap: 4 },
   page: { padding: space.lg },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: space.lg },
+  pace: { gap: space.sm },
   variant: {
     flexGrow: 1,
     flexBasis: 360,

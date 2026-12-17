@@ -10,12 +10,14 @@ import { useEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { SourceChip } from "../components/SourceChip";
 import { cardStrings } from "../features/call/components/strings";
+import { usePaceText } from "../features/call/paceText";
 import { isCallSource } from "../lib/callSource";
 import { desktop, type MiniState } from "../lib/desktop";
 import { useI18n } from "../lib/locale";
 
 export default function MiniWindow() {
   const { t } = useI18n();
+  const tp = usePaceText();
   const { color } = useTheme();
   const [s, setS] = useState<MiniState>({ live: false, card: null, partial: null, source: null });
   const [copied, setCopied] = useState(false);
@@ -63,6 +65,16 @@ export default function MiniWindow() {
                 })
                 .catch(() => {});
             }}
+          />
+        ) : null}
+        {card?.regenerable ? (
+          <Button
+            variant="ghost"
+            testID="mini-regenerate"
+            label={tp(card.regenerating ? "regen.running" : "regen.button")}
+            busy={Boolean(card.regenerating)}
+            accessibilityHint={tp("regen.hint")}
+            onPress={() => desktop()?.miniAction?.("regenerate")}
           />
         ) : null}
         <Button

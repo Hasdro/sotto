@@ -7,6 +7,7 @@ import { isWindows } from "../../../lib/platform";
 import type { AudioSource } from "../mic";
 import { type CallTextKey, useCallText } from "../strings";
 import type { MicState } from "../useCallSession";
+import { PaceBar } from "./PaceBar";
 
 type Os = "mac" | "windows" | "other";
 
@@ -60,6 +61,8 @@ type Props = {
   vendor: string | null;
   partial: string | null;
   onToggle: () => void;
+  /** D-159: the pace bar (call_pace on); it lives in this capsule, adding no chrome (R8). */
+  pace?: { step: number; onChange: (step: number) => void } | null | undefined;
 };
 
 /**
@@ -67,7 +70,7 @@ type Props = {
  * far. No typing: lines come only from the customer's audio. The microphone shows the R4
  * "approximate" badge, because it can also hear the agent.
  */
-export function ListenBar({ state, source, vendor, partial, onToggle }: Props) {
+export function ListenBar({ state, source, vendor, partial, onToggle, pace }: Props) {
   const { t } = useI18n();
   const tc = useCallText();
   const { color } = useTheme();
@@ -128,6 +131,7 @@ export function ListenBar({ state, source, vendor, partial, onToggle }: Props) {
           <Badge tone="caution" label={t("call.listen.approximate")} testID="approximate" />
         ) : null}
       </View>
+      {pace ? <PaceBar step={pace.step} onChange={pace.onChange} /> : null}
     </View>
   );
 }
