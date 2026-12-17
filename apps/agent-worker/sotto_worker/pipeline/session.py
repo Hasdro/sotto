@@ -13,9 +13,9 @@ import hashlib
 import re
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from sotto_worker.clock import Clock
 from sotto_worker.cloud.cards.store import HOW_WE_TALK_MAX, TONE_PRESETS
@@ -45,6 +45,7 @@ from sotto_worker.protocol import CardMessage, CardTiming
 from sotto_worker.room import EchoGate
 from sotto_worker.router import ModelRouter, RouteResult
 from sotto_worker.telemetry import CardTimingRecord
+from sotto_worker.vertical import format_vertical
 
 HOLDING_AT_MS = 1400  # sent so it renders before the 1500 ms R1 limit
 LATE_ANSWER_UNTIL_MS = 5000  # an answer by then replaces the holding line; otherwise escalate
@@ -290,6 +291,7 @@ class CallSession:
         style_memory: Sequence[str] | None = None,
         game_plan: str | None = None,
         context_brief: str = "",
+        vertical: Mapping[str, Any] | None = None,
         call_state_enabled: bool = True,
         on_call_state: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
@@ -337,6 +339,8 @@ class CallSession:
         self._style_memory = list(style_memory) if style_memory is not None else None
         self._game_plan = game_plan
         self._context_brief = context_brief
+        # D-158: the selling vertical; assign `session.vertical` to switch from the next turn.
+        self.vertical = vertical
         self._base_call_state_enabled = call_state_enabled
         self.verdict_cuts = 0
         self.verdict_strips = 0
@@ -817,6 +821,11 @@ class CallSession:
             "agent.style_memory": _clean("\n".join(f"- {r}" for r in memory_rules) or "(none)"),
             "call.game_plan": game_plan or "(none)",
             "call.context_brief": _clean(self._context_brief or "(none)"),
+            "call.vertical": (
+                format_vertical(self.vertical)
+                if self._context_source_enabled("vertical")
+                else "(none)"
+            ),
             "call.allowed_verdicts": ", ".join(v.upper() for v in allowed),
             "call.state": (
                 _clean(self._call_state.current or "(none yet)") if use_call_state else "(none yet)"

@@ -1,0 +1,40 @@
+replay: no golden calls yet (P0.5); running the synthetic replay only.
+
+replay: selling vertical 'Gallabox' in every suggest prompt (D-158)
+
+SYNTHETIC replay (scripted text calls, fake models with seeded latency, simulated end-of-turn + STT 350 ms). Not the golden-call R1 gate.
+
+call                             cards   p50 ms   p95 ms   max ms
+price-objection                      5      740     1150     1150
+hard-questions                       4      576     1093     1093
+arabic-first-call                    4      649      756      756
+mid-thought-continuity               3      845      973      973
+long-call-state-and-no-repeat        6      619      966      966
+arabic-mixed-tech                    5      751     1115     1115
+policy-guard-and-no-safe-answer      1      603      603      603
+ALL                                 28      717     1115     1150
+
+per stage (ms after t0)   p50      p95
+  final transcript         350      350
+  playbook lookup            0        0
+  model first token        778     1125
+  first word shown         717     1115
+cards by source: playbook 6, ai 14, backup 2, holding 6
+holding rate 21% · backup/fallback rate 43%
+backup started on 12 of 28 turns · backup won 2
+playbook cards 21% · holding 21% · mean top-1 score 0.40 · turns below 0.72: 21 of 28 (75%)
+SKIP accuracy: 100.0% (12/12) · skip escalations: 0 · Duplicate suppressions: 1 (0 duplicates)
+Prefix cache (turns 2..N): 61.8% (10,610/17,164 tok)
+CallState updates: 39 · Policy watch WARNINGs: verified 1, fail-safe 1
+Estimated token cost: $0.008847/call
+
+R1 p95 ≤ 1500 ms: PASS (synthetic — not the R1 gate)
+  The R1 gate needs real recorded calls (test-calls/, P2.8); this run does not count.
+R4 agent-triggered cards: 0 (PASS)
+Expectations: PASS
+Escalations: 6
+Quality judge (stub): 16 cards · length+banned pass 100.0% (min 95%) · coherence 4.69/5 (min 4.0) · PASS
+
+R2 drill, all providers down: 24 cards, p95 1205 ms, holding 18: PASS
+
+D-096 local stub drill: fast local: sources=['ai'] first_delta=270ms; slow opt-in: sources=['holding', 'ai'] badges=['local model – slower']; mid-call backup: sources=['backup']; mid-call holding: sources=['holding'] esc=1: PASS

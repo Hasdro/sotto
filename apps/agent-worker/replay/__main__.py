@@ -14,6 +14,7 @@ import os
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -37,6 +38,18 @@ DEFAULT_CALLS_DIR = Path(__file__).resolve().parents[3] / "test-calls"
 LIVE_FINAL_AFTER_T0_MS = 350  # simulated end-of-turn 250 + final STT 100 (ARCHITECTURE §4)
 
 
+def seed_vertical(name: str) -> dict[str, Any] | None:
+    """The first seed vertical with this name (case-insensitive), from seed/verticals/*.yaml."""
+    import yaml
+
+    want = name.strip().lower()
+    for path in sorted((SEED / "verticals").glob("*.yaml")):
+        for item in yaml.safe_load(path.read_text(encoding="utf-8")) or []:
+            if str(item.get("name", "")).strip().lower() == want:
+                return dict(item)
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pnpm replay")
     parser.add_argument(
@@ -58,7 +71,16 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="candidate spec for --live bake-off: 'default', 'backup', or 'vendor:model[:k=v]'",
     )
+    parser.add_argument(
+        "--vertical",
+        default=None,
+        help="D-158: run with this seed vertical (by name, from seed/verticals/) in the prompt",
+    )
     args = parser.parse_args(argv)
+    vertical = seed_vertical(args.vertical) if args.vertical else None
+    if args.vertical and vertical is None:
+        print(f"replay: no seed vertical named {args.vertical!r}")
+        return 2
     if args.live:
         return asyncio.run(run_live(os.environ, candidates=args.candidate, bakeoff=args.bakeoff))
 
@@ -70,13 +92,17 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     print("replay: no golden calls yet (P0.5); running the synthetic replay only.\n")
+    if vertical is not None:
+        print(f"replay: selling vertical {vertical['name']!r} in every suggest prompt (D-158)\n")
     calls = load_all(DEMO / "calls")
     profile = LatencyProfile(seed=args.seed)
-    report = asyncio.run(replay_synthetic(calls, profile))
+    report = asyncio.run(replay_synthetic(calls, profile, vertical=vertical))
     print(format_report(report, profile))
     # R2 drill: every provider down. Each turn that needs a card must still show one by 1500 ms.
     outage = asyncio.run(
-        replay_synthetic(calls, LatencyProfile(seed=args.seed, providers_down=True))
+        replay_synthetic(
+            calls, LatencyProfile(seed=args.seed, providers_down=True), vertical=vertical
+        )
     )
     outage_ok = outage.summary.p95_ms <= 1500 and not outage.unmet_expectations
     holding = sum(1 for r in outage.records if r.source == "holding")

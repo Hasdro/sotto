@@ -12,7 +12,7 @@ from __future__ import annotations
 import random
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
@@ -512,7 +512,11 @@ def populate_report_cost(report: ReplayReport, config: RoutingConfig, calls: int
 
 
 async def replay_synthetic(
-    scenarios: Sequence[Scenario], profile: LatencyProfile, *, holding_line: bool = True
+    scenarios: Sequence[Scenario],
+    profile: LatencyProfile,
+    *,
+    holding_line: bool = True,
+    vertical: Mapping[str, Any] | None = None,
 ) -> ReplayReport:
     """`holding_line=False` measures the model path alone (to prove a slow model fails R1)."""
     report = ReplayReport()
@@ -597,6 +601,7 @@ async def replay_synthetic(
             on_timing=on_timing,
             context_brief=scenario.context_brief,
             game_plan=scenario.game_plan,
+            vertical=vertical,
             on_call_state=on_call_state,
         )
         if not holding_line:

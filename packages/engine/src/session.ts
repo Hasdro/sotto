@@ -37,6 +37,7 @@ import {
   type PromptRecord,
   type TranscriptEvent,
 } from "./types.ts";
+import { formatVertical, type VerticalContext } from "./vertical.ts";
 
 export { languageFor };
 
@@ -164,6 +165,8 @@ export type SessionDeps = {
   lateAnswerUntilMs?: number | undefined;
   /** D-096: card notice badge shown when local model wins (e.g. "local model – slower"). */
   localBadge?: string | undefined;
+  /** D-158: the selling vertical picked for this call; a getter so a switch counts next turn. */
+  vertical?: VerticalContext | (() => VerticalContext | null | undefined) | null | undefined;
 };
 
 type PendingTurnHandle = {
@@ -731,6 +734,13 @@ export class CallSession {
     return "";
   }
 
+  /** D-158: `{{call.vertical}}`, read per turn so a mid-call switch applies from the next one. */
+  private verticalText(): string {
+    if (!this.isSourceEnabled("vertical")) return "(none)";
+    const v = typeof this.deps.vertical === "function" ? this.deps.vertical() : this.deps.vertical;
+    return formatVertical(v);
+  }
+
   private request(turn: Turn): LLMRequest {
     const company = this.deps.company;
     const usePlaybook = this.isSourceEnabled("playbook");
@@ -782,6 +792,7 @@ export class CallSession {
       "agent.style_memory": stripTurnMarker(learned.map((l) => `- ${l}`).join("\n") || "(none)"),
       "call.game_plan": stripTurnMarker(gpRaw?.trim() || "(none)"),
       "call.context_brief": contextBriefVal,
+      "call.vertical": this.verticalText(),
       "call.allowed_verdicts": this.allowedVerdicts()
         .map((v) => v.toUpperCase())
         .join(", "),

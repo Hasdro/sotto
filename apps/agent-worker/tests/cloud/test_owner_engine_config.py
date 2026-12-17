@@ -546,7 +546,9 @@ def test_engine_config_validation_hardening_prompt_preview_security_and_body_lim
     assert "BYO_CUSTOM_MARKER" not in prev_byo_off["compiled_system"]
 
     # Owner company-scope prompt actions record owner.prompt.* audits; >16KB body allowed.
-    large_body = str(seed.prompts["suggest"]["body"]).rstrip() + "\n" + ("# pad line\n" * 1480)
+    large_body = (
+        str(seed.prompts["suggest"]["body"]).rstrip() + "\n" + ("# pad line\n" * 1440)
+    )  # 16 KiB < body ≤ cap (suggest v8 grew)
     assert 16 * 1024 < len(large_body.encode()) <= 20_000
     vc = owner.post(
         "/api/owner/prompts",

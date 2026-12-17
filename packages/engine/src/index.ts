@@ -20,3 +20,4 @@ export * from "./session.ts";
 export * from "./spoken.ts";
 export * from "./turns.ts";
 export * from "./types.ts";
+export * from "./vertical.ts";
