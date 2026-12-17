@@ -298,7 +298,7 @@ Wave 4
 
 ### Verticals + call pace (17 Dec 2026, M-005/M-006, D-158/D-159)
 - [x] V-1 Selling verticals (company list, call picker, `{{call.vertical}}`, Zylker seed: Zoho, Gallabox, Claude Lab) — `phase9/verticals`, PR open to `main`; evidence `docs/evidence/phase9/verticals/` (replay p50 717 / p95 1115 ms with and without a vertical; axe 0 serious on 24 picker/admin states; `pnpm a11y` 106 checks 0 serious). Owner hand-off: run `add-verticals --company Zylker` on `us3` after deploy.
-- [ ] V-2 In-call pace bar + Regenerate card (R1 clock after chosen wait) — `phase9/call-pace`, prompt `docs/prompts/phase9-call-pace.md`; merges after V-1
+- [x] V-2 In-call pace bar + Regenerate card (R1 clock after chosen wait, suggest v9 `{{turn.regenerate}}`) — `phase9/call-pace`, PR open to `main`; evidence `docs/evidence/phase9/call-pace/`
 
 ## Waiting on owner
 
@@ -413,6 +413,13 @@ Things only the owner can do, so the agent never waits silently.
 - Zoho brief: read `agent_note` and `risks` fields (wave-2 follow-up, left for later).
 
 ## Session log
+
+### 2026-12-17 · Mac · `phase9/call-pace` (V-2, D-159: pace bar + Regenerate card)
+- **Done:** 5-step pace table as config (`engine_config.pace`; step 3 = ×1, no dwell = today's 350/650/1500 ms exactly; steps 1–5 = ×0.8/0.9/1/2/3.4, card dwell 0/0/0/6000/9000 ms). The prompt's starting values would have made step 3 1.6× with a 4 s dwell, so they were not used. Engine `setPace` (applies from the next turn), `CardDwell` (newest waiting card only; holding line and same-turn cards never wait; dwell logged as `dwellMs`, outside R1), `pace_wait_ms` with t0 after the chosen wait (clamped to the time that really passed), `regenerate(cardId)` (single-flight, `turn.regenerate=yes`, aborted by a new customer turn, excluded from p50/p95). Pace bar in the listen bar (slider, keyboard, RTL), "Another card" on the live AI card, mini window, and desktop shortcut. `call_pace` flag (catalog, registry 33). Demo protocol `pace`/`regenerate`/`regenerated`. `replay --pace N`.
+- **Evidence:** typecheck ok; `pnpm test` all green (engine 289, app 971, ui 259, shared 41); worker 1502 passed; a11y 106 checks, 0 serious; bundle 682/700 KB. Replay (synthetic) p50/p95: step 1 647/1080 (pace_wait 0), step 3 717/1115 (= main), step 5 717/1115 (pace_wait 840, 2 cards dwelt); R4 0, R2 drill p95 1205, D-096 PASS. latency-guardian: PASS WITH NOTES; all five notes fixed with tests. Screenshots: `docs/evidence/phase9/call-pace/` (gallery block; the web build has no live call).
+- **Notes:** no R11 implicit "not useful" signal exists yet, so Regenerate does not feed ratings. Suggest v7 may SKIP a regenerate; suggest v9 must honour `{{turn.regenerate}}` (v8 is owned by `phase9/verticals`).
+- **Rebased on `main` after PR #29 (verticals):** both flags kept (registry count 34); `seed/prompts/suggest.md` v9 adds `{{turn.regenerate}}` in the turn part and a short Regenerate rule (never SKIP, never repeat the shown card) in the static prefix.
+- **Next:** owner merges the PR once CI is green; ships with the next release (no version bump or deploy from this branch).
 
 ### 2026-12-17 · Mac · `phase9/verticals` (V-1 selling verticals, D-158, M-005)
 - **Done:** shared `Vertical` zod schema + `vertical` context source; `verticals` table (migration 28, `company_id` on every row), `GET/POST/PATCH/DELETE /api/v1/verticals` (every role reads, admin + manager write, audited, flag `call_verticals` on by default), active verticals in the bundle (`[]` for a fresh company); `seed/verticals/zylker.yaml` (Zoho, Gallabox, Claude Lab from official vendor pages, no prices/SLAs/dates) + idempotent `python -m sotto_worker.cloud add-verticals --company <name>`; `{{call.vertical}}` in `suggest.md` v8 (static/cached part, `<vertical>` untrusted block, ranked below playbook and Company DNA), same text from TS and Python, mid-call switch counts next turn; replay `--vertical`; app `VerticalPicker` on the call start screen and the live call header (remembers each person's last pick), `/verticals` screen for admins + managers (linked from Admin › AI and Playbook) with live counters, EN + AR. Tests: worker 1503 + coverage floors ok, app 966, engine 272, shared 38; replay p50 717 / p95 1115 ms with no vertical and with each Zylker vertical; axe 0 serious.

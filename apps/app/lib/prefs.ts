@@ -28,6 +28,8 @@ export type Prefs = {
   audioChecked: boolean;
   /** UX-10: first-run steps this person marked done by hand (step ids). */
   setupDone: string[];
+  /** D-159: the in-call pace bar's last step (1 fast talker … 5 lots of pauses; 3 = normal). */
+  callPace: number;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -46,6 +48,7 @@ export const DEFAULT_PREFS: Prefs = {
   playbookHelpSeen: false,
   audioChecked: false,
   setupDone: [],
+  callPace: 3,
 };
 
 const KEY = "sotto.prefs";

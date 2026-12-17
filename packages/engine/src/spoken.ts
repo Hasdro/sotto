@@ -4,11 +4,13 @@
  */
 import type { SttRoute, SttStream, TokenSource } from "./adapters/stt.ts";
 import { openStt, type SocketFactory } from "./adapters/stt.ts";
+import { DEFAULT_PACE_STEP, pacedThresholds, paceFromEngineConfig, paceWaitMs } from "./pace.ts";
 import { stripArTashkeel } from "./playbook.ts";
 import type {
   Clock,
   CompanyProfile,
   EngineConfig,
+  EnginePaceConfig,
   EngineTimingConfig,
   TranscriptEvent,
 } from "./types.ts";
@@ -214,10 +216,15 @@ export class EndOfTurnVAD {
   noiseFloor = 100;
   private candidateMs = 0;
 
-  private readonly endSilenceMs: number;
+  private endSilenceMs: number;
 
   constructor(endSilenceMs = DEFAULT_COMPLETE_SILENCE_MS) {
     this.endSilenceMs = endSilenceMs;
+  }
+
+  /** D-159: the pace bar changes the end-of-sentence silence between turns. */
+  setEndSilence(ms: number): void {
+    this.endSilenceMs = ms;
   }
 
   static fromEngineConfig(engineConfig?: Pick<EngineConfig, "timing"> | null): EndOfTurnVAD {
@@ -258,23 +265,37 @@ export class EndOfTurnVAD {
   }
 }
 
+/** D-159: the pace step a turn closed under and the extra wait it chose (R1 clock starts after). */
+export type TurnPace = { paceStep: number; paceWaitMs: number };
+
 export type CustomerAudioDeps = {
   routes: SttRoute[];
   tokens: TokenSource;
   clock: Clock;
-  onTurn: (event: TranscriptEvent, t0: number) => void;
+  /** `t0` is the R1 clock start: when the customer stopped, plus the chosen `pace.paceWaitMs`. */
+  onTurn: (event: TranscriptEvent, t0: number, pace: TurnPace) => void;
   onPartial: (text: string) => void;
   onNotice: (message: string) => void;
   socketFactory?: SocketFactory | undefined;
   engineConfig?: Pick<EngineConfig, "timing"> | null | undefined;
   timing?: Partial<EngineTimingConfig> | null | undefined;
+  /** D-159: the pace table (defaults to `engineConfig.pace`) and the step to start at. */
+  pace?: EnginePaceConfig | undefined;
+  paceStep?: number | undefined;
 };
 
 export class CustomerAudio {
   private readonly vad: EndOfTurnVAD;
-  private readonly completeSilenceMs: number;
-  private readonly holdMs: number;
-  private readonly flushAfterMs: number;
+  private completeSilenceMs: number;
+  private holdMs: number;
+  private flushAfterMs: number;
+  /** D-159: step-3 (today's) waits, the table, the step in force and one waiting for the turn. */
+  private readonly baseWaits: VadThresholds;
+  private readonly pace: EnginePaceConfig;
+  private paceStep = DEFAULT_PACE_STEP;
+  private chosenWaits: VadThresholds;
+  private pendingPaceStep: number | null = null;
+  private heldTurn = false;
   private pending: TranscriptEvent[] = [];
   private streamMs = 0;
   private streamBase = 0;
@@ -310,6 +331,32 @@ export class CustomerAudio {
       this.flushAfterMs = FLUSH_AFTER_MS;
     }
     this.vad = new EndOfTurnVAD(this.completeSilenceMs);
+    this.baseWaits = {
+      completeSilenceMs: this.completeSilenceMs,
+      midThoughtSilenceMs: this.completeSilenceMs + this.holdMs,
+      flushAfterMs: this.flushAfterMs,
+    };
+    this.chosenWaits = this.baseWaits;
+    this.pace = deps.pace ?? paceFromEngineConfig(deps.engineConfig as Pick<EngineConfig, "pace">);
+    if (deps.paceStep !== undefined) this.applyPace(deps.paceStep);
+  }
+
+  /** D-159: the pace bar. Applies at once between turns, else when the current turn closes. */
+  setPace(step: number): void {
+    // Between turns, or after a noise burst left a closing with no words: apply at once.
+    const between = this.closing === null || this.pending.length === 0;
+    if (between && !this.vad.speaking && !this.hold) this.applyPace(step);
+    else this.pendingPaceStep = step;
+  }
+
+  private applyPace(step: number): void {
+    this.pendingPaceStep = null;
+    this.paceStep = step;
+    this.chosenWaits = pacedThresholds(this.baseWaits, step, this.pace);
+    this.completeSilenceMs = this.chosenWaits.completeSilenceMs;
+    this.holdMs = Math.max(0, this.chosenWaits.midThoughtSilenceMs - this.completeSilenceMs);
+    this.flushAfterMs = this.chosenWaits.flushAfterMs;
+    this.vad.setEndSilence(this.completeSilenceMs);
   }
 
   async start(): Promise<void> {
@@ -397,6 +444,7 @@ export class CustomerAudio {
       const unsent = this.pending.map((e) => e.text).join(" ");
       if (this.closing !== null && (this.hold || midThought(unsent))) {
         this.hold = false;
+        this.heldTurn = false;
         this.closing = null;
         this.clearFlush();
       } else {
@@ -454,17 +502,32 @@ export class CustomerAudio {
     const text = joinFinals(mine.map((e) => e.text));
     if (!this.hold && midThought(text)) {
       this.hold = true;
+      this.heldTurn = true;
       this.armFlush(this.holdMs);
       return;
     }
+    // Never credit more extra wait than really passed since the customer stopped (a final can
+    // close a held turn early; stop() closes with no wait at all), so t0 is never in the future.
+    const elapsed = this.deps.clock.now() - end;
+    const baseWait = this.heldTurn
+      ? this.baseWaits.midThoughtSilenceMs
+      : this.baseWaits.completeSilenceMs;
+    const waitMs = Math.min(
+      paceWaitMs(this.baseWaits, this.chosenWaits, this.heldTurn),
+      Math.max(0, Math.round(elapsed - baseWait)),
+    );
+    const paced: TurnPace = { paceStep: this.paceStep, paceWaitMs: waitMs };
     this.hold = false;
+    this.heldTurn = false;
     this.pending = rest;
     this.closing = null;
     this.lastTurnStreamEnd = endStream;
+    if (this.pendingPaceStep !== null) this.applyPace(this.pendingPaceStep);
     if (text) {
       this.deps.onTurn(
         { speaker: "customer", text, final: true, start_ms: start, end_ms: end },
-        end,
+        end + waitMs,
+        paced,
       );
     }
   }

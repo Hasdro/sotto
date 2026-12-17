@@ -37,6 +37,7 @@ export const FEATURE_IDS = [
   "morning_brief",
   "company_intelligence",
   "call_verticals",
+  "call_pace",
 ] as const;
 export type FeatureId = (typeof FEATURE_IDS)[number];
 

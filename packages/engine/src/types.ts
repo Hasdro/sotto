@@ -146,7 +146,13 @@ export type EngineConfig = {
   timing: EngineTimingConfig;
   stage_params: Record<string, EngineStageParams>;
   prompt_mode?: Record<string, PromptMode>;
+  /** D-159: the in-call pace bar's five steps (step 3 = today's timings). */
+  pace?: EnginePaceConfig | undefined;
 };
+
+/** One pace-bar step (D-159): scales the three end-of-turn waits; `min_card_ms` = card dwell. */
+export type EnginePaceStep = { multiplier: number; min_card_ms: number };
+export type EnginePaceConfig = { default_step: number; steps: EnginePaceStep[] };
 
 export type CompanyProfile = {
   name: string;

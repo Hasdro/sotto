@@ -69,6 +69,7 @@ const en: Text = {
     morning_brief: "Morning brief",
     company_intelligence: "Company Intelligence",
     call_verticals: "Selling verticals",
+    call_pace: "Call pace & regenerate",
   },
   about: {
     call_review: "Scores and coaching after each call.",
@@ -108,6 +109,8 @@ const en: Text = {
     company_intelligence:
       "Aggregated objection themes, missed opportunities, recurring questions, and playbook gaps.",
     call_verticals: "Pick what you sell on each call so live cards steer for that product line.",
+    call_pace:
+      "A pace bar to wait longer for customers who pause a lot, and a button for a different card.",
   },
   state: {
     available: "On",
@@ -176,6 +179,7 @@ const ar: Text = {
     morning_brief: "موجز الصباح",
     company_intelligence: "ذكاء الشركة",
     call_verticals: "قطاعات البيع",
+    call_pace: "إيقاع المكالمة وبطاقة بديلة",
   },
   about: {
     call_review: "تقييم وتوجيه بعد كل مكالمة.",
@@ -214,6 +218,7 @@ const ar: Text = {
     company_intelligence:
       "تجميع الاعتراضات الشائعة والفرص الضائعة والأسئلة المتكررة وفجوات الدليل.",
     call_verticals: "اختر ما تبيعه في كل مكالمة لتوجّه البطاقات المباشرة نحو خط المنتج هذا.",
+    call_pace: "شريط إيقاع لانتظار أطول مع العملاء كثيري التوقف، وزر لبطاقة بديلة.",
   },
   state: {
     available: "مفعّلة",

@@ -51,6 +51,8 @@ export type SessionState = {
   notice: Notice | null;
   /** Monotonic id source for transcript entries and notices. */
   nextId: number;
+  /** D-159: the Regenerate in flight (single-flight), or the card it found nothing different for. */
+  regenerate: { cardId: string; status: "running" | "none" } | null;
 };
 
 export type SessionAction =
@@ -62,7 +64,11 @@ export type SessionAction =
   | { type: "end_requested"; now: number }
   /** Job 4 (D-155): Done / Skip all / Close after a call returns to the idle start screen. Never
    * starts listening; the connection and the server greeting stay as they are. */
-  | { type: "dismiss_ended" };
+  | { type: "dismiss_ended" }
+  /** D-159: Regenerate was asked for this card; the button stays disabled until `regenerated`. */
+  | { type: "regenerate_requested"; cardId: string }
+  /** D-159: no answer came (an older server, a lost message): release the button. */
+  | { type: "regenerate_timeout"; cardId: string };
 
 /** Transcript lines kept in memory per call. */
 export const MAX_TRANSCRIPT = 200;
@@ -82,6 +88,7 @@ export const initialSessionState: SessionState = {
   partial: null,
   notice: null,
   nextId: 1,
+  regenerate: null,
 };
 
 function appendLine(state: SessionState, entry: Omit<TranscriptEntry, "id">): SessionState {
@@ -104,10 +111,18 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       return { ...state, endRequestedAt: action.now };
     case "call_state":
       return { ...state, callState: action.callState };
+    case "regenerate_requested":
+      if (state.phase !== "live" || state.regenerate?.status === "running") return state;
+      return { ...state, regenerate: { cardId: action.cardId, status: "running" } };
+    case "regenerate_timeout":
+      return state.regenerate?.cardId === action.cardId && state.regenerate.status === "running"
+        ? { ...state, regenerate: null }
+        : state;
     case "dismiss_ended":
       if (state.phase !== "ended") return state;
       return {
         ...state,
+        regenerate: null,
         phase: "idle",
         callId: null,
         startedAt: null,
@@ -152,6 +167,7 @@ function applyServer(state: SessionState, msg: DemoServerMessage, now: number): 
         escalations: [],
         partial: null,
         notice: null,
+        regenerate: null,
       };
     case "transcript": {
       if (state.phase !== "live") return state;
@@ -197,7 +213,20 @@ function applyServer(state: SessionState, msg: DemoServerMessage, now: number): 
     }
     case "call_ended":
       if (state.callId !== null && msg.call_id !== state.callId) return state;
-      return { ...state, phase: "ended", endedAt: state.endRequestedAt ?? now, partial: null };
+      return {
+        ...state,
+        phase: "ended",
+        endedAt: state.endRequestedAt ?? now,
+        partial: null,
+        regenerate: null,
+      };
+    case "regenerated":
+      // "busy": the one already running answers for itself; "skip": say so under that card.
+      if (msg.outcome === "busy" || state.regenerate?.cardId !== msg.card_id) return state;
+      return {
+        ...state,
+        regenerate: msg.outcome === "skip" ? { cardId: msg.card_id, status: "none" } : null,
+      };
     case "error":
       return {
         ...state,

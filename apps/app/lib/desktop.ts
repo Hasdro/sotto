@@ -13,6 +13,10 @@ export type MiniCard = {
   label: string | null;
   text: string;
   done: boolean;
+  /** D-159: a live AI card the mini window may ask to regenerate (call_pace on). */
+  regenerable?: boolean;
+  /** D-159: a Regenerate is running (the mini button shows it busy). */
+  regenerating?: boolean;
 };
 export type MiniState = {
   live: boolean;
@@ -29,14 +33,14 @@ export type PrivacyResult = { ok: true } | { ok: false; reason: string };
 export type Desktop = {
   callState: () => Promise<CallState>;
   onCallState: (cb: (s: CallState) => void) => () => void;
-  onShortcut?: (cb: (s: Shortcut) => void) => () => void;
+  onShortcut?: (cb: (s: Shortcut | "open" | "regenerate") => void) => () => void;
   sendMini?: (s: MiniState) => void;
   onMini?: (cb: (s: MiniState) => void) => () => void;
   showMini?: (show: boolean) => void;
   /** UX2-01: the Settings switch; off hides the tray item and ignores ⌃⌥M. */
   setMiniEnabled?: (enabled: boolean) => void;
   /** From the mini window: ask the main window to do something. */
-  miniAction?: (a: Shortcut | "open") => void;
+  miniAction?: (a: Shortcut | "open" | "regenerate") => void;
   /** W1-DESK: the app's own deep links (zoho/connected, zoho/cancelled). */
   onDeepLink?: (cb: (link: DeepLink) => void) => () => void;
   /** W1-DESK / UX-21: opens the OS privacy pane; `not_needed` where the OS asks nothing. */

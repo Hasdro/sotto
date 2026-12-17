@@ -150,6 +150,7 @@ async function measure(stage: string) {
       "playbook.match": "",
       "transcript.last_60s": `Customer: ${q}`,
       "turn.kind": "question",
+      "turn.regenerate": "no",
       "turn.text": q,
       "card.language": "English",
     });

@@ -240,6 +240,13 @@
       "requires": [],
       "depends": [],
       "built": true
+    },
+    {
+      "id": "call_pace",
+      "roles": ["admin", "manager", "agent"],
+      "requires": [],
+      "depends": [],
+      "built": true
     }
   ]
 }

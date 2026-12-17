@@ -55,6 +55,10 @@ class LatencyProfile:
     spread: float = 0.45  # lognormal sigma: a long tail, so some turns hit the backup race
     chunk_ms: int = 25
     providers_down: bool = False  # every model call fails: the agent must still see a card
+    # D-159 pace bar: the step replayed, its chosen extra wait (outside R1) and card dwell.
+    pace_step: int = 3
+    pace_wait_ms: int = 0
+    min_card_ms: int = 0
 
 
 class ProvidersDown(RuntimeError):
@@ -153,6 +157,10 @@ def _pick(adapters: dict[str, LLMAdapter], route: StageRoute) -> LLMAdapter:
 
 @dataclass
 class ReplayReport:
+    # D-159: how long new cards waited behind a shown one at this pace step, and how many a
+    # newer waiting card replaced before they were shown.
+    dwell_waits: list[int] = field(default_factory=list)
+    dwell_superseded: int = 0
     cards: int = 0
     agent_triggered: int = 0
     unmet_expectations: list[str] = field(default_factory=list)
@@ -569,8 +577,18 @@ async def replay_synthetic(
         escalations: list[Escalation] = []
         call_state_updates = 0
 
-        async def on_card(card: CardMessage, sink: list[CardMessage] = cards) -> None:
+        shown_at: list[tuple[int, str | None, str]] = []
+
+        async def on_card(
+            card: CardMessage,
+            sink: list[CardMessage] = cards,
+            seen: list[tuple[int, str | None, str]] = shown_at,
+            clk: FakeClock = clock,
+        ) -> None:
             sink.append(card)
+            if card.seq == 0:
+                turn = card.turn_id.root if card.turn_id is not None else None
+                seen.append((clk.now_ms(), turn, card.type))
 
         async def on_escalation(e: Escalation, sink: list[Escalation] = escalations) -> None:
             sink.append(e)
@@ -720,6 +738,9 @@ async def replay_synthetic(
             used[2] += model.out_chars
         report.call_ms += t
         report.escalations += len(escalations)
+        waits, superseded = simulate_dwell(shown_at, profile.min_card_ms)
+        report.dwell_waits += waits
+        report.dwell_superseded += superseded
         finalise_scenario_telemetry(
             report=report,
             scenario=scenario,
@@ -734,6 +755,39 @@ async def replay_synthetic(
     default_cfg = RoutingConfig.load(SEED / "models" / "default.yaml")
     populate_report_cost(report, default_cfg, len(scenarios))
     return report
+
+
+def simulate_dwell(
+    shown: Sequence[tuple[int, str | None, str]], min_card_ms: int
+) -> tuple[list[int], int]:
+    """D-159 card dwell, as the client engine's CardDwell does it: a card of another turn waits
+    until the shown card has been up `min_card_ms`; a newer waiting card replaces an older one; the
+    holding line and cards of the shown turn never wait. Returns (waits of shown cards, dropped)."""
+    if min_card_ms <= 0:
+        return [], 0
+    waits: list[int] = []
+    dropped = 0
+    shown_at: int | None = None
+    shown_turn: str | None = None
+    waiting: tuple[int, str | None] | None = None
+    for at, turn, kind in sorted(shown, key=lambda e: e[0]):
+        if waiting is not None and shown_at is not None and at >= shown_at + min_card_ms:
+            shown_at, shown_turn = shown_at + min_card_ms, waiting[1]
+            waits.append(shown_at - waiting[0])
+            waiting = None
+        if shown_at is not None and turn is not None and turn == shown_turn:
+            continue  # the shown turn's own newer card: shown at once, dwell clock unchanged
+        free = shown_at is None or kind == "holding" or at - shown_at >= min_card_ms
+        if waiting is not None:
+            dropped += 1
+            waiting = None
+        if free:
+            shown_at, shown_turn = at, turn
+        else:
+            waiting = (at, turn)
+    if waiting is not None and shown_at is not None:
+        waits.append(shown_at + min_card_ms - waiting[0])
+    return waits, dropped
 
 
 def record_match(
@@ -931,9 +985,25 @@ def format_report(
         f"Expectations: {'PASS' if not report.unmet_expectations else 'FAIL'}",
         *[f"  - {u}" for u in report.unmet_expectations],
         f"Escalations: {report.escalations}",
+        format_pace(report, profile),
         format_quality_report(report.quality),
     ]
     return "\n".join(lines)
+
+
+def format_pace(report: ReplayReport, profile: LatencyProfile) -> str:
+    """D-159: the replayed pace step, its chosen wait (outside the R1 clock) and card dwell."""
+    dwell = (
+        f"{len(report.dwell_waits)} cards waited (p50 {percentile(report.dwell_waits, 50)} / "
+        f"p95 {percentile(report.dwell_waits, 95)} ms), {report.dwell_superseded} superseded"
+        if report.dwell_waits or report.dwell_superseded
+        else "no card waited"
+    )
+    return (
+        f"Pace step {profile.pace_step}: pace_wait_ms {profile.pace_wait_ms} (outside R1, D-159) · "
+        f"end-of-turn + STT inside R1 {profile.final_after_t0_ms} ms · dwell "
+        f"{profile.min_card_ms} ms: {dwell}"
+    )
 
 
 class _StubLocalLLM:

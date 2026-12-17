@@ -31,6 +31,7 @@ import { useI18n } from "../../../lib/locale";
 import { shortcutKeys } from "../../../lib/platform";
 import type { CardView } from "../../cards/reducer";
 import { RatingControls, useCanRate } from "../../rating/RatingControls";
+import { usePaceText } from "../paceText";
 import { useCallText } from "../strings";
 import { cardStrings } from "./strings";
 
@@ -74,13 +75,35 @@ type Props = {
   speaking?: boolean;
   /** A practice call (D-073): its cards are never rated, so nothing reaches learning. */
   practice?: boolean;
+  /** D-159: Regenerate on the live AI hero card (call_pace on). */
+  regenerate?: RegenerateControl | null | undefined;
 };
+
+/** D-159: ask for another card; `state` = the one in flight, or the card nothing new came for. */
+export type RegenerateControl = {
+  onPress: (cardId: string) => void;
+  state: { cardId: string; status: "running" | "none" } | null;
+};
+
+/** Only a finished AI card can be regenerated: never a playbook answer or the holding line. */
+export function canRegenerate(card: CardView | undefined): boolean {
+  return Boolean(
+    card?.done && (card.source === "ai" || card.source === "backup") && !isHolding(card),
+  );
+}
 
 /**
  * The newest card large on top, older ones compact below (DESIGN.md §5). The hero slot keeps a
  * minimum height, so the first card replaces the placeholder without moving anything below it.
  */
-export function CardStack({ cards, wide, listening, speaking = false, practice = false }: Props) {
+export function CardStack({
+  cards,
+  wide,
+  listening,
+  speaking = false,
+  practice = false,
+  regenerate = null,
+}: Props) {
   const { t, locale } = useI18n();
   const ct = useCallText();
   const strings = useCardStrings();
@@ -130,6 +153,7 @@ export function CardStack({ cards, wide, listening, speaking = false, practice =
             why={!listening && showWhy ? heroParts.why : null}
             whyOpen={heroWhyOpen}
             onToggleWhy={() => setWhyOpenId((id) => (id === hero.id ? null : hero.id))}
+            regenerate={listening && canRegenerate(hero) ? regenerate : null}
           />
         </View>
       ) : listening ? (
@@ -413,7 +437,9 @@ function HeroActions({
   why,
   whyOpen,
   onToggleWhy,
+  regenerate,
 }: {
+  regenerate: RegenerateControl | null;
   cardId: string;
   /** The card has finished streaming: only then is there a whole sentence to copy. */
   done: boolean;
@@ -432,9 +458,12 @@ function HeroActions({
     },
     [],
   );
+  const tp = usePaceText();
   const copyable = done && canCopy();
   const keys = desktop() ? `${LRI}${shortcutKeys().copy}${PDI}` : null;
-  if (!why && !copyable) return null;
+  if (!why && !copyable && !regenerate) return null;
+  const running = regenerate?.state?.status === "running";
+  const mine = regenerate?.state?.cardId === cardId;
   const copy = () => {
     void globalThis.navigator.clipboard
       .writeText(text)
@@ -464,7 +493,28 @@ function HeroActions({
             {ct("card.copyShortcut", { keys })}
           </Text>
         ) : null}
+        {regenerate ? (
+          <Button
+            variant="secondary"
+            label={tp(running && mine ? "regen.running" : "regen.button")}
+            leading={<Icon name="spark" size={16} color={color.text} />}
+            onPress={() => regenerate.onPress(cardId)}
+            busy={running}
+            accessibilityHint={tp("regen.hint")}
+            testID="hero-regenerate"
+          />
+        ) : null}
       </View>
+      {regenerate && mine && regenerate.state?.status === "none" ? (
+        <Text
+          variant="label"
+          tone="muted"
+          accessibilityLiveRegion="polite"
+          testID="hero-regenerate-none"
+        >
+          {tp("regen.none")}
+        </Text>
+      ) : null}
       {why && whyOpen ? (
         <View
           testID={`hero-why-body-${cardId}`}

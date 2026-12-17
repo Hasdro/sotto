@@ -40,6 +40,7 @@ from sotto_worker.company import (
     DNA_FIELDS,
     PROMPT_MODES,
     base_stage_params,
+    default_pace,
     empty_dna,
 )
 
@@ -1886,6 +1887,7 @@ class CompaniesRepository(Repository):
             "timing": dict(DEFAULT_TIMING_MS),
             "stage_params": base_stage_params(routing),
             "prompt_mode": {},
+            "pace": default_pace(),
         }
         self._apply_engine_layer(out, self.platform_engine_config())
         self._apply_engine_layer(out, self.company_engine_overrides(company_id))

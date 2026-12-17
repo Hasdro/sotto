@@ -835,6 +835,8 @@ class CallSession:
             "transcript.last_60s": _clean(self._context(turn.event.end_ms)),
             "turn.kind": turn.kind,
             "turn.text": _clean(turn.prompt_text),
+            # D-159: Regenerate runs only in the client engine; the worker never regenerates.
+            "turn.regenerate": "no",
             "card.language": LANGUAGE_NAME.get(turn.language, turn.language),
         }
         ctx = PromptContext(company_id=self.company.company_id)

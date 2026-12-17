@@ -255,6 +255,15 @@ export function connectMockBridge(
         ]);
       }
       if (msg.type === "end") play([{ after: 10, data: { type: "call_ended", call_id: CALL_ID } }]);
+      // D-159: the canned call has no model to ask again; release the button.
+      if (msg.type === "regenerate") {
+        play([
+          {
+            after: 300,
+            data: { type: "regenerated", card_id: msg.card_id, outcome: "unknown" },
+          },
+        ]);
+      }
       return true;
     },
     sendAudio: () => false, // the mock has no speech-to-text
