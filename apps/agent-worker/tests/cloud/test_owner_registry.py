@@ -88,7 +88,8 @@ def test_registry_lives_in_seed_data_next_to_the_prompts() -> None:
 def test_every_feature_in_the_catalog_has_an_entry(registry: dict[str, Any]) -> None:
     ids = [f["id"] for f in registry["features"]]
     assert sorted(ids) == sorted(features.FEATURE_IDS)
-    assert len(ids) == len(features.FEATURE_IDS) == 34  # + call_verticals (D-158), call_pace (D-159)
+    # + call_verticals (D-158), call_pace (D-159)
+    assert len(ids) == len(features.FEATURE_IDS) == 34
     groups = registry["feature_groups"]
     assert groups, "the console groups features in this order"
     for f in registry["features"]:
