@@ -137,6 +137,15 @@ class VerticalsStore:
             raise CloudError("not_found", "no such vertical")
         return rows[0]
 
+    @staticmethod
+    def _require_room(db: Any, company_id: str) -> None:
+        """At most MAX_PER_COMPANY active verticals (create, restore and seed all check)."""
+        (count,) = db.execute(
+            "SELECT COUNT(*) FROM verticals WHERE company_id = ? AND archived = 0", (company_id,)
+        ).fetchone()
+        if count >= MAX_PER_COMPANY:
+            raise CloudError("too_many", f"archive one first (at most {MAX_PER_COMPANY})")
+
     # --- writes (admin + manager, audited) -------------------------------------------------------
     def create(self, who: Principal, data: Mapping[str, Any], *, ip: str = "") -> dict[str, Any]:
         who.require(*EDITORS)
@@ -144,12 +153,7 @@ class VerticalsStore:
         t = now_ms()
         vid = str(uuid.uuid4())
         with self.s._tx() as db:
-            (count,) = db.execute(
-                "SELECT COUNT(*) FROM verticals WHERE company_id = ? AND archived = 0",
-                (who.company,),
-            ).fetchone()
-            if count >= MAX_PER_COMPANY:
-                raise CloudError("too_many", f"archive one first (at most {MAX_PER_COMPANY})")
+            self._require_room(db, who.company)
             db.execute(
                 "INSERT INTO verticals(id, company_id, name, description, metadata_json, prompt,"
                 " created_at, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -181,6 +185,8 @@ class VerticalsStore:
             raise CloudError("invalid", "send at least one field to change")
         merged = {**current, **fields}
         with self.s._tx() as db:
+            if restore and current["archived"]:
+                self._require_room(db, who.company)
             db.execute(
                 "UPDATE verticals SET name = ?, description = ?, metadata_json = ?, prompt = ?,"
                 " archived = ?, updated_at = ?, updated_by = ? WHERE id = ? AND company_id = ?",
@@ -231,10 +237,12 @@ class VerticalsStore:
         with self.s._tx() as db:
             for f in cleaned:
                 have = db.execute(
-                    "SELECT id FROM verticals WHERE company_id = ? AND name = ?"
+                    "SELECT id, archived FROM verticals WHERE company_id = ? AND name = ?"
                     " ORDER BY created_at, rowid LIMIT 1",
                     (company_id, f["name"]),
                 ).fetchone()
+                if have is None or have["archived"]:
+                    self._require_room(db, company_id)
                 if have is None:
                     db.execute(
                         "INSERT INTO verticals(id, company_id, name, description, metadata_json,"

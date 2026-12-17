@@ -82,7 +82,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"replay: no seed vertical named {args.vertical!r}")
         return 2
     if args.live:
-        return asyncio.run(run_live(os.environ, candidates=args.candidate, bakeoff=args.bakeoff))
+        return asyncio.run(
+            run_live(os.environ, candidates=args.candidate, bakeoff=args.bakeoff, vertical=vertical)
+        )
 
     labels = sorted(args.calls_dir.glob("*.json"))
     if labels:
@@ -123,6 +125,7 @@ async def run_live(
     *,
     candidates: Sequence[str] = (),
     bakeoff: bool = False,
+    vertical: Mapping[str, Any] | None = None,
 ) -> int:
     config = RoutingConfig.load(SEED / "models" / "default.yaml")
     calls = load_all(DEMO / "calls")
@@ -172,6 +175,7 @@ async def run_live(
             specs,
             base_config=config,
             final_after_t0_ms=LIVE_FINAL_AFTER_T0_MS,
+            vertical=vertical,
         )
         print(format_bakeoff_summary(results))
         ran = [res for res in results if not res.skipped_reason]
@@ -189,7 +193,9 @@ async def run_live(
         print("FAIL: fix the model IDs above before the live replay.")
         return 1
 
-    report = await replay_live(calls, env, final_after_t0_ms=LIVE_FINAL_AFTER_T0_MS)
+    report = await replay_live(
+        calls, env, final_after_t0_ms=LIVE_FINAL_AFTER_T0_MS, vertical=vertical
+    )
     header = (
         "LIVE replay (scripted text calls, REAL models on a real clock, simulated end-of-turn "
         f"+ STT {LIVE_FINAL_AFTER_T0_MS} ms). A model-latency smoke test, not the golden-call "

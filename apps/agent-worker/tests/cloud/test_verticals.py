@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from starlette.testclient import TestClient
 
 from sotto_worker.cloud.store import CloudStore
@@ -233,3 +234,48 @@ def test_cli_adds_zylker_verticals_once_and_nobody_else(
     assert cli.main(["add-verticals", "--company", "Acme"]) == 1  # no seed file: nothing added
     assert cli.main(["add-verticals", "--company", "Nobody"]) == 1
     assert v.active(other) == []
+
+
+def test_restore_and_seed_respect_the_active_cap(store: CloudStore) -> None:
+    from sotto_worker.cloud.store import CloudError, Principal
+    from sotto_worker.cloud.verticals.store import MAX_PER_COMPANY
+
+    company_id, user_id = store.signup(
+        company="Capco", name="C", email="c@capco.test", password=PASSWORD
+    )
+    who = Principal(
+        user_id=user_id,
+        company_id=company_id,
+        role="admin",
+        device_id=None,
+        email="c@capco.test",
+        name="C",
+    )
+    v = VerticalsStore(store)
+    first = v.create(who, {**ZOHO, "name": "v0"})
+    for i in range(1, MAX_PER_COMPANY):
+        v.create(who, {**ZOHO, "name": f"v{i}"})
+    v.archive(who, first["id"])
+    v.create(who, {**ZOHO, "name": "replacement"})  # back at the cap
+    with pytest.raises(CloudError, match="archive one first"):
+        v.update(who, first["id"], {"archived": False})
+    with pytest.raises(CloudError, match="archive one first"):
+        v.upsert_seed(company_id, [{**ZOHO, "name": "v0"}])
+    with pytest.raises(CloudError, match="archive one first"):
+        v.create(who, {**ZOHO, "name": "one more"})
+    assert len(v.active(company_id)) == MAX_PER_COMPANY
+
+
+def test_cli_refuses_a_company_name_that_is_not_a_plain_slug(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    import os
+
+    from sotto_worker.cloud import __main__ as cli
+
+    monkeypatch.setenv("SOTTO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("SOTTO_SECRET_KEY", "k" * 40)
+    store = cli.open_store(os.environ)
+    store.signup(company="../verticals/zylker", name="X", email="x@x.test", password=PASSWORD)
+    assert cli.main(["add-verticals", "--company", "../verticals/zylker"]) == 1
+    assert store._q("SELECT COUNT(*) AS n FROM verticals")[0]["n"] == 0

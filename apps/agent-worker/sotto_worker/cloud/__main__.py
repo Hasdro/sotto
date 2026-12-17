@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import secrets
 import sys
 import time
@@ -107,7 +108,12 @@ def add_verticals_cmd(env: Mapping[str, str], company: str, seed_dir: Path | Non
     if company_id is None:
         print(f"no single company named {company!r}", file=sys.stderr)
         return 1
-    path = (seed_dir or SEED / "verticals") / f"{company.strip().lower().replace(' ', '-')}.yaml"
+    slug = company.strip().lower().replace(" ", "-")
+    # Company names come from self-signup (D-068): only a plain slug may name a seed file.
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", slug):
+        print(f"no seed verticals for {company!r}", file=sys.stderr)
+        return 1
+    path = (seed_dir or SEED / "verticals") / f"{slug}.yaml"
     if not path.exists():
         print(f"no seed verticals for {company!r} ({path.name})", file=sys.stderr)
         return 1
