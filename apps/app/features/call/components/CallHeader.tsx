@@ -20,6 +20,7 @@ import { SourceChip } from "../../../components/SourceChip";
 import { useCallSource } from "../../../lib/callSource";
 import { useI18n } from "../../../lib/locale";
 import { shortcutKeys } from "../../../lib/platform";
+import { VerticalPicker } from "../../verticals/VerticalPicker";
 import { demoEnabled } from "../devGate";
 import type { Phase } from "../session";
 import { useCallText } from "../strings";
@@ -122,6 +123,8 @@ export function CallHeader({
           {phase !== "idle" && source && !(practice && source === "practice") ? (
             <SourceChip source={source} />
           ) : null}
+          {/* D-158: switch the selling vertical mid-call; the next card uses it. */}
+          {phase === "live" && !practice ? <VerticalPicker testID="vertical-switch" /> : null}
           {phase !== "idle" && startedAt !== null ? (
             <CallClock startedAt={startedAt} endedAt={endedAt} />
           ) : null}

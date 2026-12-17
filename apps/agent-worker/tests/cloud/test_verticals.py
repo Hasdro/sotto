@@ -71,13 +71,13 @@ def test_admin_and_manager_write_agent_only_reads(
     # The agent reads the active list and nothing else.
     listed = client.get(API, headers=agent).json()["verticals"]
     assert [x["name"] for x in listed] == ["Zoho", "Gallabox"]
-    for call in (
-        lambda: client.post(API, json={**ZOHO, "name": "Mine"}, headers=agent),
-        lambda: client.patch(f"{API}/{v['id']}", json={"prompt": "x"}, headers=agent),
-        lambda: client.delete(f"{API}/{v['id']}", headers=agent),
-        lambda: client.get(f"{API}?all=1", headers=agent),
-    ):
-        r = call()
+    refused = [
+        client.post(API, json={**ZOHO, "name": "Mine"}, headers=agent),
+        client.patch(f"{API}/{v['id']}", json={"prompt": "x"}, headers=agent),
+        client.delete(f"{API}/{v['id']}", headers=agent),
+        client.get(f"{API}?all=1", headers=agent),
+    ]
+    for r in refused:
         assert r.status_code == 403, r.text
         assert r.json()["code"] == "forbidden"
     assert [x["name"] for x in client.get(API, headers=agent).json()["verticals"]] == [

@@ -3,6 +3,8 @@
  * own device. These types mirror sotto_worker.contracts and the management server's bundle.
  */
 
+import type { Vertical } from "@sotto/shared";
+
 export type { ContextSource, ContextSourceKind } from "@sotto/shared";
 
 export type Speaker = "customer" | "agent";
@@ -237,6 +239,8 @@ export type CallBundle = {
   card_tone?: CardToneBundleConfig | null;
   /** Agent 3: optional rendered game plan text for suggest prompt. */
   game_plan?: string | null;
+  /** D-158: the company's active selling verticals (absent on an older server). */
+  verticals?: Vertical[];
   /** L6 / D-096: per-user local model policy & routing decision for live calls. */
   local_model?: LocalModelBundleConfig | null;
   /** D-140: resolved platform + per-company engine config (verdicts, sources, timing, stage_params). */

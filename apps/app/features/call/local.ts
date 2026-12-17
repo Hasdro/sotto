@@ -45,6 +45,8 @@ import {
 } from "../crm/attached";
 import { stateOf } from "../flags/catalog";
 import { learnAfterCall } from "../learning/learn";
+// D-158: the selling vertical picked at call start (or switched mid-call).
+import { selectedVerticalForCall } from "../verticals/selection";
 import type { Bridge, BridgeHandlers } from "./bridge";
 import { contextChatLog } from "./contextChat";
 import { isPracticeId, practiceRun, practiceScenario, setPracticeRun } from "./practice";
@@ -311,6 +313,7 @@ export function connectLocal(bundle: CallBundle, handlers: BridgeHandlers): Brid
     ...(envelope ? { contextEnvelope: envelope } : {}),
     crmBrief: attachedBriefText, // R10: the record the agent attached in the context rail
     gamePlan: attachedGamePlanText, // B2: saved prep game plan for the live suggest prompt
+    vertical: selectedVerticalForCall, // D-158: read per turn, so a switch counts next card
   });
   if (blocked) {
     emit({

@@ -20,7 +20,7 @@ const ZOHO: VerticalContext = {
 };
 
 /** Same input as `tests/test_vertical.py`: both engines must render identical text. */
-export const ZOHO_RENDERED = [
+const ZOHO_RENDERED = [
   "Vertical: Zoho",
   "About: Zoho CRM for growing sales teams.",
   "- Who buys: Head of sales",

@@ -20,6 +20,7 @@ export type Area =
   | "/intelligence"
   | "/inbox"
   | "/admin"
+  | "/verticals"
   | "/settings";
 
 /**
@@ -30,7 +31,16 @@ export type Area =
  */
 export const ROLE_AREAS: Record<ViewRole, readonly Area[]> = {
   agent: ["/call", "/history", "/playbook", "/settings"],
-  manager: ["/call", "/history", "/playbook", "/reports", "/intelligence", "/inbox", "/settings"],
+  manager: [
+    "/call",
+    "/history",
+    "/playbook",
+    "/reports",
+    "/intelligence",
+    "/inbox",
+    "/verticals",
+    "/settings",
+  ],
   admin: [
     "/call",
     "/history",
@@ -39,6 +49,7 @@ export const ROLE_AREAS: Record<ViewRole, readonly Area[]> = {
     "/intelligence",
     "/inbox",
     "/admin",
+    "/verticals",
     "/settings",
   ],
 };
@@ -50,6 +61,7 @@ const AREAS: readonly Area[] = [
   "/inbox",
   "/intelligence",
   "/admin",
+  "/verticals",
 ];
 
 /** The gated area a path belongs to, or null for pages every role may open (e.g. /gallery). */

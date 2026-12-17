@@ -27,6 +27,7 @@ import {
   useAttachedState,
   useQuickContext,
 } from "../../crm/attached";
+import { VerticalPicker } from "../../verticals/VerticalPicker";
 import { callAppName } from "../callApp";
 import type { AudioSource } from "../mic";
 import { useCallText } from "../strings";
@@ -199,6 +200,8 @@ export function ListenStart({
             {`${t("start.source")}: ${t("start.source.mic")}`}
           </Text>
         )}
+        {/* D-158: what this call sells; hidden when the company has no verticals. */}
+        <VerticalPicker />
       </View>
       {/* UX2-04 & D-154: who the call is with (R10) + prior-calls match tucked inside one Disclosure. */}
       {zoho.state === "no_permission" ? null : (
