@@ -343,7 +343,9 @@ export class CustomerAudio {
 
   /** D-159: the pace bar. Applies at once between turns, else when the current turn closes. */
   setPace(step: number): void {
-    if (this.closing === null && !this.vad.speaking && !this.hold) this.applyPace(step);
+    // Between turns, or after a noise burst left a closing with no words: apply at once.
+    const between = this.closing === null || this.pending.length === 0;
+    if (between && !this.vad.speaking && !this.hold) this.applyPace(step);
     else this.pendingPaceStep = step;
   }
 
@@ -504,7 +506,16 @@ export class CustomerAudio {
       this.armFlush(this.holdMs);
       return;
     }
-    const waitMs = paceWaitMs(this.baseWaits, this.chosenWaits, this.heldTurn);
+    // Never credit more extra wait than really passed since the customer stopped (a final can
+    // close a held turn early; stop() closes with no wait at all), so t0 is never in the future.
+    const elapsed = this.deps.clock.now() - end;
+    const baseWait = this.heldTurn
+      ? this.baseWaits.midThoughtSilenceMs
+      : this.baseWaits.completeSilenceMs;
+    const waitMs = Math.min(
+      paceWaitMs(this.baseWaits, this.chosenWaits, this.heldTurn),
+      Math.max(0, Math.round(elapsed - baseWait)),
+    );
     const paced: TurnPace = { paceStep: this.paceStep, paceWaitMs: waitMs };
     this.hold = false;
     this.heldTurn = false;

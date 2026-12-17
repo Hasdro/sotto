@@ -237,6 +237,14 @@ export type LocalCallDeps = {
   paceStep?: number | undefined;
 };
 
+/** D-159: per-turn / per-card pace notes kept for the most recent ones only. */
+const PACE_MEMORY = 200;
+function trimOldest(map: Map<string, unknown>): void {
+  if (map.size <= PACE_MEMORY) return;
+  const oldest = map.keys().next().value;
+  if (oldest !== undefined) map.delete(oldest);
+}
+
 function percentile(sorted: number[], p: number): number | null {
   if (!sorted.length) return null;
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? null;
@@ -463,6 +471,7 @@ export class LocalCall {
   private patchTiming(cardId: string, patch: Partial<CardTimingRecord>): void {
     if (patch.dwellMs === 0) return;
     this.shownLate.set(cardId, { ...this.shownLate.get(cardId), ...patch });
+    trimOldest(this.shownLate);
     const at = this.timings.findIndex((t) => t.cardId === cardId);
     if (at >= 0) this.timings[at] = { ...(this.timings[at] as CardTimingRecord), ...patch };
   }
@@ -532,6 +541,7 @@ export class LocalCall {
     );
     if (speaker === "customer" && turnId) {
       this.turnPace.set(turnId, opts?.pace ?? { paceStep: this.paceStep, paceWaitMs: 0 });
+      trimOldest(this.turnPace);
     }
     if (speaker === "customer") this.deps.send({ type: "turn_end", at_ms: at, turn_id: turnId });
   }

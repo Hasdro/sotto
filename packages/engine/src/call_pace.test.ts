@@ -539,3 +539,86 @@ describe("local call: pace message, dwell and Regenerate end to end", () => {
     });
   });
 });
+
+describe("latency-guardian findings (D-159 review)", () => {
+  it("a card already shown keeps streaming in place, never queued behind a newer turn", async () => {
+    fakeTime();
+    const shown: string[] = [];
+    const dwell = new CardDwell({
+      clock: realClock,
+      minCardMs: () => 6000,
+      emit: (c) => shown.push(`${c.card_id}:${c.seq}`),
+    });
+    dwell.push(card("a", "t1", { done: false }));
+    dwell.push(card("h", "t2", { type: "holding", source: "holding", presentation: "holding" }));
+    dwell.push(card("a", "t1", { seq: 1 })); // a's tail after the newer turn's holding line
+    expect(shown).toEqual(["a:0", "h:0", "a:1"]);
+    await pass(7000);
+    expect(shown).toHaveLength(3); // nothing re-queued to replace the holding line later
+    dwell.close();
+    dwell.push(card("late", "t3")); // after the call: no timer, shown at once
+    expect(shown.at(-1)).toBe("late:0");
+  });
+
+  it("a new customer turn ends a Regenerate still running", async () => {
+    fakeTime();
+    const model = new Lines(["SAY: First.", "SAY: Old turn again.", "SAY: New turn."], 300);
+    const { s, cards } = session(model);
+    s.onTranscript(ask("Can you do a discount?"), realClock.now());
+    await pass(400);
+    await s.drain();
+    const first = cards.find((c) => c.seq === 0);
+    const running = s.regenerate(first?.card_id ?? "");
+    await pass(100);
+    s.onTranscript(
+      { ...ask("And what about support?"), start_ms: 2000, end_ms: 3500 },
+      realClock.now(),
+    );
+    await pass(400);
+    expect(await running).toBe("skip");
+    await s.drain();
+    const texts = cards.filter((c) => c.seq === 0).map((c) => c.delta);
+    expect(texts.join(" ")).not.toContain("Old turn again");
+  });
+
+  it("never credits more chosen wait than passed: stop() closes with none", async () => {
+    fakeTime();
+    const turns: TurnPace[] = [];
+    const { audio, sock, push } = await openAudio((_t, _t0, pace) => turns.push(pace));
+    audio.setPace(5);
+    push(tone(400));
+    sock.emit({ ...final("Last words"), end_of_turn: true });
+    await audio.stop();
+    await pass(2500);
+    expect(turns.at(-1)).toEqual({ paceStep: 5, paceWaitMs: 0 });
+  });
+
+  it("a held turn closed early by its final is credited only the wait that passed", async () => {
+    fakeTime();
+    const turns: TurnPace[] = [];
+    const { audio, sock, push } = await openAudio((_t, _t0, pace) => turns.push(pace));
+    audio.setPace(5);
+    push([...tone(400), ...quiet(1200)]);
+    sock.emit(final("We need something for the"));
+    await pass(400); // into the 1020 ms mid-thought hold
+    await pass(200);
+    sock.emit(final("whole team."));
+    const wait = turns.at(-1)?.paceWaitMs ?? -1;
+    expect(wait).toBeGreaterThan(0);
+    expect(wait).toBeLessThan(2210 - 650);
+    await audio.stop();
+  });
+
+  it("after a noise burst with no words, a pace change applies to the very next turn", async () => {
+    fakeTime();
+    const turns: TurnPace[] = [];
+    const { audio, sock, push } = await openAudio((_t, _t0, pace) => turns.push(pace));
+    push([...tone(400), ...quiet(400)]); // a cough: the VAD closes, no transcript comes
+    await pass(1600);
+    audio.setPace(5);
+    push([...tone(400), ...quiet(1200)]);
+    sock.emit(final("Is the gym open late?"));
+    expect(turns.at(-1)?.paceStep).toBe(5);
+    await audio.stop();
+  });
+});

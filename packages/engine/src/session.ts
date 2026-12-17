@@ -482,6 +482,7 @@ export class CallSession {
     }
     const kind = classify(event);
     if (kind === null) return null;
+    this.regenerateCtrl?.abort(); // D-159: a new customer turn ends a Regenerate still running
     const prev = this.activePending;
     if (prev && !prev.aborted && prev.writer === null && !prev.holdingSent) {
       prev.aborted = true;
@@ -616,6 +617,7 @@ export class CallSession {
 
   // ---- D-159 / M-006: Regenerate the current AI card (call pace stream) ----
   private regenerating = false;
+  private regenerateCtrl: AbortController | null = null;
   private readonly aiCards = new Map<string, { writer: CardWriter; turn: Turn; type: CardType }>();
 
   private rememberAiCard(writer: CardWriter, turn: Turn, type: CardType): void {
@@ -650,6 +652,7 @@ export class CallSession {
     const turn: Turn = { ...known.turn, t0: this.clock.now(), sttFinalMs: 0, lookupMs: 0 };
     const ctrl = new AbortController();
     const limit = new AbortController();
+    this.regenerateCtrl = ctrl;
     this.aborts.add(ctrl);
     void this.clock.sleep(this.answerHardLimitMs, limit.signal).then(() => ctrl.abort());
     const result: RouteResult = {};
@@ -692,6 +695,7 @@ export class CallSession {
       limit.abort();
       ctrl.abort();
       this.aborts.delete(ctrl);
+      if (this.regenerateCtrl === ctrl) this.regenerateCtrl = null;
       this.regenerating = false;
     }
     const w = writer as CardWriter | null;

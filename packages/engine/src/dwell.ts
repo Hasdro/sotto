@@ -24,7 +24,10 @@ export class CardDwell {
   private shown: { cardId: string; turnId: string | null; at: number } | null = null;
   private waiting: Waiting | null = null;
   private readonly dropped = new Set<string>();
+  /** Every card already on screen: its later deltas go straight through, never queued again. */
+  private readonly everShown = new Set<string>();
   private timer: { ctrl: AbortController } | null = null;
+  private closed = false;
 
   private readonly deps: CardDwellDeps;
 
@@ -34,7 +37,8 @@ export class CardDwell {
 
   push(card: CardMessage): void {
     if (this.dropped.has(card.card_id)) return;
-    if (this.shown?.cardId === card.card_id) {
+    if (this.everShown.has(card.card_id) || this.closed) {
+      this.everShown.add(card.card_id);
       this.deps.emit(card);
       return;
     }
@@ -49,6 +53,7 @@ export class CardDwell {
     // replaces it at once, keeps the turn's dwell clock and never drops a newer waiting turn.
     if (shown !== null && card.turn_id != null && card.turn_id === shown.turnId) {
       this.shown = { cardId: card.card_id, turnId: shown.turnId, at: shown.at };
+      this.everShown.add(card.card_id);
       this.deps.emit(card);
       this.deps.onShown?.(card.card_id, 0);
       return;
@@ -83,7 +88,9 @@ export class CardDwell {
     );
   }
 
+  /** The call is over: nothing waits any more (a straggler is shown at once, no timer). */
   close(): void {
+    this.closed = true;
     this.cancelTimer();
   }
 
@@ -95,6 +102,7 @@ export class CardDwell {
     dwellMs: number,
   ): void {
     this.shown = { cardId, turnId, at };
+    this.everShown.add(cardId);
     for (const m of messages) this.deps.emit(m);
     this.deps.onShown?.(cardId, Math.max(0, Math.round(dwellMs)));
   }
