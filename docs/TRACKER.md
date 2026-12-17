@@ -26,7 +26,7 @@ Tags:
 ## Now
 
 <!-- SessionStart hook prints this section. Keep it under 15 lines. -->
-- **Verticals + call pace (17 Dec 2026):** PR #29 and PR #30 merged to `main` (`049d66d`), CI green; deployed to us3 and Zylker seeded (V-3); desktop installers released as 0.8.1.
+- **Verticals + call pace (17 Dec 2026):** PR #29 and PR #30 merged to `main` (`049d66d`), CI green; deployed to us3, Zylker seeded (V-3), released as 0.8.1 (PR #31, GitHub Release `v0.8.1`, landing downloads 0.8.1).
 - **Phase:** 9 — AGN Sales Shield product round (`docs/phases/phase-9-product-round.md`), version ladder 0.3.0 → 0.8.0 (D-030).
 - **Version now:** **0.8.1** (17 Dec 2026: selling verticals `D-158` PR #29, in-call pace bar + Regenerate `D-159` PR #30; on top of 0.8.0, 8 Dec 2026: Morning Briefs off by default `D-152` PR #22; natural EN/AR Context chat `D-153` PR #23; bounded non-scrolling Post-Call wizard & `dismissEnded` `D-154` PR #24; merged Home+Call workspace & 5-tab UX simplification `D-155` PR #25; WCAG AA semantic color system `D-156` amending `D-041` PR #26; DeepSeek-only backend LLM routing `D-157` PR #27; old `AGN Sales Shield` installer cleanup globs in `deploy/downloads-cleanup.txt`).
 - **Round 4 landed:** Platform safety net + local models + auto call logs + setup guide (P1–P7), Post-Call Wizard + Style Memory (A1–A4), Live Cards v2 + Tone + Call State + Talk Meter + Quality Judge (C1–C8), Prep Coach + Editable Game Plan + Voice Review + Review Queue + Morning Brief (B1–B7; Morning Brief off by default since `0.8.0`, `D-152`).
@@ -415,6 +415,11 @@ Things only the owner can do, so the agent never waits silently.
 - Zoho brief: read `agent_note` and `risks` fields (wave-2 follow-up, left for later).
 
 ## Session log
+
+### 2026-12-17 · Mac · `release/0.8.1` (0.8.1: selling verticals + call pace)
+- **Done:** PR #29 + PR #30 merged and deployed to us3 (DB backup `cloud.db.pre-2026-12-17-verticals-pace`, integrity ok; `add-verticals --company Zylker` → 3 added). Release PR #31 (`a7639e7`, CI green): version 0.8.1 in `cloud.ts`, desktop `package.json`, extension manifest; Mac `arm64` DMG (`sha256 14ff8bf5…`) + Windows `.exe` (`sha256 d33f3463…`) built, `launch.mac.mjs` PASS; server redeployed; `publish-landing.sh --apply` (`downloads.json` 0.8.1, both installers 200 with matching SHA-256, 0.8.0 installers removed); GitHub Release `v0.8.1`; `/Applications/AGN Sales Shield.app` 0.8.1 (0.8.0 and the build-folder copy moved to Trash). `sotto-cloud` active, no journal errors, `/healthz`, `/owner`, landing 200.
+- **Not verified:** pace bar and Regenerate in a real desktop call; `suggest.md` v9 Regenerate wording against a live model (`pnpm replay:live`, costs money); Windows launch test (waived since 0.8.0). SSH to us3 was refused earlier today (IP block on 178.104.250.20), cleared by the owner.
+- **Next:** owner runs a Zylker test call: pick a vertical, move the pace bar, press "Another card".
 
 ### 2026-12-17 · Mac · `phase9/call-pace` (V-2, D-159: pace bar + Regenerate card)
 - **Done:** 5-step pace table as config (`engine_config.pace`; step 3 = ×1, no dwell = today's 350/650/1500 ms exactly; steps 1–5 = ×0.8/0.9/1/2/3.4, card dwell 0/0/0/6000/9000 ms). The prompt's starting values would have made step 3 1.6× with a 4 s dwell, so they were not used. Engine `setPace` (applies from the next turn), `CardDwell` (newest waiting card only; holding line and same-turn cards never wait; dwell logged as `dwellMs`, outside R1), `pace_wait_ms` with t0 after the chosen wait (clamped to the time that really passed), `regenerate(cardId)` (single-flight, `turn.regenerate=yes`, aborted by a new customer turn, excluded from p50/p95). Pace bar in the listen bar (slider, keyboard, RTL), "Another card" on the live AI card, mini window, and desktop shortcut. `call_pace` flag (catalog, registry 33). Demo protocol `pace`/`regenerate`/`regenerated`. `replay --pace N`.
