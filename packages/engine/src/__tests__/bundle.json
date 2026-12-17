@@ -622,7 +622,32 @@
      "reasoning_effort": "none"
     }
    },
-   "prompt_mode": {}
+   "prompt_mode": {},
+   "pace": {
+    "default_step": 3,
+    "steps": [
+     {
+      "multiplier": 0.8,
+      "min_card_ms": 0
+     },
+     {
+      "multiplier": 0.9,
+      "min_card_ms": 0
+     },
+     {
+      "multiplier": 1.0,
+      "min_card_ms": 0
+     },
+     {
+      "multiplier": 2.0,
+      "min_card_ms": 6000
+     },
+     {
+      "multiplier": 3.4,
+      "min_card_ms": 9000
+     }
+    ]
+   }
   },
   "company_addendum": {},
   "playbook": [

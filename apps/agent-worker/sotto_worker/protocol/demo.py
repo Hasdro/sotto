@@ -62,6 +62,27 @@ class DemoClientMessage5(BaseModel):
     type: Literal["audio_stop"]
 
 
+class DemoClientMessage6(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    type: Literal["pace"]
+    step: Annotated[StrictInt, Field(ge=1, le=5)]
+
+
+class DemoClientMessage7(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    type: Literal["regenerate"]
+    card_id: Annotated[
+        StrictStr,
+        Field(
+            pattern="^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        ),
+    ]
+
+
 class DemoClientMessage(
     RootModel[
         DemoClientMessage1
@@ -69,6 +90,8 @@ class DemoClientMessage(
         | DemoClientMessage3
         | DemoClientMessage4
         | DemoClientMessage5
+        | DemoClientMessage6
+        | DemoClientMessage7
     ]
 ):
     root: (
@@ -77,6 +100,8 @@ class DemoClientMessage(
         | DemoClientMessage3
         | DemoClientMessage4
         | DemoClientMessage5
+        | DemoClientMessage6
+        | DemoClientMessage7
     )
 
 
@@ -237,6 +262,20 @@ class DemoServerMessage10(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
+    type: Literal["regenerated"]
+    card_id: Annotated[
+        StrictStr,
+        Field(
+            pattern="^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        ),
+    ]
+    outcome: Literal["done", "skip", "busy", "unknown"]
+
+
+class DemoServerMessage11(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
     type: Literal["error"]
     message: Annotated[StrictStr, Field(min_length=1)]
 
@@ -253,6 +292,7 @@ class DemoServerMessage(
         | DemoServerMessage8
         | DemoServerMessage9
         | DemoServerMessage10
+        | DemoServerMessage11
     ]
 ):
     root: (
@@ -266,4 +306,5 @@ class DemoServerMessage(
         | DemoServerMessage8
         | DemoServerMessage9
         | DemoServerMessage10
+        | DemoServerMessage11
     )

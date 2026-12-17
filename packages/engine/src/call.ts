@@ -17,14 +17,17 @@ import {
   type TokenSource,
 } from "./adapters/stt.ts";
 import { ContextEnvelope } from "./context.ts";
+import { CardDwell } from "./dwell.ts";
+import { clampPaceStep, minCardMs, paceFromEngineConfig } from "./pace.ts";
 import { PlaybookIndex } from "./playbook.ts";
 import { ModelRouter } from "./router.ts";
 import { CallSession, type CardTimingRecord, type Escalation } from "./session.ts";
-import { CustomerAudio } from "./spoken.ts";
+import { CustomerAudio, type TurnPace } from "./spoken.ts";
 import {
   type CallBundle,
   type Clock,
   type CompanyProfile,
+  type EnginePaceConfig,
   type LLMAdapter,
   newId,
   realClock,
@@ -230,6 +233,8 @@ export type LocalCallDeps = {
   gamePlan?: (() => string | null | undefined) | undefined;
   /** D-158: the selling vertical picked for this call (null = none). */
   vertical?: (() => VerticalContext | null | undefined) | undefined;
+  /** D-159: the pace step a new call starts at (the agent's last choice). */
+  paceStep?: number | undefined;
 };
 
 function percentile(sorted: number[], p: number): number | null {
@@ -240,6 +245,8 @@ function percentile(sorted: number[], p: number): number | null {
 /** One connection's worth of calls, like the server's /ws handler. */
 export class LocalCallBridge {
   private call: LocalCall | null = null;
+  /** D-159: the agent's pace step, kept across calls on this connection. */
+  private paceStep: number | undefined;
 
   private readonly deps: LocalCallDeps;
 
@@ -261,7 +268,7 @@ export class LocalCallBridge {
     switch (msg.type) {
       case "start": {
         void this.call?.end();
-        this.call = new LocalCall(this.deps);
+        this.call = this.newCall();
         this.call.begin();
         const scenario = msg.scenario_id
           ? this.deps.runtime.bundle.scenarios.find((s) => s.id === msg.scenario_id)
@@ -273,14 +280,14 @@ export class LocalCallBridge {
       }
       case "say":
         if (!this.call) {
-          this.call = new LocalCall(this.deps);
+          this.call = this.newCall();
           this.call.begin();
         }
         this.call.say(msg.speaker, msg.text);
         return;
       case "audio_start":
         if (!this.call) {
-          this.call = new LocalCall(this.deps);
+          this.call = this.newCall();
           this.call.begin();
         }
         void this.call.audioStart();
@@ -294,7 +301,21 @@ export class LocalCallBridge {
         void call?.end();
         return;
       }
+      case "pace":
+        this.paceStep = clampPaceStep(msg.step);
+        this.call?.setPace(this.paceStep);
+        return;
+      case "regenerate":
+        if (this.call) void this.call.regenerate(msg.card_id);
+        else this.deps.send({ type: "regenerated", card_id: msg.card_id, outcome: "unknown" });
+        return;
     }
+  }
+
+  private newCall(): LocalCall {
+    return new LocalCall(
+      this.paceStep === undefined ? this.deps : { ...this.deps, paceStep: this.paceStep },
+    );
   }
 
   audio(pcm: ArrayBuffer): void {
@@ -337,6 +358,12 @@ export class LocalCall {
   private playback: AbortController | null = null;
   private mergeCtrl: AbortController | null = null;
   private ended = false;
+  // D-159 (call pace): the table, the step in force, card dwell and per-turn chosen waits.
+  private readonly pace: EnginePaceConfig;
+  private paceStep: number;
+  private readonly dwell: CardDwell;
+  private readonly turnPace = new Map<string, TurnPace>();
+  private readonly shownLate = new Map<string, Partial<CardTimingRecord>>();
 
   private readonly deps: LocalCallDeps;
 
@@ -344,6 +371,17 @@ export class LocalCall {
     this.deps = deps;
     this.clock = deps.clock ?? realClock;
     this.t0 = this.clock.now();
+    this.pace = paceFromEngineConfig(
+      deps.runtime.bundle.engine_config ?? deps.runtime.company.engine_config,
+    );
+    this.paceStep = clampPaceStep(deps.paceStep ?? this.pace.default_step);
+    this.dwell = new CardDwell({
+      clock: this.clock,
+      minCardMs: () => minCardMs(this.paceStep, this.pace),
+      emit: (card) => deps.send({ type: "card", card }),
+      onShown: (cardId, dwellMs) => this.patchTiming(cardId, { dwellMs }),
+      onDropped: (cardId) => this.patchTiming(cardId, { superseded: true }),
+    });
     const prompt = deps.runtime.bundle.prompts.suggest;
     if (!prompt) throw new Error("the suggest prompt is missing from the bundle");
     this.contextEnvelope =
@@ -363,14 +401,14 @@ export class LocalCall {
       prompt,
       playbook: deps.runtime.playbook,
       clock: this.clock,
-      onCard: (card) => deps.send({ type: "card", card }),
+      onCard: (card) => this.dwell.push(card),
       onEscalation: (e) => {
         this.escalations += 1;
         deps.send({ type: "escalation", question: e.question.slice(0, MAX_LINE_CHARS) });
         deps.onEscalation?.(e);
       },
       onTiming: (t) => {
-        if (t.turnKind !== "agent_policy_watch") this.timings.push(t);
+        if (t.turnKind !== "agent_policy_watch") this.timings.push(this.withPace(t));
       },
       crmBrief: deps.crmBrief,
       contextEnvelope: this.contextEnvelope,
@@ -398,6 +436,42 @@ export class LocalCall {
       vertical: deps.vertical,
     });
   }
+
+  // ---- D-159 / M-006: pace bar and Regenerate ----
+  /** The pace bar: the next customer turn closes with this step's waits and card dwell. */
+  setPace(step: number): void {
+    this.paceStep = clampPaceStep(step);
+    this.audio?.setPace(this.paceStep);
+  }
+
+  async regenerate(cardId: string): Promise<void> {
+    const outcome = this.ended ? "unknown" : await this.session.regenerate(cardId);
+    this.deps.send({ type: "regenerated", card_id: cardId, outcome });
+  }
+
+  private withPace(t: CardTimingRecord): CardTimingRecord {
+    const paced = t.turnId ? this.turnPace.get(t.turnId) : undefined;
+    const late = this.shownLate.get(t.cardId);
+    return {
+      ...t,
+      ...(paced ? { paceStep: paced.paceStep, paceWaitMs: paced.paceWaitMs } : {}),
+      ...late,
+    };
+  }
+
+  /** Dwell or "superseded" can be known before or after the card's timing record lands. */
+  private patchTiming(cardId: string, patch: Partial<CardTimingRecord>): void {
+    if (patch.dwellMs === 0) return;
+    this.shownLate.set(cardId, { ...this.shownLate.get(cardId), ...patch });
+    const at = this.timings.findIndex((t) => t.cardId === cardId);
+    if (at >= 0) this.timings[at] = { ...(this.timings[at] as CardTimingRecord), ...patch };
+  }
+
+  /** Per-card records of this call (R1 log), with pace step, chosen wait and dwell (D-159). */
+  get cardTimings(): readonly CardTimingRecord[] {
+    return this.timings;
+  }
+  // ---- end D-159 ----
 
   /** Latest finished background call state (C5). */
   get callState(): string {
@@ -433,7 +507,7 @@ export class LocalCall {
     start: number,
     end: number,
     t0: number,
-    opts?: { fromScenario?: boolean; echoRecorded?: boolean },
+    opts?: { fromScenario?: boolean; echoRecorded?: boolean; pace?: TurnPace },
   ): void {
     if (this.ended) return;
     const line = text.slice(0, MAX_LINE_CHARS);
@@ -456,6 +530,9 @@ export class LocalCall {
       { speaker, text: line, final: true, start_ms: start, end_ms: end },
       t0,
     );
+    if (speaker === "customer" && turnId) {
+      this.turnPace.set(turnId, opts?.pace ?? { paceStep: this.paceStep, paceWaitMs: 0 });
+    }
     if (speaker === "customer") this.deps.send({ type: "turn_end", at_ms: at, turn_id: turnId });
   }
 
@@ -489,12 +566,14 @@ export class LocalCall {
       routes: sttRoutes,
       tokens: this.deps.tokens,
       clock: this.clock,
-      onTurn: (e, t0) => this.turn("customer", e.text, e.start_ms, e.end_ms, t0),
+      onTurn: (e, t0, pace) => this.turn("customer", e.text, e.start_ms, e.end_ms, t0, { pace }),
       onPartial: (text) =>
         this.deps.send({ type: "partial", speaker: "customer", text: text.slice(0, 2000) }),
       onNotice: (message) => this.deps.send({ type: "notice", message: message.slice(0, 500) }),
       engineConfig:
         this.deps.runtime.bundle.engine_config ?? this.deps.runtime.company.engine_config,
+      pace: this.pace,
+      paceStep: this.paceStep,
       ...(this.deps.socketFactory ? { socketFactory: this.deps.socketFactory } : {}),
     });
     await this.audio.start();
@@ -560,8 +639,14 @@ export class LocalCall {
       this.clock.sleep(9000, drainTimer.signal),
     ]);
     drainTimer.abort();
+    this.dwell.flush();
+    this.dwell.close();
     this.session.close();
-    const firsts = this.timings.map((t) => t.firstDeltaMs).sort((a, b) => a - b);
+    // R1 (D-159): Regenerate cards and cards never shown (superseded while waiting) stay out.
+    const firsts = this.timings
+      .filter((t) => !t.regenerated && !t.superseded)
+      .map((t) => t.firstDeltaMs)
+      .sort((a, b) => a - b);
     const llm = this.timings.find((t) => t.provider && t.provider !== "fake");
     const summary: CallSummary = {
       call_id: this.callId,

@@ -19,6 +19,10 @@ export const DemoClientMessage = z.discriminatedUnion("type", [
   /** The customer speaks into this device's microphone: binary PCM16 mono frames follow (D-020). */
   z.strictObject({ type: z.literal("audio_start"), sample_rate: z.literal(16000) }),
   z.strictObject({ type: z.literal("audio_stop") }),
+  /** D-159: the pace bar, 1 (fast talker) to 5 (lots of pauses); 3 = today's timings. */
+  z.strictObject({ type: z.literal("pace"), step: z.int().min(1).max(5) }),
+  /** D-159: a different card for the same customer turn as AI card `card_id`. */
+  z.strictObject({ type: z.literal("regenerate"), card_id: z.uuid() }),
 ]);
 export type DemoClientMessage = z.infer<typeof DemoClientMessage>;
 
@@ -57,6 +61,13 @@ export const DemoServerMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("card"), card: CardMessage }),
   z.strictObject({ type: z.literal("escalation"), question: text }),
   z.strictObject({ type: z.literal("call_ended"), call_id: z.uuid() }),
+  /** D-159: a Regenerate finished: "done" (a new card came), "skip" (no different card),
+   * "busy" (one is already running) or "unknown" (not an AI card of this call). */
+  z.strictObject({
+    type: z.literal("regenerated"),
+    card_id: z.uuid(),
+    outcome: z.enum(["done", "skip", "busy", "unknown"]),
+  }),
   z.strictObject({ type: z.literal("error"), message: z.string().min(1) }),
 ]);
 export type DemoServerMessage = z.infer<typeof DemoServerMessage>;

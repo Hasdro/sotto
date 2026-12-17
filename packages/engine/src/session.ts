@@ -59,6 +59,8 @@ export const LATE_ANSWER_UNTIL_MS = 5000;
 export const ANSWER_HARD_LIMIT_MS = 8000;
 const CONTEXT_WINDOW_MS = 60_000;
 const RECENT_CARDS_WINDOW = 3;
+/** D-159: AI cards a Regenerate can still target. */
+const REGENERATE_MEMORY = 20;
 export const SUGGEST_VERDICT_KEYS = ["skip", "say", "tip", "warning", "no_safe_answer"] as const;
 /** A customer statement this close before a question is read with it ("My wife worries about the
  * noise. What would you tell her?"): the AI prompt and the manager escalation see the whole ask,
@@ -93,7 +95,21 @@ export type CardTimingRecord = {
   cacheReadInputTokens?: number | undefined;
   cacheCreationInputTokens?: number | undefined;
   cacheHitRatio?: number | undefined;
+  // D-159 (call pace): the card's turn, pace step and chosen wait, dwell, and regenerate marks.
+  turnId?: string | undefined;
+  /** A Regenerate card: logged, kept out of the R1 p95. */
+  regenerated?: boolean | undefined;
+  paceStep?: number | undefined;
+  /** The extra end-of-turn wait the agent chose; the R1 clock starts after it. */
+  paceWaitMs?: number | undefined;
+  /** How long the card waited behind the shown one before it reached the screen. */
+  dwellMs?: number | undefined;
+  /** Replaced by a newer waiting card before it was ever shown. */
+  superseded?: boolean | undefined;
 };
+
+/** D-159: what `CallSession.regenerate` did. */
+export type RegenerateOutcome = "done" | "skip" | "busy" | "unknown";
 
 type RecentCard = {
   presentation: CardPresentation;
@@ -192,6 +208,8 @@ class CardWriter {
   private readonly result: RouteResult | null;
   private readonly presentation: Presentation;
   private readonly topicId: string | undefined;
+  /** D-159: a Regenerate card (kept out of the R1 p95). */
+  regenerated = false;
 
   constructor(
     s: CallSession,
@@ -212,6 +230,12 @@ class CardWriter {
     this.presentation =
       presentation ?? (type === "holding" ? "holding" : type === "warning" ? "warning" : "say");
     this.topicId = topicId;
+  }
+
+  /** D-159: the finished card's text (main line only), for Regenerate's "already shown". */
+  private finalText = "";
+  get shownText(): string {
+    return splitWhy(this.finalText).main.trim().split(/\s+/).filter(Boolean).join(" ");
   }
 
   delta(text: string, done = false): void {
@@ -249,6 +273,7 @@ class CardWriter {
     this.closed = done;
     this.s.deps.onCard(card);
     if (done) {
+      this.finalText = this.chunks.join("").trim();
       const fullText = this.chunks.join("").trim();
       const { main } = splitWhy(fullText);
       const singleLine = main.trim().split(/\s+/).filter(Boolean).join(" ");
@@ -261,6 +286,8 @@ class CardWriter {
         turnKind: this.turn.kind,
         firstDeltaMs: Math.round(this.firstDelta ?? 0),
         totalMs: Math.round(Math.max(now - this.turn.t0, 0)),
+        turnId: this.turn.turnId,
+        ...(this.regenerated ? { regenerated: true } : {}),
         provider: this.result?.provider,
         model: this.result?.model,
         fallbackReason: this.result?.fallbackReason,
@@ -582,8 +609,97 @@ export class CallSession {
     const labels = this.deps.company.escalation_label;
     const baseLabel = labels[turn.language] ?? labels.en ?? null;
     const label = source !== "backup" && this.deps.localBadge ? this.deps.localBadge : baseLabel;
-    return new CardWriter(this, cardType, source, label, turn, result, presentation);
+    const writer = new CardWriter(this, cardType, source, label, turn, result, presentation);
+    this.rememberAiCard(writer, turn, cardType);
+    return writer;
   }
+
+  // ---- D-159 / M-006: Regenerate the current AI card (call pace stream) ----
+  private regenerating = false;
+  private readonly aiCards = new Map<string, { writer: CardWriter; turn: Turn; type: CardType }>();
+
+  private rememberAiCard(writer: CardWriter, turn: Turn, type: CardType): void {
+    this.aiCards.set(writer.cardId, { writer, turn, type });
+    if (this.aiCards.size > REGENERATE_MEMORY) {
+      const oldest = this.aiCards.keys().next().value;
+      if (oldest !== undefined) this.aiCards.delete(oldest);
+    }
+  }
+
+  /** True while a Regenerate runs (single-flight: the button stays disabled). */
+  get isRegenerating(): boolean {
+    return this.regenerating;
+  }
+
+  /**
+   * A different card for the same customer turn as AI card `cardId`: the suggest stage runs again
+   * through the router (quota governor included) with that card in `recent_cards` as already
+   * shown and `turn.regenerate` = "yes". Single-flight; no holding line, no escalation; the new
+   * card is marked `regenerated` and kept out of the R1 p95. Only customer turns ever reach here
+   * (R4): agent speech never creates an AI card.
+   */
+  async regenerate(cardId: string): Promise<RegenerateOutcome> {
+    if (this.regenerating) return "busy";
+    const known = this.aiCards.get(cardId);
+    if (!known?.writer.closed || !this.deps.company.ai_answers_allowed) return "unknown";
+    this.regenerating = true;
+    const shown = known.writer.shownText;
+    if (shown && !this.recentCards.some((c) => c.text === shown)) {
+      this.recordRecentCard("say", shown);
+    }
+    const turn: Turn = { ...known.turn, t0: this.clock.now(), sttFinalMs: 0, lookupMs: 0 };
+    const ctrl = new AbortController();
+    const limit = new AbortController();
+    this.aborts.add(ctrl);
+    void this.clock.sleep(this.answerHardLimitMs, limit.signal).then(() => ctrl.abort());
+    const result: RouteResult = {};
+    let writer: CardWriter | null = null;
+    const parser = new VerdictParser({
+      ...(this.deps.bannedPhrases ? { banned: this.deps.bannedPhrases } : {}),
+      allowedVerdicts: this.allowedVerdicts(),
+    });
+    const emit = (text: string) => {
+      if (writer === null) {
+        const type: CardType = parser.kind === "warning" ? "warning" : known.type;
+        writer = this.aiWriter(turn, type, result, presentationForKind(parser.kind));
+        writer.regenerated = true;
+      }
+      writer.delta(text);
+    };
+    try {
+      const request = this.request(turn, true);
+      let stopped = false;
+      for await (const chunk of this.deps.router.stream("suggest", request, {
+        t0: turn.t0,
+        result,
+        signal: ctrl.signal,
+      })) {
+        if (ctrl.signal.aborted) break;
+        const text = parser.feed(chunk);
+        if (parser.verdict === "no_answer" || parser.verdict === "skip") {
+          stopped = true;
+          break;
+        }
+        if (text) emit(text);
+      }
+      if (!stopped && !ctrl.signal.aborted) {
+        const tail = parser.finish();
+        if (tail) emit(tail);
+      }
+    } catch (err) {
+      console.warn("[engine] regenerate failed", err);
+    } finally {
+      limit.abort();
+      ctrl.abort();
+      this.aborts.delete(ctrl);
+      this.regenerating = false;
+    }
+    const w = writer as CardWriter | null;
+    if (w === null) return "skip";
+    if (!w.closed) w.delta("", true);
+    return "done";
+  }
+  // ---- end D-159 Regenerate ----
 
   private async aiTurn(turn: Turn, cardType: CardType, handle: PendingTurnHandle): Promise<void> {
     const result: RouteResult = {};
@@ -741,7 +857,7 @@ export class CallSession {
     return formatVertical(v);
   }
 
-  private request(turn: Turn): LLMRequest {
+  private request(turn: Turn, regenerate = false): LLMRequest {
     const company = this.deps.company;
     const usePlaybook = this.isSourceEnabled("playbook");
     const useDna = this.isSourceEnabled("company_dna");
@@ -802,6 +918,8 @@ export class CallSession {
       "transcript.last_60s": stripTurnMarker(this.context(turn.event.end_ms)),
       "turn.kind": turn.kind,
       "turn.text": stripTurnMarker(turn.promptText),
+      // D-159: "yes" when the agent asked for a different card for this turn (suggest v9).
+      "turn.regenerate": regenerate ? "yes" : "no",
       "card.language": LANGUAGE_NAME[turn.language] ?? turn.language,
     };
     const rendered = renderPrompt(this.deps.prompt.body, variables);

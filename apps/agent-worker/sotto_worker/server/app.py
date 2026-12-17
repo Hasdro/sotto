@@ -561,6 +561,12 @@ def create_app(
                 elif msg.type == "end" and call is not None:
                     await call.end()
                     call = None
+                elif msg.type == "regenerate":
+                    # D-159: Regenerate runs in the client engine (D-022); this demo server has
+                    # none, so the button is released at once. The pace bar is a no-op here.
+                    await send(
+                        {"type": "regenerated", "card_id": msg.card_id, "outcome": "unknown"}
+                    )
         except WebSocketDisconnect:
             pass
         finally:
