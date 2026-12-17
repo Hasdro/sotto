@@ -20,6 +20,7 @@ top FAQs from the playbook index, streamed cards.
 - Cards stream word by word; the first word counts as "shown".
 - If no suggestion is ready by 1500 ms, the card shows the holding line (R2), never nothing.
 - Exception (D-096): a user who opts in to a slow local model after its benchmark warning still receives the holding line at 1500 ms, replaced when the local card completes with a `"local model – slower"` badge; those calls are measured but excluded from the p95 alarm.
+- Exception (D-159): when the agent slows the in-call pace bar, the extra end-of-turn wait they chose is logged as `pace_wait_ms` and the 1500 ms clock starts after it; regenerated cards are measured but excluded from the p95.
 
 ## R2 — Never leave the agent empty-handed
 

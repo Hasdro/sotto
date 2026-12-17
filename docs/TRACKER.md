@@ -296,6 +296,10 @@ Wave 4
 - [x] T-R4-A3-02 Voice coach adapters (`DeepgramTTSAdapter`, `coach_stt`/`coach_llm`/`coach_tts`), monthly USD cap with 80%/100% alerts, owner console (`cloud/owner/coach.*`), admin screen (`admin/coach.tsx`, D-120/D-121)
 - [x] T-R4-A3-03 Post-call voice review (`VoiceReviewModal.tsx::startReview`, `VoiceReviewEngine` → `add_feedback`), review queue (`ReviewQueueCard.tsx`), and 08:00 morning brief job (`morning_brief.py`, D-123)
 
+### Verticals + call pace (17 Dec 2026, M-005/M-006, D-158/D-159)
+- [ ] V-1 Selling verticals (company list, call picker, `{{call.vertical}}`, Zylker seed: Zoho, Gallabox, Claude Lab) — `phase9/verticals`, prompt `docs/prompts/phase9-verticals.md`
+- [ ] V-2 In-call pace bar + Regenerate card (R1 clock after chosen wait) — `phase9/call-pace`, prompt `docs/prompts/phase9-call-pace.md`; merges after V-1
+
 ## Waiting on owner
 
 Things only the owner can do, so the agent never waits silently.

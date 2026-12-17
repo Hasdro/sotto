@@ -6,6 +6,9 @@ Format: `- [ ] <id> · <type: feature|bug|change> · <date> · <priority: now|ne
 
 ## Open
 - [ ] M-004 · change · 2026-11-25 · now — The little smily character's smile is a bit small; make it a bit bigger, but not too big. (Mascot in packages/ui/src/components/Mascot.tsx, Smile component.) Acceptance: the mascot's smile is visibly slightly larger in all states, not oversized; existing mascot tests still pass.
+- [ ] M-005 · feature · 2026-12-17 · now — Selling verticals: each company keeps verticals (metadata + prompt); the agent picks one from a dropdown and it is passed as call context; admins/managers add them from the UI. Zylker gets Zoho, Gallabox, Claude Lab with researched prompts; new companies get none. Built by the Mac session (D-158, `docs/prompts/phase9-verticals.md`). Acceptance: see the prompt file.
+- [ ] M-006 · feature · 2026-12-17 · now — In-call pace bar so the agent can slow card timing for pausy callers, plus a Regenerate button on the card. Built by the Mac session (D-159, `docs/prompts/phase9-call-pace.md`). Acceptance: see the prompt file.
+
 
 ## Done
 - [x] M-002 · change · 2026-11-18 · now — Move Zoho AGN fields, SMTP, Gallabox + delivery webhook, and model configuration out of the client app into the vendor panel per organisation; client shows Gallabox status only and templates become a multi-select; Admin › People add-new-user on top; email formats become usable rich-text fields; vendor company profile opens in a new tab. Acceptance: one push, Mac gate green, owner console company page verified in a new tab. Done in commit `f91e5ed8` (round 2, 18 Nov 2026), merged to main at `27f5710`, deployed to us3; Mac gate R-001..R-007 green.
