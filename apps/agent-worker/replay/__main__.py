@@ -13,6 +13,7 @@ import asyncio
 import os
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ from replay.live import (
 )
 from replay.synthetic import LatencyProfile, format_report, replay_local_stub, replay_synthetic
 from sotto_worker.adapters.factory import has_credentials, key_env
+from sotto_worker.company import DEFAULT_PACE, DEFAULT_TIMING_MS
 from sotto_worker.router import RoutingConfig
 from sotto_worker.runtime import DEMO, SEED
 from sotto_worker.scenarios import load_all
@@ -50,6 +52,23 @@ def seed_vertical(name: str) -> dict[str, Any] | None:
     return None
 
 
+def pace_profile(seed: int, step: int) -> LatencyProfile:
+    """D-159: the seeded pace table at `step`. The R1 clock starts after the extra wait the step
+    chose (`pace_wait_ms`), so a slower step leaves step 3's end-of-turn inside R1 unchanged; a
+    faster step shortens it."""
+    base = LatencyProfile(seed=seed)
+    row = DEFAULT_PACE["steps"][step - 1]
+    complete = DEFAULT_TIMING_MS["complete_silence_ms"]
+    delta = round(complete * float(row["multiplier"])) - complete
+    return replace(
+        base,
+        pace_step=step,
+        pace_wait_ms=max(0, delta),
+        final_after_t0_ms=base.final_after_t0_ms + min(0, delta),
+        min_card_ms=int(row["min_card_ms"]),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pnpm replay")
     parser.add_argument(
@@ -57,6 +76,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--calls-dir", type=Path, default=DEFAULT_CALLS_DIR)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--pace",
+        type=int,
+        choices=range(1, 6),
+        default=3,
+        help="D-159 pace bar step (1 fast talker … 5 lots of pauses; 3 = today's timings)",
+    )
     parser.add_argument(
         "--live", action="store_true", help="real models from .env keys (P2.3 / Slice 8 bake-off)"
     )
@@ -97,14 +123,12 @@ def main(argv: list[str] | None = None) -> int:
     if vertical is not None:
         print(f"replay: selling vertical {vertical['name']!r} in every suggest prompt (D-158)\n")
     calls = load_all(DEMO / "calls")
-    profile = LatencyProfile(seed=args.seed)
+    profile = pace_profile(args.seed, args.pace)
     report = asyncio.run(replay_synthetic(calls, profile, vertical=vertical))
     print(format_report(report, profile))
     # R2 drill: every provider down. Each turn that needs a card must still show one by 1500 ms.
     outage = asyncio.run(
-        replay_synthetic(
-            calls, LatencyProfile(seed=args.seed, providers_down=True), vertical=vertical
-        )
+        replay_synthetic(calls, replace(profile, providers_down=True), vertical=vertical)
     )
     outage_ok = outage.summary.p95_ms <= 1500 and not outage.unmet_expectations
     holding = sum(1 for r in outage.records if r.source == "holding")

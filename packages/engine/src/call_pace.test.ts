@@ -284,6 +284,25 @@ describe("card dwell", () => {
     dwell.close();
   });
 
+  it("a late card of the shown turn never drops a newer turn's waiting card", async () => {
+    fakeTime();
+    const shown: string[] = [];
+    const dwell = new CardDwell({
+      clock: realClock,
+      minCardMs: () => 4000,
+      emit: (c) => shown.push(c.card_id),
+    });
+    dwell.push(card("h", "t1", { type: "holding", source: "holding", presentation: "holding" }));
+    await pass(1000);
+    dwell.push(card("next", "t2"));
+    await pass(500);
+    dwell.push(card("answer", "t1")); // the late answer replaces the holding line at once
+    expect(shown).toEqual(["h", "answer"]);
+    await pass(2500); // 4000 ms after the holding line: the turn's dwell clock was kept
+    expect(shown).toEqual(["h", "answer", "next"]);
+    dwell.close();
+  });
+
   it("the holding line and cards of the shown turn never wait; a zero dwell is today", async () => {
     fakeTime();
     const shown: string[] = [];

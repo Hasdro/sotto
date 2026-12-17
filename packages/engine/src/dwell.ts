@@ -45,12 +45,15 @@ export class CardDwell {
     const now = this.deps.clock.now();
     const min = this.deps.minCardMs();
     const shown = this.shown;
-    const free =
-      min <= 0 ||
-      shown === null ||
-      card.type === "holding" ||
-      (card.turn_id != null && card.turn_id === shown.turnId) ||
-      now - shown.at >= min;
+    // A newer card of the shown turn (a late answer replacing the holding line, a Regenerate)
+    // replaces it at once, keeps the turn's dwell clock and never drops a newer waiting turn.
+    if (shown !== null && card.turn_id != null && card.turn_id === shown.turnId) {
+      this.shown = { cardId: card.card_id, turnId: shown.turnId, at: shown.at };
+      this.deps.emit(card);
+      this.deps.onShown?.(card.card_id, 0);
+      return;
+    }
+    const free = min <= 0 || shown === null || card.type === "holding" || now - shown.at >= min;
     this.dropWaiting();
     if (free) {
       this.show(card.card_id, card.turn_id ?? null, now, [card], 0);

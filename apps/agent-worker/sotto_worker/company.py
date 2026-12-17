@@ -64,6 +64,30 @@ DEFAULT_TIMING_MS: dict[str, int] = {
     "late_answer_until_ms": 5000,
 }
 
+# D-159: the in-call pace bar. Five steps from "fast talker" to "lots of pauses"; each scales the
+# three end-of-turn waits above and sets how long a card stays before a newer one replaces it.
+# Step 3 is today's timings exactly (multiplier 1, no dwell), so the R1 replay does not move.
+# The client engine keeps a fallback copy (packages/engine/src/pace.ts); a test keeps both equal.
+DEFAULT_PACE: dict[str, Any] = {
+    "default_step": 3,
+    "steps": [
+        {"multiplier": 0.8, "min_card_ms": 0},
+        {"multiplier": 0.9, "min_card_ms": 0},
+        {"multiplier": 1.0, "min_card_ms": 0},
+        {"multiplier": 2.0, "min_card_ms": 6000},
+        {"multiplier": 3.4, "min_card_ms": 9000},
+    ],
+}
+
+
+def default_pace() -> dict[str, Any]:
+    """A fresh copy of the pace table (D-159)."""
+    return {
+        "default_step": DEFAULT_PACE["default_step"],
+        "steps": [dict(s) for s in DEFAULT_PACE["steps"]],
+    }
+
+
 PROMPT_MODES = ("inherit", "addendum", "replace")
 STAGE_PARAM_KEYS = ("temperature", "max_tokens", "reasoning_effort", "first_token_ms")
 
@@ -140,6 +164,7 @@ def default_engine_config() -> dict[str, Any]:
         "timing": dict(DEFAULT_TIMING_MS),
         "stage_params": {},
         "prompt_mode": {},
+        "pace": default_pace(),
     }
 
 

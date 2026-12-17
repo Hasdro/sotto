@@ -59,6 +59,7 @@ _SESSION_LIVE_VARIABLES = frozenset(
         "transcript.last_60s",
         "turn.kind",
         "turn.text",
+        "turn.regenerate",
         "card.language",
     }
 )
@@ -95,6 +96,7 @@ MOCK_VARIABLES: dict[str, str] = {
         "Customer: Do you integrate with Zoho CRM?\nAgent: Yes, two-way sync is built in."
     ),
     "turn.text": "How long does onboarding take for a 20-seat team?",
+    "turn.regenerate": "no",
     "company.context": "Enterprise B2B SaaS platform with two-week onboarding.",
     # Existing seed prompt variables across all stages
     "company.name": "Sample Co",

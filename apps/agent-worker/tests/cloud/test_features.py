@@ -63,6 +63,7 @@ def test_every_existing_capability_and_every_planned_one_is_in_the_catalog() -> 
     round4_voice_coach = {"prep_coach", "voice_coach", "morning_brief"}
     round9_intelligence = {"company_intelligence"}
     verticals = {"call_verticals"}  # D-158, on by default
+    round9_call_pace = {"call_pace"}  # D-159, M-006
     assert set(features.CATALOG) == (
         existing
         | learning
@@ -75,6 +76,7 @@ def test_every_existing_capability_and_every_planned_one_is_in_the_catalog() -> 
         | round4_voice_coach
         | round9_intelligence
         | verticals
+        | round9_call_pace
         | {"zoho"}
     )
     assert evaluate("call_verticals", "agent", NONE).state == "available"

@@ -16,6 +16,12 @@
       "description": "Live agent vs customer talk ratio."
     },
     {
+      "id": "call_pace",
+      "name": "Call pace & regenerate",
+      "group": "Live call",
+      "description": "In-call pace bar (wait longer for pausy customers) and a Regenerate card button."
+    },
+    {
       "id": "card_style_v2",
       "name": "Card tone",
       "group": "Live call",

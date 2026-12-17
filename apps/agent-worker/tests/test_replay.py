@@ -811,3 +811,59 @@ def test_cost_estimate_warns_and_returns_none_when_aux_stage_unpriced_and_skips_
         )
     assert res_unset is None
     assert "suggest route unset" in caplog.text
+
+
+# --- D-159 pace bar ---------------------------------------------------------------------------
+
+
+def test_pace_profiles_keep_step_3_as_today_and_the_chosen_wait_outside_r1() -> None:
+    from replay.__main__ import pace_profile
+
+    today = LatencyProfile(seed=42)
+    step3 = pace_profile(42, 3)
+    assert (step3.final_after_t0_ms, step3.pace_wait_ms, step3.min_card_ms) == (
+        today.final_after_t0_ms,
+        0,
+        0,
+    )
+    fast, slow = pace_profile(42, 1), pace_profile(42, 5)
+    assert (fast.pace_wait_ms, fast.final_after_t0_ms) == (0, today.final_after_t0_ms - 70)
+    assert (slow.pace_wait_ms, slow.final_after_t0_ms) == (840, today.final_after_t0_ms)
+    assert slow.min_card_ms == 9000
+
+
+def test_dwell_simulation_matches_the_client_engine_rules() -> None:
+    from replay.synthetic import simulate_dwell
+
+    assert simulate_dwell([(0, "a", "answer"), (100, "b", "answer")], 0) == ([], 0)
+    # b waits behind a; c replaces b while waiting; the holding line and a's own turn never wait.
+    events = [
+        (0, "a", "answer"),
+        (1000, "b", "answer"),
+        (2000, "c", "answer"),
+        (2500, "a", "answer"),
+        (5000, "d", "holding"),
+    ]
+    waits, dropped = simulate_dwell(events, 4000)
+    assert dropped == 1
+    assert waits == [2000]  # c shown at 4000, 2000 ms after it arrived
+
+
+async def test_slow_pace_replay_still_meets_r1_and_reports_pace() -> None:
+    from replay.__main__ import pace_profile
+    from replay.synthetic import format_report
+
+    profile = pace_profile(7, 5)
+    report = await replay_synthetic(load_all(DEMO / "calls"), profile)
+    assert report.summary.p95_ms <= 1500
+    assert report.agent_triggered == 0
+    assert "Pace step 5: pace_wait_ms 840 (outside R1, D-159)" in format_report(report, profile)
+
+
+def test_engine_config_defaults_carry_the_pace_table() -> None:
+    from sotto_worker.company import DEFAULT_PACE, default_engine_config
+
+    pace = default_engine_config()["pace"]
+    assert pace == DEFAULT_PACE
+    assert pace is not DEFAULT_PACE
+    assert pace["steps"][pace["default_step"] - 1] == {"multiplier": 1.0, "min_card_ms": 0}
