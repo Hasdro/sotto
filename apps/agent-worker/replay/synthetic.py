@@ -9,6 +9,7 @@ mistakes it for the golden-call gate (R1 acceptance).
 
 from __future__ import annotations
 
+import asyncio
 import random
 import uuid
 from collections import deque
@@ -59,7 +60,8 @@ class LatencyProfile:
     pace_step: int = 3
     pace_wait_ms: int = 0
     min_card_ms: int = 0
-    # D-165: agent "Got it" delay before releasing a held card (0 = immediate tick after card).
+    # D-165: the simulated agent ticks "Got it" this long after each card shows (0 = right after
+    # it shows, which keeps the card count comparable with a replay without hold).
     got_it_delay_ms: int = 0
     card_release: str = "got_it"
 
@@ -166,8 +168,10 @@ class ReplayReport:
     # newer waiting card replaced before they were shown.
     dwell_waits: list[int] = field(default_factory=list)
     dwell_superseded: int = 0
-    # D-165: hold wait durations (ms) recorded when queued customer turns release on "Got it".
+    # D-165: hold wait durations (ms) recorded when queued customer turns release on "Got it",
+    # and how many held cards the simulated agent released.
     hold_waits: list[int] = field(default_factory=list)
+    hold_releases: int = 0
     cards: int = 0
     agent_triggered: int = 0
     unmet_expectations: list[str] = field(default_factory=list)
@@ -607,6 +611,10 @@ async def replay_synthetic(
         escalations: list[Escalation] = []
         call_state_updates = 0
         hold_release_at: list[int | None] = [None]
+        held_id: list[str | None] = [None]
+        releases: list[int] = [0]
+        session_ref: list[CallSession] = []
+        ticks: set[asyncio.Task[bool]] = set()
 
         shown_at: list[tuple[int, str | None, str]] = []
 
@@ -639,17 +647,31 @@ async def replay_synthetic(
             call_state_updates += 1
 
         async def on_hold_state(
-            _card_id: str,
+            card_id: str,
             held: bool,
             _customer_said_more: bool,
             release_slot: list[int | None] = hold_release_at,
+            held_now: list[str | None] = held_id,
+            released: list[int] = releases,
+            owner: list[CallSession] = session_ref,
+            pending_ticks: set[asyncio.Task[bool]] = ticks,
             clk: FakeClock = clock,
         ) -> None:
-            if held:
-                if release_slot[0] is None and profile.got_it_delay_ms > 0:
-                    release_slot[0] = clk.now_ms() + profile.got_it_delay_ms
-            else:
+            if not held:
                 release_slot[0] = None
+                held_now[0] = None
+                released[0] += 1
+                return
+            if held_now[0] == card_id:
+                return  # same card ("customer said more"): the agent's tick time stays
+            held_now[0] = card_id
+            if profile.got_it_delay_ms > 0:
+                release_slot[0] = clk.now_ms() + profile.got_it_delay_ms
+                return
+            # The agent ticks right after the card shows, at the same instant on the fake clock.
+            tick = asyncio.create_task(owner[0].got_it(card_id))
+            pending_ticks.add(tick)
+            tick.add_done_callback(pending_ticks.discard)
 
         session = CallSession(
             call_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"sotto-replay:{scenario.id}")),
@@ -668,6 +690,7 @@ async def replay_synthetic(
             card_hold_enabled=True,
             on_hold_state=on_hold_state,
         )
+        session_ref.append(session)
         if not holding_line:
             session.holding_at_ms = 10**9  # model path only
 
@@ -788,8 +811,6 @@ async def replay_synthetic(
                 llm_turn_records.extend(
                     r for r in scenario_records[before_recs:] if r.source in ("ai", "backup")
                 )
-                if session.is_card_held:
-                    await session.got_it()
 
             if pending_check is not None:
                 await clock.advance(6000)
@@ -810,9 +831,9 @@ async def replay_synthetic(
                     providers_down=profile.providers_down,
                 )
                 pending_check = None
-                if session.is_card_held:
-                    await session.got_it()
 
+        if ticks:
+            await asyncio.gather(*ticks)
         await session.close()
         for stage, model in (
             ("suggest", primary),
@@ -827,6 +848,7 @@ async def replay_synthetic(
         report.call_ms += t
         report.escalations += len(escalations)
         report.hold_waits.extend(r.hold_wait_ms for r in scenario_records if r.hold_wait_ms > 0)
+        report.hold_releases += releases[0]
         waits, superseded = simulate_dwell(shown_at, profile.min_card_ms)
         report.dwell_waits += waits
         report.dwell_superseded += superseded
@@ -1086,12 +1108,15 @@ def format_hold(report: ReplayReport, profile: LatencyProfile) -> str:
     if report.hold_waits:
         waits = (
             f"{len(report.hold_waits)} queued turn(s) waited "
-            f"(p50 {percentile(report.hold_waits, 50)} / "
-            f"p95 {percentile(report.hold_waits, 95)} ms)"
+            f"(hold_wait_ms p50 {percentile(report.hold_waits, 50)} / "
+            f"p95 {percentile(report.hold_waits, 95)} ms, outside R1)"
         )
     else:
         waits = "0 turns queued"
-    return f"Card hold ({profile.card_release}, delay {profile.got_it_delay_ms} ms): {waits}"
+    return (
+        f"Card hold ({profile.card_release}, delay {profile.got_it_delay_ms} ms): "
+        f"{report.hold_releases} card(s) released by Got it, {waits}"
+    )
 
 
 def format_pace(report: ReplayReport, profile: LatencyProfile) -> str:

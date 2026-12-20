@@ -881,7 +881,11 @@ async def test_immediate_tick_hold_replay_keeps_card_count_and_r1_latency() -> N
     assert report.cards >= 10
     assert report.summary.p95_ms <= 1500
     assert report.hold_waits == []
-    assert "Card hold (got_it, delay 0 ms): 0 turns queued" in format_report(report, profile)
+    # Every customer-speech card was held, and the simulated agent ticked each one as it showed.
+    assert report.hold_releases == report.cards
+    assert (
+        f"Card hold (got_it, delay 0 ms): {report.cards} card(s) released by Got it, 0 turns queued"
+    ) in format_report(report, profile)
 
 
 async def test_ten_second_agent_wait_replay_queues_turns_and_meets_r1_from_release() -> None:

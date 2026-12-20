@@ -29,7 +29,9 @@ from replay.live import (
     run_bakeoff,
 )
 from replay.synthetic import (
+    R1_P95_MS,
     LatencyProfile,
+    format_hold,
     format_report,
     replay_hold_wait_drill,
     replay_local_stub,
@@ -154,7 +156,23 @@ def main(argv: list[str] | None = None) -> int:
         f"queued combined={hold_drill.queued_combined}: "
         f"{'PASS' if hold_drill.passed else 'FAIL'}"
     )
-    return 0 if report.passed and outage_ok and local_stub.passed and hold_drill.passed else 1
+    # D-165: the same calls with an agent who waits 10 s before every "Got it". Customer turns
+    # said meanwhile are queued and answered on release; R1 is measured from the release.
+    waited_profile = replace(profile, got_it_delay_ms=10_000)
+    waited = asyncio.run(replay_synthetic(calls, waited_profile, vertical=vertical))
+    waited_ok = (
+        waited.summary.p95_ms <= R1_P95_MS
+        and waited.agent_triggered == 0
+        and bool(waited.hold_waits)
+    )
+    print(
+        f"\nD-165 agent waits 10 s before each Got it: {waited.cards} cards, p50 "
+        f"{waited.summary.p50_ms} / p95 {waited.summary.p95_ms} ms from release, "
+        f"R4 agent-triggered {waited.agent_triggered}; {format_hold(waited, waited_profile)}: "
+        f"{'PASS' if waited_ok else 'FAIL'}"
+    )
+    gates = (report.passed, outage_ok, local_stub.passed, hold_drill.passed, waited_ok)
+    return 0 if all(gates) else 1
 
 
 async def run_live(
