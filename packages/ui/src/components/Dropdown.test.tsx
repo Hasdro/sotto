@@ -278,10 +278,55 @@ describe("Dropdown on a wide window (UX2-13)", () => {
     expect(textB).toBeOnTheScreen();
     expect(textA.props.numberOfLines).toBeUndefined();
     expect(textB.props.numberOfLines).toBeUndefined();
+    // A described option is named by its content, so the name holds all its text (WCAG 2.5.3).
+    expect(roomOpt.props.accessibilityLabel).toBeUndefined();
+    expect(roomOpt).toHaveTextContent(`Speakerphone in the room${descB}`);
 
     // Popover widens to accommodate descriptions cleanly.
     const popStyle = StyleSheet.flatten(screen.getByTestId("d-pop-popover").props.style);
     expect(popStyle.minWidth).toBeGreaterThanOrEqual(340);
+  });
+
+  it("names the trigger by its visible text and the list by accessibilityLabel (WCAG 2.5.3)", async () => {
+    const { rerender } = await render(
+      <Dropdown
+        variant="chip"
+        prefix="Listening to"
+        accessibilityLabel="Change what the app listens to"
+        options={[
+          { value: "mic", label: "Microphone" },
+          { value: "computer", label: "This computer's sound" },
+        ]}
+        value="mic"
+        onChange={jest.fn()}
+        width={1280}
+        testID="s"
+      />,
+    );
+    expect(screen.getByTestId("s-trigger")).toHaveProp(
+      "accessibilityLabel",
+      "Listening to: Microphone",
+    );
+    expect(screen.getByTestId("s-trigger")).toHaveProp(
+      "accessibilityHint",
+      "Change what the app listens to",
+    );
+    await fireEvent.press(screen.getByTestId("s-trigger"));
+    expect(screen.getByTestId("s-pop-popover")).toHaveProp(
+      "accessibilityLabel",
+      "Change what the app listens to",
+    );
+    await rerender(
+      <Dropdown
+        accessibilityLabel="Vertical"
+        options={[{ value: "zoho", label: "Zoho" }]}
+        value="zoho"
+        onChange={jest.fn()}
+        width={1280}
+        testID="f"
+      />,
+    );
+    expect(screen.getByTestId("f-trigger")).toHaveProp("accessibilityLabel", "Vertical: Zoho");
   });
 
   it("exposes a visible focus ring on the trigger on focus and clears on blur", async () => {

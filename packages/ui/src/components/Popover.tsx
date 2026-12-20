@@ -253,8 +253,6 @@ export function Popover({
         minWidth: place?.minWidth ?? width ?? minWidth,
         maxWidth: place?.maxWidth ?? width ?? maxWidth,
         maxHeight: place?.maxHeight ?? MAX_HEIGHT,
-        // Hidden until placed, so it never flashes at the corner of the page.
-        ...(place ? {} : { visibility: "hidden" }),
       } as unknown as ViewStyle)
     : null;
 

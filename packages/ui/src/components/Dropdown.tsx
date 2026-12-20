@@ -168,15 +168,20 @@ export function Dropdown<V extends string>({
 
   const chip = variant === "chip";
   const label = chosen ? chosen.label : (placeholder ?? accessibilityLabel);
-  // A filter chip shows "Date: All time"; when its label is just the prefix, the name must
-  // carry that visible text (axe label-content-name-mismatch, WCAG 2.5.3).
   const triggerText = prefix ? `${prefix}: ${label}` : label;
+  // WCAG 2.5.3 (axe label-content-name-mismatch): the trigger's name holds its visible text, e.g.
+  // "Listening to: Microphone"; `accessibilityLabel` still names the list or sheet it opens.
+  const triggerName = prefix
+    ? triggerText
+    : accessibilityLabel.toLowerCase().includes(label.toLowerCase())
+      ? accessibilityLabel
+      : `${accessibilityLabel}: ${label}`;
   const trigger = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={
-        prefix && prefix === accessibilityLabel ? triggerText : accessibilityLabel
-      }
+      accessibilityLabel={triggerName}
+      // What pressing it does ("Change what Sales Shield listens to") is still spoken, after the name.
+      {...(triggerName === accessibilityLabel ? {} : { accessibilityHint: accessibilityLabel })}
       accessibilityState={{ disabled, expanded: open }}
       aria-disabled={disabled}
       aria-expanded={open}
@@ -230,7 +235,9 @@ export function Dropdown<V extends string>({
         aria-selected={wide ? selected : undefined}
         aria-checked={wide ? undefined : selected}
         {...webOptionProps}
-        accessibilityLabel={o.label}
+        // With a description the name comes from the content (label, then description), so it
+        // always holds all the visible text (WCAG 2.5.3, axe label-content-name-mismatch).
+        {...(o.description ? {} : { accessibilityLabel: o.label })}
         onPress={() => pick(o.value)}
         testID={id(o.value)}
         style={(state) => [

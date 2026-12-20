@@ -1,5 +1,6 @@
 import {
   Button,
+  buttonInset,
   Collapsible,
   Dropdown,
   Mascot,
@@ -69,7 +70,8 @@ export function startPlan(
  * the source (exact, R4: the customer is the call's sound, the agent the microphone, never one
  * mixed track); otherwise the microphone. "Who is this call with?" (including prior-calls match)
  * stays collapsed in one Collapsible, and Practice call / Test audio / Context sit in a compact
- * ghost row below. Auto pick-up still starts by itself. Every string comes from i18n.
+ * ghost row below, their text on the card's content edge (D-164). Auto pick-up still starts by
+ * itself. Every string comes from i18n.
  *
  * Practice (D-073, owner Q15): a quiet link to the neutral practice call, never typed lines.
  */
@@ -138,8 +140,19 @@ export function ListenStart({
     <Button variant="ghost" label={label} onPress={onPress} testID={testID} />
   );
   const computerLabel = name ?? t("start.source.computer");
+  const who = zoho.state !== "no_permission";
+  const tools = Boolean(onPractice || onCheck || onOpenContext);
   return (
-    <Panel style={[styles.panel, wide ? null : styles.panelNarrow]} testID="listen-start">
+    <Panel
+      style={[
+        styles.panel,
+        wide ? null : styles.panelNarrow,
+        // The last rows are 44 pt controls with air of their own: a smaller bottom padding keeps
+        // the space under them equal to the space above the title.
+        who || tools ? (wide ? styles.footWide : styles.footNarrow) : null,
+      ]}
+      testID="listen-start"
+    >
       <View style={styles.head}>
         <Mascot state={plan.detected || watching ? "listening" : "idle"} size={48} />
         <View style={styles.headText}>
@@ -203,30 +216,36 @@ export function ListenStart({
         {/* D-158: what this call sells; hidden when the company has no verticals. */}
         <VerticalPicker />
       </View>
-      {/* UX2-04 & D-154: who the call is with (R10) + prior-calls match tucked inside one Collapsible. */}
-      {zoho.state === "no_permission" ? null : (
-        <Collapsible
-          title={t("context.chat.who")}
-          {...(linkedName ? { summary: linkedName } : {})}
-          testID="start-who"
-        >
-          <View style={styles.whoBody}>
-            <ZohoPart lookup={lookup} perform={perform} />
-            <ToggleRow
-              testID="prior-calls-toggle"
-              label={t("start.prior")}
-              description={priorDesc}
-              value={quick.priorCalls}
-              onValueChange={setPriorCallsEnabled}
-            />
-          </View>
-        </Collapsible>
-      )}
-      {onPractice || onCheck || onOpenContext ? (
-        <View testID="start-tools" style={styles.tools}>
-          {onPractice ? tool(tc("call.practiceTitle"), onPractice, "practice-open") : null}
-          {onCheck ? tool(tc("check.open"), onCheck, "check-audio-open") : null}
-          {onOpenContext ? tool(tc("call.rail.label"), onOpenContext, "idle-context-open") : null}
+      {who || tools ? (
+        <View style={styles.foot}>
+          {/* UX2-04 & D-154: who the call is with (R10) + prior-calls match in one Collapsible. */}
+          {who ? (
+            <Collapsible
+              title={t("context.chat.who")}
+              {...(linkedName ? { summary: linkedName } : {})}
+              testID="start-who"
+            >
+              <View style={styles.whoBody}>
+                <ZohoPart lookup={lookup} perform={perform} />
+                <ToggleRow
+                  testID="prior-calls-toggle"
+                  label={t("start.prior")}
+                  description={priorDesc}
+                  value={quick.priorCalls}
+                  onValueChange={setPriorCallsEnabled}
+                />
+              </View>
+            </Collapsible>
+          ) : null}
+          {tools ? (
+            <View testID="start-tools" style={styles.tools}>
+              {onPractice ? tool(tc("call.practiceTitle"), onPractice, "practice-open") : null}
+              {onCheck ? tool(tc("check.open"), onCheck, "check-audio-open") : null}
+              {onOpenContext
+                ? tool(tc("call.rail.label"), onOpenContext, "idle-context-open")
+                : null}
+            </View>
+          ) : null}
         </View>
       ) : null}
     </Panel>
@@ -234,9 +253,14 @@ export function ListenStart({
 }
 
 const styles = StyleSheet.create({
-  // D-158: a dropdown popover (source, vertical) may extend past the card and over the next one.
+  // D-158/D-164: on web the dropdown lists are portalled above the page; on a native tablet they
+  // still draw in the flow, so the card lets them extend past its edge and over the next card.
   panel: { gap: space.lg, padding: space.xl, overflow: "visible", zIndex: 1 },
   panelNarrow: { padding: space.lg },
+  footWide: { paddingBottom: space.md },
+  footNarrow: { paddingBottom: space.sm },
+  // "Who is this call with?" and the quick links share one block: both rows carry 44 pt of air.
+  foot: { gap: space.xs },
   head: { flexDirection: "row", alignItems: "center", gap: space.lg, flexWrap: "wrap" },
   headText: { flex: 1, gap: space.xs, minWidth: 220 },
   watch: {
@@ -251,7 +275,14 @@ const styles = StyleSheet.create({
   liveDot: { width: 8, height: 8, borderRadius: 4 },
   actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.md },
   whoBody: { gap: space.md },
-  tools: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm },
+  // Ghost buttons pad their label; pulling the row back puts the first label on the content edge.
+  tools: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: space.xs,
+    marginStart: -buttonInset.md,
+  },
   actionsNarrow: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch" },
 });
 

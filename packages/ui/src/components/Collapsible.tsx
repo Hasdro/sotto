@@ -251,6 +251,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: space.sm,
     borderRadius: radius.lg,
+    // The chevron lines up with the content edge; the hover fill reaches into the gutter.
+    marginHorizontal: -space.xs,
     paddingHorizontal: space.xs,
   },
   plainText: {

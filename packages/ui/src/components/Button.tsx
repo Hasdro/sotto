@@ -141,6 +141,12 @@ export function Button({
   );
 }
 
+/**
+ * The inline padding of a Button by size. A row of ghost buttons that should line up with the
+ * text above it (a card's quick links) pulls itself back by this much (`marginStart`).
+ */
+export const buttonInset = { md: space.lg + 2, lg: space.xl } as const;
+
 /** react-native-web passes `hovered` to the style callback; native never does. */
 export function isHovered(state: object): boolean {
   return (state as { hovered?: boolean }).hovered === true;
@@ -150,7 +156,7 @@ const styles = StyleSheet.create({
   base: {
     minHeight: minTouchTarget,
     minWidth: minTouchTarget,
-    paddingHorizontal: space.lg + 2,
+    paddingHorizontal: buttonInset.md,
     borderRadius: radius.pill,
     borderWidth: 1,
     flexDirection: "row",
@@ -158,7 +164,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: space.sm,
   },
-  lg: { minHeight: size.controlLg, paddingHorizontal: space.xl },
+  lg: { minHeight: size.controlLg, paddingHorizontal: buttonInset.lg },
   hovered: { opacity: 0.92 },
   pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
   disabled: { opacity: 0.45 },
