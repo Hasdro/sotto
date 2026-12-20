@@ -304,7 +304,7 @@ Wave 4
 - [x] V-3 Deployed V-1 + V-2 to us3 from `e45e9f8` (17 Dec 2026; backup `/var/lib/sotto/cloud.db.pre-2026-12-17-verticals-pace`, integrity ok) and ran `add-verticals --company Zylker` (`3 verticals added, 0 updated`). `sotto-cloud` active, no journal errors, `200` on `/healthz`, `/owner`, app; live bundles carry the call pace and verticals screens. Earlier SSH refusal was an IP block on us3, cleared by the owner. Not released: desktop installers released as 0.8.1.
 
 ### AGN IT Services round (21 Dec 2026, version 0.9.0, D-160–D-168)
-- [ ] G-1 `content`: Claude Lab vertical + playbook from Mahsa's playbook (D-161), rename Zylker → "AGN IT Services" (D-162); `phase9/content`
+- [x] G-1 `content`: Claude Lab vertical + playbook from Mahsa's playbook (D-161), rename Zylker → "AGN IT Services" (D-162); `phase9/content` @ `da0b58e`: vertical text without prices/dates, 26 playbook entries (price, date, venue, seats, funnel), idempotent `add-verticals` (add/update, no deletes) + new `rename-company`; evidence `docs/evidence/phase9/agn-round/content/`. Source gaps: no payment link, street address or year; funnel numbers are estimates; one AED 199 vs AED 99 typo; two unfinished objection rows
 - [ ] G-2 `ui`: shared Collapsible in app + owner console (D-163), Call page "Listening to" popover and layout fixes (D-164); `phase9/ui`
 - [ ] G-3 `cards`: "Got it" card hold + `card_release` company setting (D-165), plain short card language + new holding lines (D-166); `phase9/cards`; replay p95 ≤ 1500 ms gate
 - [ ] G-4 `release`: merge G-1–G-3, CI green, 0.9.0 DMG + Windows, deploy us3 + data steps, GitHub Release, install on the Mac; `release/0.9.0`

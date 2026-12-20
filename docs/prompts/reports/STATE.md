@@ -5,7 +5,7 @@ Paths: worktrees `/Users/hasan/Documents/GitHub/sotto-wt/<stream>`, logs `/Users
 
 | Stream | Status | Branch | agy conversation | Model | Next action |
 |---|---|---|---|---|---|
-| content (A+D) | subagent (Claude Code, sonnet) since 01:20, from WIP `0d4474f` | `phase9/content` | agy 14609dc8-9bc1-4226-8e17-4c0dde9eb9e8 (stopped) | Claude Code subagent | wait for `reports/content.md` in the worktree |
+| content (A+D) | DONE 01:34 @ `da0b58e`, report committed | `phase9/content` | agy 14609dc8-9bc1-4226-8e17-4c0dde9eb9e8 (stopped) | Claude Code subagent | wait for `reports/content.md` in the worktree |
 | ui (B) | subagent (Claude Code, opus) since 01:20, from WIP `c8df7ce` | `phase9/ui` | agy f0a1dd26-2359-4c2a-8789-f1d422f04b6f (stopped) | Claude Code subagent | wait for `reports/ui.md` in the worktree |
 | cards (C) | subagent (Claude Code, opus) since 01:20, from WIP `7189919` | `phase9/cards` | agy 030d2953-a379-4d6b-8fd2-e4974d431378 (stopped) | Claude Code subagent | wait for `reports/cards.md`; replay p95 ≤ 1500 ms before merge |
 | release (E) | not started | `release/0.9.0` | – | gemini-4-neon-xhigh | start when content, ui and cards reports say done |
