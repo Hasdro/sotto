@@ -5,8 +5,9 @@ Paths: worktrees `/Users/hasan/Documents/GitHub/sotto-wt/<stream>`, logs `/Users
 
 | Stream | Status | Branch | agy conversation | Model | Next action |
 |---|---|---|---|---|---|
-| content (A+D) | Gemini quota stop 01:08, WIP `0d4474f`; resumed on Opus 01:10 | `phase9/content` | 14609dc8-9bc1-4226-8e17-4c0dde9eb9e8 | claude-opus-5-5-high | wait for `reports/content.md` |
-| ui (B) | Gemini quota stop 01:07, WIP `c8df7ce`; resumed on Opus 01:10 | `phase9/ui` | f0a1dd26-2359-4c2a-8789-f1d422f04b6f | claude-opus-5-5-high | wait for `reports/ui.md` |
-| cards (C) | Gemini quota stop 01:07, WIP `7189919`; resumed on Opus 01:10 | `phase9/cards` | 030d2953-a379-4d6b-8fd2-e4974d431378 | claude-opus-5-5-high | wait for `reports/cards.md`; replay p95 ≤ 1500 ms before merge |
+| content (A+D) | subagent (Claude Code, sonnet) since 01:20, from WIP `0d4474f` | `phase9/content` | agy 14609dc8-9bc1-4226-8e17-4c0dde9eb9e8 (stopped) | Claude Code subagent | wait for `reports/content.md` in the worktree |
+| ui (B) | subagent (Claude Code, opus) since 01:20, from WIP `c8df7ce` | `phase9/ui` | agy f0a1dd26-2359-4c2a-8789-f1d422f04b6f (stopped) | Claude Code subagent | wait for `reports/ui.md` in the worktree |
+| cards (C) | subagent (Claude Code, opus) since 01:20, from WIP `7189919` | `phase9/cards` | agy 030d2953-a379-4d6b-8fd2-e4974d431378 (stopped) | Claude Code subagent | wait for `reports/cards.md`; replay p95 ≤ 1500 ms before merge |
 | release (E) | not started | `release/0.9.0` | – | gemini-4-neon-xhigh | start when content, ui and cards reports say done |
 Gemini 5-hour quota is empty until 05:43 +04 (weekly 74% left). If Opus also runs out: continue from the last pushed commit of each branch.
+agy quotas (01:14): Gemini 5-hour empty until 05:43 +04, Claude 5-hour empty until 06:09 +04 (resuming big Gemini conversations on Opus burned it at once: do not resume across model families again). Streams marked subagent run inside the orchestrator session: never start agy on them while the subagent may be running.
