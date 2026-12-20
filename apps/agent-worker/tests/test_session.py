@@ -901,6 +901,55 @@ async def test_late_answer_replaces_holding_card_in_place_preserving_queue() -> 
     await h.session.close()
 
 
+async def test_got_it_on_a_pending_holding_line_drops_the_late_answer_and_escalates_once() -> None:
+    # R2 step 4 with D-165: the agent ticks the holding line before the slow answer arrives.
+    h = make(
+        primary_ms=3000,
+        backup_ms=3000,
+        primary_text="SAY: Too late answer.",
+        card_hold_enabled=True,
+    )
+    await h.clock.advance(1100)
+    await h.session.on_transcript(
+        TranscriptEvent(
+            speaker="customer",
+            text="Do you allow pets in the building?",
+            final=True,
+            start_ms=0,
+            end_ms=1000,
+        ),
+        t0_ms=1000,
+    )
+    await h.clock.advance(1400)  # holding line at t0 + 1400
+    holding_id = h.texts()[0][0]
+    assert h.texts()[0][1] == "holding"
+    assert h.session.held_card_id == holding_id
+    assert h.escalations == []
+
+    assert await h.session.got_it(holding_id) is True
+    await h.clock.advance(8000)
+    assert len(h.texts()) == 1, "the stale late answer must not replace the next card"
+    assert [e.question for e in h.escalations] == ["Do you allow pets in the building?"]
+
+    # The next end of turn triggers a card as before; the earlier question is not escalated again.
+    await h.say("customer", "What's the payment plan?", at_ms=20_000)
+    assert h.texts()[-1][1] == "playbook"
+    assert len(h.escalations) == 1
+    await h.session.close()
+
+
+async def test_got_it_after_an_escalated_holding_line_does_not_escalate_twice() -> None:
+    h = make(primary_text="NO_SAFE_ANSWER", primary_ms=100, card_hold_enabled=True)
+    await h.say("customer", "Is there a school nearby?", at_ms=1000, run_ms=500)
+    holding_id = h.texts()[0][0]
+    assert h.texts()[0][1] == "holding"
+    assert len(h.escalations) == 1
+    assert await h.session.got_it(holding_id) is True
+    await h.clock.advance(500)
+    assert len(h.escalations) == 1
+    await h.session.close()
+
+
 async def test_hold_skips_pure_filler_and_buffers_half_finished_queued_turns() -> None:
     h = make(primary_text="SAY: Sure, I can send it.", primary_ms=100, card_hold_enabled=True)
     await h.say("customer", "What's the payment plan?", at_ms=1000, run_ms=500)

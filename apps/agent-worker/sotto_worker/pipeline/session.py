@@ -263,6 +263,8 @@ class _CardWriter:
 @dataclass
 class _PendingTurnHandle:
     turn_id: str
+    # The turn itself, so a release can still escalate its question (R2 step 4, D-165).
+    turn: _Turn | None = None
     task: asyncio.Task[None] | None = None
     writer: _CardWriter | None = None
     holding_sent: bool = False
@@ -614,7 +616,7 @@ class CallSession:
         return self._held_customer_said_more
 
     def _start_turn(self, turn: _Turn) -> None:
-        handle = _PendingTurnHandle(turn_id=turn.turn_id)
+        handle = _PendingTurnHandle(turn_id=turn.turn_id, turn=turn)
         task = asyncio.create_task(self._run_turn(turn, handle))
         handle.task = task
         self._active_pending = handle
@@ -675,10 +677,26 @@ class CallSession:
         if card_id is not None and card_id != self._held_card_id:
             return False
         released_id = self._held_card_id
+        released_turn_id = self._held_turn_id
         self._cancel_hold_timeout()
         self._held_card_id = None
         self._held_turn_id = None
         self._held_customer_said_more = False
+        pending = self._active_pending
+        if (
+            pending is not None
+            and pending.turn_id == released_turn_id
+            and pending.writer is None
+            and not pending.aborted
+            and pending.task is not None
+            and not pending.task.done()
+        ):
+            # The agent moved on from the holding line: a late answer would replace the next
+            # card, so it is dropped, and the question still goes to the manager (R2 step 4).
+            pending.aborted = True
+            pending.task.cancel()
+            if pending.holding_sent and pending.turn is not None:
+                await self._escalate(pending.turn)
         await self._notify_hold_state(released_id, False, False)
 
         if not self._queued_turns:
