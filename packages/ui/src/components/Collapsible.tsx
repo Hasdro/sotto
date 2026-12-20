@@ -15,7 +15,14 @@
  * `CollapsibleUserProvider`. Without one it is plain component state.
  */
 import { createContext, type ReactNode, useContext, useId, useState } from "react";
-import { Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
+import {
+  Platform,
+  Pressable,
+  type StyleProp,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from "react-native";
 import { useDirection, useTheme } from "../theme.tsx";
 import { easing, minTouchTarget, motion, radius, space } from "../tokens.ts";
 import { isHovered } from "./Button.tsx";
@@ -67,6 +74,8 @@ export type CollapsibleProps = {
   badge?: ReactNode | undefined;
   /** Id of the outer view (an anchor a page can scroll to). */
   nativeID?: string | undefined;
+  /** Extra style for the open body, e.g. `{ gap: 0 }` when the content brings its own dividers. */
+  bodyStyle?: StyleProp<ViewStyle> | undefined;
   children?: ReactNode | undefined;
   testID?: string | undefined;
 };
@@ -90,6 +99,7 @@ export function Collapsible({
   headingLevel = 2,
   badge,
   nativeID,
+  bodyStyle,
   children,
   testID,
 }: CollapsibleProps) {
@@ -232,8 +242,8 @@ export function Collapsible({
         style={
           open
             ? isSection
-              ? [styles.sectionBody, { borderTopColor: color.border }]
-              : styles.plainBody
+              ? [styles.sectionBody, { borderTopColor: color.border }, bodyStyle]
+              : [styles.plainBody, bodyStyle]
             : styles.hidden
         }
       >

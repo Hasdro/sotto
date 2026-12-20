@@ -384,3 +384,19 @@ describe("Collapsible", () => {
     expect(screen.queryByText("Inside")).toBeNull();
   });
 });
+
+describe("Collapsible bodyStyle", () => {
+  it("merges into the open body only", async () => {
+    await render(
+      <UIProvider>
+        <Collapsible title="Calls" variant="section" defaultOpen bodyStyle={{ gap: 0 }} testID="b">
+          <Text>Body</Text>
+        </Collapsible>
+      </UIProvider>,
+    );
+    expect(StyleSheet.flatten(screen.getByTestId("b-panel").props.style)).toMatchObject({ gap: 0 });
+    await fireEvent.press(screen.getByTestId("b-toggle"));
+    const closed = screen.getByTestId("b-panel", { includeHiddenElements: true });
+    expect(StyleSheet.flatten(closed.props.style)).toEqual({ display: "none" });
+  });
+});

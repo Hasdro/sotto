@@ -146,7 +146,9 @@ describe("Verticals admin", () => {
     await wrap(<VerticalsAdmin />);
     expect(await screen.findByText("Zoho")).toBeTruthy();
     expect(screen.queryByText("Gallabox")).toBeNull();
-    await fireEvent.press(screen.getByTestId("vertical-toggle-archived"));
+    // D-163: the archived list is a remembered Collapsible, closed by default.
+    expect(screen.getByTestId("vertical-archived-summary")).toHaveTextContent("1 archived");
+    await fireEvent.press(screen.getByTestId("vertical-archived-toggle"));
     expect(screen.getByText("Gallabox")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("vertical-restore-v-gb"));
     await waitFor(() =>
