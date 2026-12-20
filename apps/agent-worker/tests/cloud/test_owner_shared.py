@@ -12,12 +12,13 @@ from sotto_worker.cloud.app import FONT_DIR, OWNER_CSP
 OWNER_DIR = FONT_DIR.parent
 SHARED_TAG = '<script type="module" src="/owner/shared.js"></script>'
 # page -> every other script it loads, in document order: the shared classic scripts (format,
-# confirm, selector, savebar, validate, report-issue, datacentres, audit-view, plans, labels,
-# shell, override) and the page scripts. All of them use the shared helpers, so shared.js comes
-# first.
+# collapsible, confirm, selector, savebar, validate, report-issue, datacentres, audit-view, plans,
+# labels, shell, override) and the page scripts. All of them use the shared helpers, so shared.js
+# comes first.
 PAGES = {
     "index.html": [
         "format.js",
+        "collapsible.js",
         "confirm.js",
         "selector.js",
         "savebar.js",
@@ -32,6 +33,7 @@ PAGES = {
     ],
     "company.html": [
         "format.js",
+        "collapsible.js",
         "confirm.js",
         "selector.js",
         "savebar.js",
@@ -42,11 +44,25 @@ PAGES = {
         "labels.js",
         "company.js",
     ],
-    "logs.html": ["format.js", "shell.js", "selector.js", "override.js", "logs.js"],
-    "local-models.html": ["format.js", "shell.js", "selector.js", "override.js", "local-models.js"],
-    "coach.html": ["format.js", "shell.js", "savebar.js", "coach.js"],
-    "setup.html": ["format.js", "shell.js", "setup.js"],
-    "memory.html": ["format.js", "shell.js", "memory.js"],
+    "logs.html": [
+        "format.js",
+        "shell.js",
+        "collapsible.js",
+        "selector.js",
+        "override.js",
+        "logs.js",
+    ],
+    "local-models.html": [
+        "format.js",
+        "shell.js",
+        "collapsible.js",
+        "selector.js",
+        "override.js",
+        "local-models.js",
+    ],
+    "coach.html": ["format.js", "shell.js", "collapsible.js", "savebar.js", "coach.js"],
+    "setup.html": ["format.js", "shell.js", "collapsible.js", "setup.js"],
+    "memory.html": ["format.js", "shell.js", "collapsible.js", "memory.js"],
     "glossary.html": ["format.js", "shell.js"],
 }
 PAGE_SCRIPTS = sorted({s for scripts in PAGES.values() for s in scripts})

@@ -1,4 +1,3 @@
-"use strict";
 // The one Zoho data-centre list for the owner console (D7): US first, then the other codes
 // alphabetically. Every select[data-dc-picker] is filled from it; US is the default.
 const DATA_CENTRES = [

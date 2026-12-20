@@ -1,11 +1,34 @@
-import { fireEvent, render, screen } from "@testing-library/react-native";
-import { Text as RNText } from "react-native";
+/// <reference path="../react-dom.d.ts" />
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { createRef, type ReactNode } from "react";
+import { Platform, Text as RNText } from "react-native";
 import { UIProvider } from "../theme.tsx";
 import { ChatComposer, ChatThread } from "./ChatThread.tsx";
 import { FilterBar } from "./FilterBar.tsx";
 import { Pagination } from "./Pagination.tsx";
 import { Popover } from "./Popover.tsx";
 import { Tabs } from "./Tabs.tsx";
+
+const portalCalls: Array<{ container: unknown }> = [];
+jest.mock("react-dom", () => ({
+  createPortal: (node: ReactNode, container: unknown) => {
+    portalCalls.push({ container });
+    return node;
+  },
+}));
+
+const originalPlatformOS = Platform.OS;
+const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
+
+afterEach(() => {
+  portalCalls.length = 0;
+  Object.defineProperty(Platform, "OS", { value: originalPlatformOS, configurable: true });
+  if (originalDocumentDescriptor) {
+    Object.defineProperty(globalThis, "document", originalDocumentDescriptor);
+  } else {
+    Reflect.deleteProperty(globalThis, "document");
+  }
+});
 
 const key = (k: string) => ({ nativeEvent: { key: k }, preventDefault: jest.fn() });
 
@@ -40,6 +63,113 @@ describe("Popover", () => {
     expect(screen.getByTestId("p-popover")).toHaveProp("role", "menu");
     await fireEvent(screen.getByTestId("p-popover"), "keyDown", key("Escape"));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("portals on web, ignores clicks inside popRef, and closes on outside click without stealing focus", async () => {
+    Object.defineProperty(Platform, "OS", { value: "web", configurable: true });
+    const fakeBody = { nodeType: 1 };
+    const listeners = new Map<string, Set<(e: unknown) => void>>();
+    Object.defineProperty(globalThis, "document", {
+      value: {
+        body: fakeBody,
+        addEventListener: (type: string, fn: (e: unknown) => void) => {
+          const set = listeners.get(type) ?? new Set();
+          set.add(fn);
+          listeners.set(type, set);
+        },
+        removeEventListener: (type: string, fn: (e: unknown) => void) => {
+          listeners.get(type)?.delete(fn);
+        },
+      },
+      configurable: true,
+    });
+
+    const popRef = createRef<unknown>();
+    const onClose = jest.fn();
+    const { rerender } = await render(
+      <Popover
+        open
+        onClose={onClose}
+        trigger={<RNText>T</RNText>}
+        accessibilityLabel="Menu"
+        popRef={popRef}
+        testID="pw"
+      >
+        <RNText>Inside</RNText>
+      </Popover>,
+    );
+
+    expect(portalCalls.length).toBeGreaterThan(0);
+    expect(portalCalls[0]?.container).toBe(fakeBody);
+    expect(popRef.current).toBeTruthy();
+
+    // Wire mock DOM containment onto the portaled node.
+    const insideTarget = { id: "inside-item" };
+    const outsideTarget = { id: "outside-page" };
+    (popRef.current as { contains?: (t: unknown) => boolean }).contains = (t) => t === insideTarget;
+
+    // Click inside portaled popover must NOT close it.
+    await act(async () => {
+      for (const fn of listeners.get("mousedown") ?? []) fn({ target: insideTarget });
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Click outside BOTH trigger wrapper and portaled popover closes it and suppresses focus return.
+    const triggerFocus = jest.fn();
+    const wrapInstance = screen.getByTestId("pw");
+    (wrapInstance as unknown as { querySelector?: () => { focus: () => void } }).querySelector =
+      () => ({ focus: triggerFocus });
+
+    await act(async () => {
+      for (const fn of listeners.get("mousedown") ?? []) fn({ target: outsideTarget });
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await rerender(
+      <Popover
+        open={false}
+        onClose={onClose}
+        trigger={<RNText>T</RNText>}
+        accessibilityLabel="Menu"
+        popRef={popRef}
+        testID="pw"
+      >
+        <RNText>Inside</RNText>
+      </Popover>,
+    );
+    expect(triggerFocus).not.toHaveBeenCalled();
+
+    // Reopen and close via Escape: focus returns to trigger.
+    await rerender(
+      <Popover
+        open
+        onClose={onClose}
+        trigger={<RNText>T</RNText>}
+        accessibilityLabel="Menu"
+        popRef={popRef}
+        testID="pw"
+      >
+        <RNText>Inside</RNText>
+      </Popover>,
+    );
+    await act(async () => {
+      for (const fn of listeners.get("keydown") ?? []) {
+        fn({ key: "Escape", stopPropagation: jest.fn() });
+      }
+    });
+    await rerender(
+      <Popover
+        open={false}
+        onClose={onClose}
+        trigger={<RNText>T</RNText>}
+        accessibilityLabel="Menu"
+        popRef={popRef}
+        testID="pw"
+      >
+        <RNText>Inside</RNText>
+      </Popover>,
+    );
+    expect(triggerFocus).toHaveBeenCalledTimes(1);
   });
 });
 
