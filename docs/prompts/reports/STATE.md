@@ -5,7 +5,7 @@ Paths: worktrees `/Users/hasan/Documents/GitHub/sotto-wt/<stream>`, logs `/Users
 
 | Stream | Status | Branch | agy conversation | Model | Next action |
 |---|---|---|---|---|---|
-| content (A+D) | launching | `phase9/content` | – | gemini-4-neon-xhigh | wait for `reports/content.md` |
-| ui (B) | launching | `phase9/ui` | – | gemini-4-neon-xhigh | wait for `reports/ui.md` |
-| cards (C) | launching | `phase9/cards` | – | gemini-4-neon-xhigh | wait for `reports/cards.md`; replay p95 ≤ 1500 ms before merge |
+| content (A+D) | running (00:43) | `phase9/content` | 14609dc8-9bc1-4226-8e17-4c0dde9eb9e8 | gemini-4-neon-xhigh | wait for `reports/content.md` |
+| ui (B) | running (00:43) | `phase9/ui` | f0a1dd26-2359-4c2a-8789-f1d422f04b6f | gemini-4-neon-xhigh | wait for `reports/ui.md` |
+| cards (C) | running (00:43) | `phase9/cards` | 030d2953-a379-4d6b-8fd2-e4974d431378 | gemini-4-neon-xhigh | wait for `reports/cards.md`; replay p95 ≤ 1500 ms before merge |
 | release (E) | not started | `release/0.9.0` | – | gemini-4-neon-xhigh | start when content, ui and cards reports say done |
