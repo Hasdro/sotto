@@ -91,7 +91,7 @@ describe("playbook suggestions", () => {
     expect(onApproved).not.toHaveBeenCalled();
   });
 
-  it("Playbook wraps Suggestions in one Disclosure 'Suggestions (n)' only when n > 0 (D-154)", async () => {
+  it("Playbook wraps Suggestions in one Collapsible 'Suggestions (n)' only when n > 0 (D-154)", async () => {
     setPrefs({ playbookHelpSeen: true });
     mockCloudActive = true;
     mockApi.mockImplementation(async (path: string) => {

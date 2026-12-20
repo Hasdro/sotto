@@ -9,7 +9,7 @@
 import {
   BrandSymbol,
   Button,
-  Disclosure,
+  Collapsible,
   Icon,
   type IconName,
   layout,
@@ -300,7 +300,7 @@ function SettingsPage() {
         nativeID="advanced"
         style={[styles.group, { backgroundColor: color.surface, borderColor: color.border }]}
       >
-        <Disclosure title={t("settings.advanced")} testID="settings-advanced-toggle">
+        <Collapsible title={t("settings.advanced")} testID="settings-advanced-toggle">
           <View style={styles.stack}>
             <ToggleRow
               label={t("settings.sounds")}
@@ -373,7 +373,7 @@ function SettingsPage() {
               </Row>
             ) : null}
           </View>
-        </Disclosure>
+        </Collapsible>
       </View>
 
       <LocalModelsGroup />

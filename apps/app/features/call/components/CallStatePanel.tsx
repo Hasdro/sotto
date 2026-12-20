@@ -2,7 +2,7 @@
  * Read-only running call-state panel ("What I know so far", C5).
  * Collapsed by default; uses `@sotto/ui` tokens/components only.
  */
-import { Disclosure, Panel, Text } from "@sotto/ui";
+import { Collapsible, Panel, Text } from "@sotto/ui";
 import { useFeature } from "../../../components/FeatureGate";
 import { useI18n } from "../../../lib/locale";
 
@@ -26,11 +26,11 @@ export function CallStatePanel({ state }: { state: string | null | undefined }) 
 
   return (
     <Panel testID="call-state-panel">
-      <Disclosure title={copy.title} testID="call-state">
+      <Collapsible title={copy.title} testID="call-state">
         <Text variant="body" tone={body ? "default" : "muted"} testID="call-state-body">
           {body || copy.empty}
         </Text>
-      </Disclosure>
+      </Collapsible>
     </Panel>
   );
 }

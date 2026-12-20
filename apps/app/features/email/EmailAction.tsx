@@ -10,7 +10,7 @@
  */
 import {
   Button,
-  Disclosure,
+  Collapsible,
   LtrRun,
   Panel,
   radius,
@@ -312,7 +312,7 @@ function Composer({
             />
             {compact ? null : attachments}
             {compact ? (
-              <Disclosure
+              <Collapsible
                 title={t("email.more")}
                 summary={t("email.moreSummary")}
                 testID="email-more"
@@ -322,7 +322,7 @@ function Composer({
                   {ccAndName}
                   {attachments}
                 </Stack>
-              </Disclosure>
+              </Collapsible>
             ) : null}
             <Stack direction="row" gap="sm" wrap>
               <Button

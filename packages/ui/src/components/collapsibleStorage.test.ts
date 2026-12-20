@@ -47,7 +47,9 @@ afterEach(() => {
 describe("collapsibleStorage", () => {
   it("builds a deterministic key per user and section, defaulting empty users to anon", () => {
     expect(collapsibleStorageKey("user-42", "audio")).toBe("sotto.collapsible.v1:user-42:audio");
-    expect(collapsibleStorageKey("  user-42 ", " audio ")).toBe("sotto.collapsible.v1:user-42:audio");
+    expect(collapsibleStorageKey("  user-42 ", " audio ")).toBe(
+      "sotto.collapsible.v1:user-42:audio",
+    );
     expect(collapsibleStorageKey(null, "audio")).toBe("sotto.collapsible.v1:anon:audio");
     expect(collapsibleStorageKey(undefined, "audio")).toBe("sotto.collapsible.v1:anon:audio");
     expect(collapsibleStorageKey("   ", "audio")).toBe("sotto.collapsible.v1:anon:audio");

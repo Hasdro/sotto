@@ -1,60 +1,79 @@
 /**
- * Accessible expand/collapse primitive (replaces Disclosure). Supports two variants:
- * - "plain": inline disclosure row flush with surrounding card content.
- * - "section": Quiet Paper Glass outlined card with overflow: "visible" so nested dropdowns
- *   and popovers never clip, a clear heading header, hairline divider and body padding.
+ * The one expand/collapse primitive (D-163; it replaced Disclosure). Two looks:
+ * - "plain": an inline row (chevron, title, quiet summary) inside a card or a form;
+ * - "section": an outlined card whose header button sits in a heading (WAI-ARIA accordion
+ *   pattern), for the long admin and settings pages.
  *
- * When `sectionId` is provided in uncontrolled mode, open/closed state is remembered per
- * `(userId, sectionId)` via `collapsibleStorage.ts`. The panel View always stays mounted in the
- * DOM (hidden when closed) so `aria-controls` always references a valid element.
+ * The header is a button with `aria-expanded` and `aria-controls`; Enter and Space toggle it
+ * (react-native-web presses a role="button" itself; the keydown handler covers other hosts),
+ * Escape closes it. The panel stays mounted (hidden while closed) so `aria-controls` always points
+ * at a real element. Closed, the chevron points to the inline end, so it mirrors in RTL; open, it
+ * points down. It turns only on web and never with "reduce motion".
+ *
+ * With a `sectionId`, the open/closed state is remembered per user and section
+ * (`collapsibleStorage.ts`): the user comes from `userId` or the nearest
+ * `CollapsibleUserProvider`. Without one it is plain component state.
  */
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useId, useState } from "react";
 import { Platform, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import { useDirection, useTheme } from "../theme.tsx";
 import { easing, minTouchTarget, motion, radius, space } from "../tokens.ts";
 import { isHovered } from "./Button.tsx";
-import {
-  collapsibleStorageKey,
-  readCollapsibleState,
-  writeCollapsibleState,
-} from "./collapsibleStorage.ts";
+import { readCollapsibleState, writeCollapsibleState } from "./collapsibleStorage.ts";
 import { isActivationKey, keyOf, useFocusRing } from "./focus.ts";
 import { Icon, type IconName } from "./Icon.tsx";
 import { useReduceMotion } from "./Mascot.tsx";
 import { Text } from "./Text.tsx";
 
+const CollapsibleUserContext = createContext<string | null>(null);
+
+/** Scopes remembered Collapsible state to the signed-in user (mounted once by the app). */
+export function CollapsibleUserProvider({
+  userId,
+  children,
+}: {
+  userId: string | null | undefined;
+  children?: ReactNode;
+}) {
+  return (
+    <CollapsibleUserContext.Provider value={userId ?? null}>
+      {children}
+    </CollapsibleUserContext.Provider>
+  );
+}
+
 export type CollapsibleVariant = "plain" | "section";
 
 export type CollapsibleProps = {
   title: string;
-  /** Optional leading icon in the header. */
+  /** A leading icon in the header. */
   icon?: IconName | undefined;
-  /** One-line muted summary shown while closed (or always when `showSummaryWhenOpen` is true). */
+  /** One quiet line while closed: a count, the current value, what is inside. */
   summary?: string | undefined;
-  /** Keep showing `summary` when expanded. Defaults to false. */
+  /** Keep the summary visible while open too. */
   showSummaryWhenOpen?: boolean | undefined;
-  /** Controlled open state; leave undefined for uncontrolled state. */
+  /** Controlled state; leave undefined to let the Collapsible keep (and remember) its own. */
   open?: boolean | undefined;
   defaultOpen?: boolean | undefined;
   onToggle?: ((open: boolean) => void) | undefined;
-  /** Persists uncontrolled state keyed by `(userId, sectionId)` and builds a deterministic panel id. */
+  /** Stable id of this section: remembers its state per user and names its panel. */
   sectionId?: string | undefined;
-  /** Scopes persisted open/closed state per user; changes after mount re-read stored state. */
+  /** Overrides the user of the nearest CollapsibleUserProvider. */
   userId?: string | null | undefined;
   variant?: CollapsibleVariant | undefined;
-  /** Marks the title text with accessibilityRole="header". Defaults to true in "section" variant. */
-  heading?: boolean | undefined;
-  /** Optional non-interactive trailing pill or count in the header. */
+  /** Heading level of a "section" header (default 2). */
+  headingLevel?: 2 | 3 | 4 | undefined;
+  /** A non-interactive pill or count at the end of the header. */
   badge?: ReactNode | undefined;
-  /** Passed to the outer container View (e.g. for anchor scroll targets). */
+  /** Id of the outer view (an anchor a page can scroll to). */
   nativeID?: string | undefined;
   children?: ReactNode | undefined;
   testID?: string | undefined;
 };
 
-function toSafeIdSegment(raw: string, fallback: string): string {
-  const cleaned = raw.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
-  return cleaned || fallback;
+/** A DOM-safe id segment: letters, digits, "_" and "-" only. */
+function idSegment(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "x";
 }
 
 export function Collapsible({
@@ -68,7 +87,7 @@ export function Collapsible({
   sectionId,
   userId,
   variant = "plain",
-  heading,
+  headingLevel = 2,
   badge,
   nativeID,
   children,
@@ -78,46 +97,30 @@ export function Collapsible({
   const dir = useDirection();
   const focus = useFocusRing();
   const reduceMotion = useReduceMotion();
-  const reactId = useId();
+  const reactId = idSegment(useId());
+  const scopeUser = useContext(CollapsibleUserContext);
+  const user = userId === undefined ? scopeUser : userId;
+  const section = sectionId?.trim() || null;
+  const remember = (who: string | null) =>
+    section ? readCollapsibleState(who, section, defaultOpen) : defaultOpen;
 
-  const cleanSectionId = sectionId?.trim() || undefined;
-  const panelId = cleanSectionId
-    ? `collapsible-panel-${toSafeIdSegment(cleanSectionId, "section")}`
-    : `collapsible-panel-${toSafeIdSegment(reactId, "panel")}`;
-
-  const [own, setOwn] = useState<boolean>(() =>
-    cleanSectionId ? readCollapsibleState(userId, cleanSectionId, defaultOpen) : defaultOpen,
-  );
-
-  const storageKeyRef = useRef<string | null>(
-    cleanSectionId ? collapsibleStorageKey(userId, cleanSectionId) : null,
-  );
-
-  useEffect(() => {
-    if (controlled !== undefined) return;
-    const nextKey = cleanSectionId ? collapsibleStorageKey(userId, cleanSectionId) : null;
-    if (nextKey === storageKeyRef.current) return;
-    storageKeyRef.current = nextKey;
-    if (cleanSectionId) {
-      setOwn(readCollapsibleState(userId, cleanSectionId, defaultOpen));
-    }
-  }, [controlled, userId, cleanSectionId, defaultOpen]);
-
+  // Remembered state is re-read during render when the user changes (sign-in, account switch),
+  // so a different user never sees the previous one's layout for a frame.
+  const [own, setOwn] = useState(() => remember(user));
+  const [ownUser, setOwnUser] = useState(user);
+  if (ownUser !== user) {
+    setOwnUser(user);
+    setOwn(remember(user));
+  }
   const open = controlled ?? own;
-  const isSection = variant === "section";
-  const isHeading = heading ?? isSection;
-  const showSummary = Boolean(summary) && (!open || showSummaryWhenOpen);
 
   const set = (next: boolean) => {
     if (controlled === undefined) {
       setOwn(next);
-      if (cleanSectionId) {
-        writeCollapsibleState(userId, cleanSectionId, next);
-      }
+      if (section) writeCollapsibleState(user, section, next);
     }
     onToggle?.(next);
   };
-
   const onKeyDown = (e: unknown) => {
     const k = keyOf(e);
     const prevent = () => (e as { preventDefault?: () => void }).preventDefault?.();
@@ -131,35 +134,72 @@ export function Collapsible({
     }
   };
 
+  const base = section ? `collapsible-${idSegment(section)}` : `collapsible-${reactId}`;
+  const panelId = `${base}-panel`;
+  const summaryId = `${base}-summary`;
+  const isSection = variant === "section";
+  const summaryShown = Boolean(summary) && (!open || showSummaryWhenOpen);
   const rotate = open ? "0deg" : dir === "rtl" ? "90deg" : "-90deg";
-  const chevronTransition: ViewStyle | null =
+  const turn: ViewStyle | null =
     Platform.OS === "web" && !reduceMotion
       ? ({ transition: `transform ${motion.base}ms ${easing.standard}` } as ViewStyle)
       : null;
+  const webAria: object = {
+    "aria-controls": panelId,
+    ...(summaryShown ? { "aria-describedby": summaryId } : {}),
+  };
 
-  const ariaControlsProp: object = { "aria-controls": panelId };
-
-  const summaryNode = showSummary ? (
-    <Text
-      testID={testID ? `${testID}-summary` : undefined}
-      variant="label"
-      tone="muted"
-      numberOfLines={1}
-      style={isSection ? styles.sectionSummary : styles.plainSummary}
+  const header = (
+    <Pressable
+      testID={testID ? `${testID}-toggle` : undefined}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityHint={summaryShown ? summary : undefined}
+      accessibilityState={{ expanded: open }}
+      aria-expanded={open}
+      {...webAria}
+      onPress={() => set(!open)}
+      onFocus={focus.onFocus}
+      onBlur={focus.onBlur}
+      {...({ onKeyDown } as object)}
+      style={(state) => [
+        isSection ? styles.sectionHead : styles.plainHead,
+        isSection && open ? styles.sectionHeadOpen : null,
+        isHovered(state) ? { backgroundColor: color.surfaceSunken } : null,
+        state.pressed ? styles.pressed : null,
+        focus.ring,
+      ]}
     >
-      {summary}
-    </Text>
-  ) : null;
-
-  const titleNode = (
-    <Text
-      variant={isSection ? "heading" : "body"}
-      weight={isSection ? "semibold" : "medium"}
-      accessibilityRole={isHeading ? "header" : undefined}
-      style={isSection ? undefined : styles.grow}
-    >
-      {title}
-    </Text>
+      <View
+        testID={testID ? `${testID}-chevron` : undefined}
+        style={[styles.chevron, { transform: [{ rotate }] }, turn]}
+      >
+        <Icon name="chevron" size={18} color={color.textMuted} />
+      </View>
+      {icon ? <Icon name={icon} size={isSection ? 20 : 18} color={color.textMuted} /> : null}
+      <View style={isSection ? styles.sectionText : styles.plainText}>
+        <Text
+          variant={isSection ? "heading" : "body"}
+          weight={isSection ? "semibold" : "medium"}
+          style={isSection ? null : styles.plainTitle}
+        >
+          {title}
+        </Text>
+        {summaryShown ? (
+          <Text
+            nativeID={summaryId}
+            testID={testID ? `${testID}-summary` : undefined}
+            variant="label"
+            tone="muted"
+            numberOfLines={1}
+            style={styles.summary}
+          >
+            {summary}
+          </Text>
+        ) : null}
+      </View>
+      {badge ? <View style={styles.badge}>{badge}</View> : null}
+    </Pressable>
   );
 
   return (
@@ -168,59 +208,27 @@ export function Collapsible({
       nativeID={nativeID}
       style={
         isSection
-          ? [
-              styles.sectionWrap,
-              { backgroundColor: color.surface, borderColor: color.border },
-            ]
+          ? [styles.sectionWrap, { backgroundColor: color.surface, borderColor: color.border }]
           : styles.plainWrap
       }
     >
-      <Pressable
-        testID={testID ? `${testID}-toggle` : undefined}
-        accessibilityRole="button"
-        accessibilityLabel={title}
-        accessibilityHint={summary}
-        accessibilityState={{ expanded: open }}
-        aria-expanded={open}
-        {...ariaControlsProp}
-        onPress={() => set(!open)}
-        onFocus={focus.onFocus}
-        onBlur={focus.onBlur}
-        {...({ onKeyDown } as object)}
-        style={(state) => [
-          isSection ? styles.sectionHead : styles.plainHead,
-          isSection && open ? styles.sectionHeadOpen : null,
-          isHovered(state) ? { backgroundColor: color.surfaceSunken } : null,
-          state.pressed ? styles.pressed : null,
-          focus.ring,
-        ]}
-      >
+      {isSection ? (
         <View
-          testID={testID ? `${testID}-chevron` : undefined}
-          style={[styles.chevron, { transform: [{ rotate }] }, chevronTransition]}
+          testID={testID ? `${testID}-heading` : undefined}
+          accessibilityRole="header"
+          {...({ "aria-level": headingLevel } as object)}
         >
-          <Icon name="chevron" size={18} color={color.textMuted} />
+          {header}
         </View>
-        {icon ? <Icon name={icon} size={isSection ? 20 : 18} color={color.textMuted} /> : null}
-        {isSection ? (
-          <View style={styles.sectionTitleCol}>
-            {titleNode}
-            {summaryNode}
-          </View>
-        ) : (
-          <>
-            {titleNode}
-            {summaryNode}
-          </>
-        )}
-        {badge ? <View style={styles.badge}>{badge}</View> : null}
-      </Pressable>
+      ) : (
+        header
+      )}
       <View
         nativeID={panelId}
         testID={testID ? `${testID}-panel` : undefined}
         aria-hidden={!open}
         accessibilityElementsHidden={!open}
-        importantForAccessibility={open ? "yes" : "no-hide-descendants"}
+        importantForAccessibility={open ? "auto" : "no-hide-descendants"}
         style={
           open
             ? isSection
@@ -243,16 +251,20 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: space.sm,
     borderRadius: radius.lg,
-    marginHorizontal: -space.xs,
     paddingHorizontal: space.xs,
   },
-  plainBody: { paddingStart: space.xl },
-  plainSummary: { flexShrink: 1 },
-  sectionWrap: {
-    borderWidth: 1,
-    borderRadius: radius.xl,
-    overflow: "visible",
+  plainText: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    columnGap: space.sm,
   },
+  plainTitle: { flexShrink: 1 },
+  plainBody: { paddingStart: space.xl },
+  sectionWrap: { borderWidth: 1, borderRadius: radius.xl, overflow: "visible" },
   sectionHead: {
     minHeight: minTouchTarget,
     flexDirection: "row",
@@ -262,20 +274,17 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
     borderRadius: radius.xl - 1,
   },
-  sectionHeadOpen: {
-    borderBottomStartRadius: 0,
-    borderBottomEndRadius: 0,
-  },
-  sectionTitleCol: { flex: 1, minWidth: 0, gap: 2 },
-  sectionSummary: { flexShrink: 1 },
+  sectionHeadOpen: { borderBottomStartRadius: 0, borderBottomEndRadius: 0 },
+  sectionText: { flex: 1, minWidth: 0, gap: 2 },
+  summary: { flexShrink: 1 },
   sectionBody: {
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: space.xl,
-    paddingTop: space.md,
+    paddingTop: space.lg,
     paddingBottom: space.xl,
+    gap: space.md,
   },
   chevron: { alignItems: "center", justifyContent: "center" },
-  grow: { flexGrow: 1, flexShrink: 1 },
   badge: { flexShrink: 0 },
   pressed: { opacity: 0.8 },
   hidden: { display: "none" },

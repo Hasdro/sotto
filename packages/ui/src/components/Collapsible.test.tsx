@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { AccessibilityInfo, Platform, StyleSheet } from "react-native";
 import { type Direction, UIProvider } from "../theme.tsx";
 import { easing, motion, size, type ThemeName, themes } from "../tokens.ts";
 import { Badge } from "./Badge.tsx";
-import { Collapsible } from "./Collapsible.tsx";
+import { Collapsible, CollapsibleUserProvider } from "./Collapsible.tsx";
 import { collapsibleStorageKey, resetCollapsibleStorage } from "./collapsibleStorage.ts";
 import { Text } from "./Text.tsx";
 
@@ -111,10 +111,10 @@ describe("Collapsible", () => {
 
     const toggle = screen.getByTestId("c-toggle");
     expect(toggle).not.toBeExpanded();
-    expect(toggle).toHaveProp("aria-controls", "collapsible-panel-call-details");
+    expect(toggle).toHaveProp("aria-controls", "collapsible-call-details-panel");
 
     const closedPanel = screen.getByTestId("c-panel", { includeHiddenElements: true });
-    expect(closedPanel).toHaveProp("nativeID", "collapsible-panel-call-details");
+    expect(closedPanel).toHaveProp("nativeID", "collapsible-call-details-panel");
     expect(closedPanel).toHaveProp("aria-hidden", true);
     expect(StyleSheet.flatten(closedPanel.props.style)).toMatchObject({ display: "none" });
     expect(screen.queryByText("Inside")).toBeNull();
@@ -123,7 +123,7 @@ describe("Collapsible", () => {
 
     expect(toggle).toBeExpanded();
     const openPanel = screen.getByTestId("c-panel");
-    expect(openPanel).toHaveProp("nativeID", "collapsible-panel-call-details");
+    expect(openPanel).toHaveProp("nativeID", "collapsible-call-details-panel");
     expect(openPanel).toHaveProp("aria-hidden", false);
     expect(screen.getByText("Inside")).toBeOnTheScreen();
   });
@@ -190,14 +190,12 @@ describe("Collapsible", () => {
     // Switching userId after mount re-reads independent state for User B (closed).
     await second.rerender(
       <UIProvider scheme="light" direction="ltr">
-        <>
-          <Collapsible title="Section 1" sectionId="section-1" userId="user-b" testID="s1">
-            <Text>Body 1</Text>
-          </Collapsible>
-          <Collapsible title="Section 2" sectionId="section-2" userId="user-b" testID="s2">
-            <Text>Body 2</Text>
-          </Collapsible>
-        </>
+        <Collapsible title="Section 1" sectionId="section-1" userId="user-b" testID="s1">
+          <Text>Body 1</Text>
+        </Collapsible>
+        <Collapsible title="Section 2" sectionId="section-2" userId="user-b" testID="s2">
+          <Text>Body 2</Text>
+        </Collapsible>
       </UIProvider>,
     );
     expect(screen.queryByText("Body 1")).toBeNull();
@@ -306,6 +304,7 @@ describe("Collapsible", () => {
         badge={<Badge label="On" tone="success" />}
         nativeID="section-recordings"
         sectionId="recordings"
+        headingLevel={3}
         testID="sec"
       >
         <Text>Retention settings</Text>
@@ -320,7 +319,11 @@ describe("Collapsible", () => {
       borderWidth: 1,
       overflow: "visible",
     });
-    expect(screen.getByRole("header", { name: "Recordings" })).toBeOnTheScreen();
+    // WAI-ARIA accordion: the header button sits inside the heading, never a heading in a button.
+    const heading = screen.getByTestId("sec-heading");
+    expect(heading).toHaveProp("accessibilityRole", "header");
+    expect(heading).toHaveProp("aria-level", 3);
+    expect(within(heading).getByRole("button", { name: "Recordings" })).toBeOnTheScreen();
     expect(screen.getByTestId("icon-mic", { includeHiddenElements: true })).toBeTruthy();
     expect(screen.getByText("On")).toBeOnTheScreen();
     expect(screen.getByTestId("sec-summary")).toHaveTextContent("Stored 30 days");
@@ -331,5 +334,53 @@ describe("Collapsible", () => {
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: themes.light.color.border,
     });
+  });
+  it("names the summary as the header's description while closed", async () => {
+    await ui(
+      <Collapsible title="Recordings" summary="Stored 30 days" sectionId="rec" testID="d">
+        <Text>Body</Text>
+      </Collapsible>,
+    );
+    const toggle = screen.getByTestId("d-toggle");
+    expect(toggle).toHaveProp("aria-describedby", "collapsible-rec-summary");
+    expect(screen.getByTestId("d-summary")).toHaveProp("nativeID", "collapsible-rec-summary");
+    await fireEvent.press(toggle);
+    expect(toggle).not.toHaveProp("aria-describedby");
+  });
+
+  it("takes the user from CollapsibleUserProvider, so each signed-in user keeps their own layout", async () => {
+    const store = installMockLocalStorage();
+    const tree = (user: string | null) => (
+      <UIProvider scheme="light" direction="ltr">
+        <CollapsibleUserProvider userId={user}>
+          <Collapsible title="Calls" sectionId="admin.settings.calls" testID="s">
+            <Text>Call settings</Text>
+          </Collapsible>
+        </CollapsibleUserProvider>
+      </UIProvider>
+    );
+    const view = await render(tree("u-1"));
+    await fireEvent.press(screen.getByTestId("s-toggle"));
+    expect(store.get("sotto.collapsible.v1:u-1:admin.settings.calls")).toBe("1");
+    await view.rerender(tree("u-2"));
+    expect(screen.queryByText("Call settings")).toBeNull();
+    await view.rerender(tree("u-1"));
+    expect(screen.getByText("Call settings")).toBeOnTheScreen();
+    // Nothing but "1"/"0" is ever stored: no tokens, no names.
+    expect([...store.values()].every((v) => v === "1" || v === "0")).toBe(true);
+  });
+
+  it("does not remember a controlled Collapsible", async () => {
+    const store = installMockLocalStorage();
+    const onToggle = jest.fn();
+    await ui(
+      <Collapsible title="Details" sectionId="ctl" open={false} onToggle={onToggle} testID="k">
+        <Text>Inside</Text>
+      </Collapsible>,
+    );
+    await fireEvent.press(screen.getByTestId("k-toggle"));
+    expect(onToggle).toHaveBeenCalledWith(true);
+    expect(store.size).toBe(0);
+    expect(screen.queryByText("Inside")).toBeNull();
   });
 });

@@ -8,7 +8,7 @@
  */
 import {
   Button,
-  Disclosure,
+  Collapsible,
   Divider,
   Icon,
   type IconName,
@@ -149,7 +149,7 @@ export default function SettingsScreen() {
         </View>
       </Section>
       <View style={styles.section}>
-        <Disclosure title={t("settings.advanced")} testID="defaults-advanced">
+        <Collapsible title={t("settings.advanced")} testID="defaults-advanced">
           <Panel style={styles.panel}>
             <View style={styles.field}>
               <Text variant="body" weight="medium">
@@ -167,7 +167,7 @@ export default function SettingsScreen() {
               />
             </View>
           </Panel>
-        </Disclosure>
+        </Collapsible>
       </View>
     </Stack>
   );

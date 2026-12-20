@@ -1,6 +1,6 @@
 import {
   Button,
-  Disclosure,
+  Collapsible,
   Dropdown,
   Mascot,
   Panel,
@@ -68,7 +68,7 @@ export function startPlan(
  * ("Start call") and source chip on the same row. A detected call app makes the computer's sound
  * the source (exact, R4: the customer is the call's sound, the agent the microphone, never one
  * mixed track); otherwise the microphone. "Who is this call with?" (including prior-calls match)
- * stays collapsed in one Disclosure, and Practice call / Test audio / Context sit in a compact
+ * stays collapsed in one Collapsible, and Practice call / Test audio / Context sit in a compact
  * ghost row below. Auto pick-up still starts by itself. Every string comes from i18n.
  *
  * Practice (D-073, owner Q15): a quiet link to the neutral practice call, never typed lines.
@@ -203,9 +203,9 @@ export function ListenStart({
         {/* D-158: what this call sells; hidden when the company has no verticals. */}
         <VerticalPicker />
       </View>
-      {/* UX2-04 & D-154: who the call is with (R10) + prior-calls match tucked inside one Disclosure. */}
+      {/* UX2-04 & D-154: who the call is with (R10) + prior-calls match tucked inside one Collapsible. */}
       {zoho.state === "no_permission" ? null : (
-        <Disclosure
+        <Collapsible
           title={t("context.chat.who")}
           {...(linkedName ? { summary: linkedName } : {})}
           testID="start-who"
@@ -220,7 +220,7 @@ export function ListenStart({
               onValueChange={setPriorCallsEnabled}
             />
           </View>
-        </Disclosure>
+        </Collapsible>
       )}
       {onPractice || onCheck || onOpenContext ? (
         <View testID="start-tools" style={styles.tools}>

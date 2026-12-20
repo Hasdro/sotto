@@ -3,7 +3,7 @@
  * users in sales roles; the admin sees the list (role agent, ticked up to the seats left) and
  * invites only after pressing Invite. The server re-reads every id from Zoho and audits each.
  */
-import { Badge, Button, Disclosure, SegmentedControl, Stack, Text, ToggleRow } from "@sotto/ui";
+import { Badge, Button, Collapsible, SegmentedControl, Stack, Text, ToggleRow } from "@sotto/ui";
 import { useState } from "react";
 import {
   type Invited,
@@ -69,7 +69,7 @@ export function ZohoInvite({ connected }: { connected: boolean }) {
   };
 
   return (
-    <Disclosure title={ti("zohoTeam.title")} testID="zoho-invite">
+    <Collapsible title={ti("zohoTeam.title")} testID="zoho-invite">
       <Stack gap="md">
         <Text variant="label" tone="muted">
           {ti("zohoTeam.body")}
@@ -132,7 +132,7 @@ export function ZohoInvite({ connected }: { connected: boolean }) {
           </Text>
         ) : null}
       </Stack>
-    </Disclosure>
+    </Collapsible>
   );
 }
 
