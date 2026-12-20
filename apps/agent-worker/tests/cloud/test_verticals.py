@@ -180,22 +180,24 @@ def test_off_by_org_hides_verticals_and_refuses_routes(client: TestClient, sign_
 
 def test_seed_upsert_is_idempotent_and_restores_archived(store: CloudStore) -> None:
     company_id, _ = store.signup(
-        company="Zylker", name="Z", email="z@zylker.test", password=PASSWORD
+        company="AGN IT Services", name="Admin", email="admin@agnitservices.test", password=PASSWORD
     )
     v = VerticalsStore(store)
     items = [ZOHO, {**ZOHO, "name": "Gallabox"}]
     assert v.upsert_seed(company_id, items) == {"added": 2, "updated": 0}
+    assert v.upsert_seed(company_id, items) == {"added": 0, "updated": 0}
     assert v.upsert_seed(company_id, [{**ZOHO, "prompt": "v2"}]) == {"added": 0, "updated": 1}
     with store._tx() as db:
         db.execute("UPDATE verticals SET archived = 1 WHERE name = 'Gallabox'")
     assert v.upsert_seed(company_id, items) == {"added": 0, "updated": 2}
+    assert v.upsert_seed(company_id, items) == {"added": 0, "updated": 0}
     active = v.active(company_id)
     assert [x["name"] for x in active] == ["Zoho", "Gallabox"]
     assert active[0]["prompt"] == ZOHO["prompt"]
 
 
-# --- seed + CLI (D-158) -------------------------------------------------------------------------
-def test_zylker_seed_has_three_verticals_within_limits_and_no_prices() -> None:
+# --- seed + CLI (D-158, D-161, D-162) -----------------------------------------------------------
+def test_agn_it_services_seed_has_three_verticals_within_limits_and_no_prices() -> None:
     import re
 
     import yaml
@@ -203,16 +205,104 @@ def test_zylker_seed_has_three_verticals_within_limits_and_no_prices() -> None:
     from sotto_worker.cloud.verticals.store import clean_vertical
     from sotto_worker.runtime import SEED
 
-    items = yaml.safe_load((SEED / "verticals" / "zylker.yaml").read_text(encoding="utf-8"))
+    path = SEED / "verticals" / "agn-it-services.yaml"
+    raw = path.read_text(encoding="utf-8")
+    assert "AGN IT Services" in raw
+    assert ("zyl" + "ker") not in raw.lower()
+    items = yaml.safe_load(raw)
     assert [i["name"] for i in items] == ["Zoho", "Gallabox", "Claude Lab"]
+    forbidden = re.compile(
+        r"[$€£₹]|\bAED\b|\d+\s*%|\bSLA\b|\b20\d\d\b|\bper (month|user|seat)\b"
+        r"|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?:uary|ruary|ch|il|e|y|ust|tember|ober|ember)?\b"
+        r"|\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:day|sday|nesday|rsday|urday)?\b",
+        re.IGNORECASE,
+    )
     for item in items:
         clean_vertical(item)  # raises on any over-limit field
         text = " ".join([item["description"], item["prompt"], str(item["metadata"])])
         # No prices, discounts, SLAs or dates (suggest.md: only the playbook states those).
-        assert not re.search(r"[$€£₹]|\d+\s*%|\bSLA\b|\b20\d\d\b|\bper (month|user|seat)\b", text)
+        assert not forbidden.search(text), item["name"]
+
+    claude_lab = items[2]
+    claude_text = " ".join(
+        [claude_lab["description"], claude_lab["prompt"], str(claude_lab["metadata"])]
+    )
+    assert not re.search(r"\d", claude_text)
+    keys = {m["key"] for m in claude_lab["metadata"]}
+    assert {
+        "Who buys",
+        "Goal",
+        "Must not sell",
+        "Contact order",
+        "CLOSER call steps",
+        "Top objections",
+        "WhatsApp opener",
+        "WhatsApp follow-ups",
+        "After-they-pay checklist",
+        "Bring-a-Friend script",
+        "Existing-prospect invite",
+    } <= keys
+    assert "Saeeda covers that at the end of the Lab" in claude_text
 
 
-def test_cli_adds_zylker_verticals_once_and_nobody_else(
+def test_agn_it_services_playbook_seed_is_valid_plain_english_and_complete() -> None:
+    import re
+
+    import yaml
+
+    from sotto_worker.cloud.repositories.playbook import PlaybookRepository
+    from sotto_worker.runtime import SEED
+
+    path = SEED / "verticals" / "agn-it-services-playbook.yaml"
+    raw = path.read_text(encoding="utf-8")
+    assert "AGN IT Services" in raw
+    assert ("zyl" + "ker") not in raw.lower()
+    entries = yaml.safe_load(raw)
+    assert isinstance(entries, list)
+    assert len(entries) >= 20
+
+    banned = (
+        "as an ai",
+        "good question",
+        "great question",
+        "certainly",
+        "kindly",
+        "i appreciate",
+        "i hope this helps",
+        "let me confirm that and send it to you today",
+        "happy to",
+    )
+    questions: set[str] = set()
+    for entry in entries:
+        q, a, tags, _details, _follow_up, _kind = PlaybookRepository._entry_enriched(dict(entry))
+        assert q not in questions, f"duplicate question: {q}"
+        questions.add(q)
+        assert "claude lab" in tags
+        words = a.split()
+        assert len(words) <= 25, f"answer too long ({len(words)} words): {a}"
+        sentences = [s for s in re.split(r"[.!?]+", a.strip()) if s.strip()]
+        assert len(sentences) <= 2, f"more than 2 sentences: {a}"
+        low = a.lower()
+        for phrase in banned:
+            assert phrase not in low, f"banned phrase {phrase!r} in: {a}"
+
+    joined = "\n".join(f"{e['question']}\n{e['answer']}\n{e.get('details', '')}" for e in entries)
+    for fact in (
+        "AED 99",
+        "15 paid seats",
+        "Tuesday 24 November",
+        "DIFC AI Campus",
+        "AED 1,499",
+        "Saeeda covers that at the end of the Lab",
+        "100 personal WhatsApp messages",
+        "CLOSER",
+        "Bring-a-Friend",
+        "Lab Paid",
+    ):
+        assert fact in joined, f"missing expected playbook fact: {fact}"
+
+
+def test_cli_adds_agn_it_services_verticals_and_playbook_once_and_nobody_else(
     tmp_path: Any, monkeypatch: Any, capsys: Any
 ) -> None:
     import os
@@ -222,18 +312,38 @@ def test_cli_adds_zylker_verticals_once_and_nobody_else(
     monkeypatch.setenv("SOTTO_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("SOTTO_SECRET_KEY", "k" * 40)
     store = cli.open_store(os.environ)
-    zylker, _ = store.signup(company="Zylker", name="Z", email="z@zylker.test", password=PASSWORD)
+    agn, _ = store.signup(
+        company="AGN IT Services", name="Admin", email="admin@agnitservices.test", password=PASSWORD
+    )
     other, _ = store.signup(company="Acme", name="A", email="a@acme.test", password=PASSWORD)
-    assert cli.main(["add-verticals", "--company", "Zylker"]) == 0
-    assert "3 verticals added, 0 updated" in capsys.readouterr().out
-    assert cli.main(["add-verticals", "--company", "zylker"]) == 0
-    assert "0 verticals added, 3 updated" in capsys.readouterr().out
-    v = VerticalsStore(cli.open_store(os.environ))
-    assert [x["name"] for x in v.active(zylker)] == ["Zoho", "Gallabox", "Claude Lab"]
-    assert v.active(other) == []
-    assert cli.main(["add-verticals", "--company", "Acme"]) == 1  # no seed file: nothing added
-    assert cli.main(["add-verticals", "--company", "Nobody"]) == 1
-    assert v.active(other) == []
+    store.add_examples(
+        agn, [{"question": "Starter Q?", "answer": "Starter short answer.", "tags": ["example"]}]
+    )
+    store.close()
+
+    assert cli.main(["add-verticals", "--company", "AGN IT Services"]) == 0
+    first_out = capsys.readouterr().out
+    assert "3 verticals added, 0 updated; 26 playbook entries added, 0 updated" in first_out
+
+    assert cli.main(["add-verticals", "--company", "agn it services"]) == 0
+    second_out = capsys.readouterr().out
+    assert "0 verticals added, 0 updated; 0 playbook entries added, 0 updated" in second_out
+
+    check = cli.open_store(os.environ)
+    try:
+        v = VerticalsStore(check)
+        assert [x["name"] for x in v.active(agn)] == ["Zoho", "Gallabox", "Claude Lab"]
+        assert v.active(other) == []
+        agn_pb = check.playbook(agn)
+        assert len(agn_pb) == 27  # 1 starter example preserved + 26 seeded Claude Lab entries
+        assert any(e["question"] == "Starter Q?" for e in agn_pb)
+        assert check.playbook(other) == []
+        assert cli.main(["add-verticals", "--company", "Acme"]) == 1  # no seed file: nothing added
+        assert cli.main(["add-verticals", "--company", "Nobody"]) == 1
+        assert v.active(other) == []
+        assert check.playbook(other) == []
+    finally:
+        check.close()
 
 
 def test_restore_and_seed_respect_the_active_cap(store: CloudStore) -> None:
@@ -276,6 +386,8 @@ def test_cli_refuses_a_company_name_that_is_not_a_plain_slug(
     monkeypatch.setenv("SOTTO_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("SOTTO_SECRET_KEY", "k" * 40)
     store = cli.open_store(os.environ)
-    store.signup(company="../verticals/zylker", name="X", email="x@x.test", password=PASSWORD)
-    assert cli.main(["add-verticals", "--company", "../verticals/zylker"]) == 1
+    store.signup(
+        company="../verticals/agn-it-services", name="X", email="x@x.test", password=PASSWORD
+    )
+    assert cli.main(["add-verticals", "--company", "../verticals/agn-it-services"]) == 1
     assert store._q("SELECT COUNT(*) AS n FROM verticals")[0]["n"] == 0

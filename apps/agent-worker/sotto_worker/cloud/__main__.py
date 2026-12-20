@@ -1,11 +1,14 @@
 """`python -m sotto_worker.cloud`: the management server (D-022).
 
-serve         run the server (SOTTO_SECRET_KEY, SOTTO_DATA_DIR, SOTTO_PUBLIC_ORIGIN)
-create-owner  create the platform owner account; the one-time password goes to a 0600 file
-backup        copy the database to SOTTO_DATA_DIR/backups/, keeping the newest 14
-email-setup   the mailbox that sends manager emails; asks for the password without showing it
-email-test    send one test email through that mailbox
-benchmark     record a model's replay result for one stage (R6 guard in Model routing, T-079)
+serve           run the server (SOTTO_SECRET_KEY, SOTTO_DATA_DIR, SOTTO_PUBLIC_ORIGIN)
+create-owner    create the platform owner account; the one-time password goes to a 0600 file
+backup          copy the database to SOTTO_DATA_DIR/backups/, keeping the newest 14
+email-setup     the mailbox that sends manager emails; asks for the password without showing it
+email-test      send one test email through that mailbox
+add-examples    add the starter playbook example answers to one named company
+add-verticals   upsert seed verticals (and companion playbook, if present) for one company
+rename-company  rename a company's display name in place (preserving id, users and data)
+benchmark       record a model's replay result for one stage (R6 guard in Model routing, T-079)
 """
 
 from __future__ import annotations
@@ -17,10 +20,13 @@ import secrets
 import sys
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
+from sotto_worker.cloud import db as dbm
 from sotto_worker.cloud.app import CloudConfig, create_cloud_app
 from sotto_worker.cloud.bundle import Seed
+from sotto_worker.cloud.db import CloudError, _clean
 from sotto_worker.cloud.mail import EMAIL, load_mailer, save_mail_config
 from sotto_worker.cloud.passwords import new_temporary_password
 from sotto_worker.cloud.recordings import Recordings
@@ -96,31 +102,114 @@ def backup(env: Mapping[str, str]) -> Path:
     return target
 
 
+@dataclass(frozen=True)
+class RenameResult:
+    company_id: str
+    previous_name: str
+    name: str
+    changed: bool
+
+
+def rename_company(store: CloudStore, from_name: str, to_name: str) -> RenameResult:
+    """Renames one company's display name in place; preserves id and all company rows.
+    Idempotent when already renamed. Refuses collisions, missing or ambiguous names."""
+    src = _clean(from_name, "source company name", 120)
+    dst = _clean(to_name, "company name", 120)
+    with store._tx() as db:
+        src_rows = db.execute(
+            "SELECT id, name FROM companies WHERE lower(name) = lower(?)", (src,)
+        ).fetchall()
+        dst_rows = db.execute(
+            "SELECT id, name FROM companies WHERE lower(name) = lower(?)", (dst,)
+        ).fetchall()
+        if len(src_rows) > 1:
+            raise CloudError("ambiguous", f"multiple companies named {src!r}")
+        if len(src_rows) == 1:
+            cid, old_name = str(src_rows[0]["id"]), str(src_rows[0]["name"])
+            if any(str(r["id"]) != cid for r in dst_rows):
+                raise CloudError("conflict", f"company {dst!r} already exists")
+            if old_name == dst:
+                return RenameResult(
+                    company_id=cid, previous_name=old_name, name=old_name, changed=False
+                )
+            db.execute(
+                "UPDATE companies SET name = ?, updated_at = ? WHERE id = ?",
+                (dst, dbm.now_ms(), cid),
+            )
+            store.audit(
+                db,
+                "company.renamed",
+                f"{old_name} -> {dst}",
+                company_id=cid,
+                setting_key="name",
+                previous_value=old_name,
+                new_value=dst,
+            )
+            return RenameResult(company_id=cid, previous_name=old_name, name=dst, changed=True)
+        if len(dst_rows) == 1:
+            cid, existing_name = str(dst_rows[0]["id"]), str(dst_rows[0]["name"])
+            return RenameResult(
+                company_id=cid, previous_name=existing_name, name=existing_name, changed=False
+            )
+        raise CloudError("not_found", f"no single company named {src!r}")
+
+
+def rename_company_cmd(env: Mapping[str, str], from_name: str, to_name: str) -> int:
+    """CLI wrapper around `rename_company`: prints result or refusal and returns exit code."""
+    store = open_store(env)
+    try:
+        res = rename_company(store, from_name, to_name)
+    except CloudError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    finally:
+        store.close()
+    if res.changed:
+        print(f"renamed {res.previous_name!r} to {res.name!r} ({res.company_id})")
+    else:
+        print(f"no change: company is already named {res.name!r} ({res.company_id})")
+    return 0
+
+
 def add_verticals_cmd(env: Mapping[str, str], company: str, seed_dir: Path | None = None) -> int:
-    """D-158: adds (or updates, by name) the seed verticals of one named company. Only a company
-    with its own file in `seed/verticals/` gets any; a re-run never duplicates."""
+    """D-158: adds (or updates, by name) the seed verticals of one named company, plus its
+    companion playbook seed if `<slug>-playbook.yaml` exists. Only a company with its own file
+    in `seed/verticals/` gets any; a re-run never duplicates."""
     import yaml
 
     from sotto_worker.cloud.verticals import VerticalsStore
 
     store = open_store(env)
-    company_id = store.company_by_name(company)
-    if company_id is None:
-        print(f"no single company named {company!r}", file=sys.stderr)
-        return 1
-    slug = company.strip().lower().replace(" ", "-")
-    # Company names come from self-signup (D-068): only a plain slug may name a seed file.
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", slug):
-        print(f"no seed verticals for {company!r}", file=sys.stderr)
-        return 1
-    path = (seed_dir or SEED / "verticals") / f"{slug}.yaml"
-    if not path.exists():
-        print(f"no seed verticals for {company!r} ({path.name})", file=sys.stderr)
-        return 1
-    items = yaml.safe_load(path.read_text(encoding="utf-8")) or []
-    out = VerticalsStore(store).upsert_seed(company_id, items)
-    print(f"{out['added']} verticals added, {out['updated']} updated for {company}")
-    return 0
+    try:
+        company_id = store.company_by_name(company)
+        if company_id is None:
+            print(f"no single company named {company!r}", file=sys.stderr)
+            return 1
+        slug = re.sub(r"\s+", "-", company.strip().lower())
+        # Company names come from self-signup (D-068): only a plain slug may name a seed file.
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", slug):
+            print(f"no seed verticals for {company!r}", file=sys.stderr)
+            return 1
+        base_dir = seed_dir or SEED / "verticals"
+        path = base_dir / f"{slug}.yaml"
+        if not path.exists():
+            print(f"no seed verticals for {company!r} ({path.name})", file=sys.stderr)
+            return 1
+        items = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+        out = VerticalsStore(store).upsert_seed(company_id, items)
+        playbook_path = base_dir / f"{slug}-playbook.yaml"
+        if playbook_path.exists():
+            playbook_items = yaml.safe_load(playbook_path.read_text(encoding="utf-8")) or []
+            pb = store.repos.playbook.upsert_seed(company_id, playbook_items)
+            print(
+                f"{out['added']} verticals added, {out['updated']} updated;"
+                f" {pb['added']} playbook entries added, {pb['updated']} updated for {company}"
+            )
+        else:
+            print(f"{out['added']} verticals added, {out['updated']} updated for {company}")
+        return 0
+    finally:
+        store.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -139,9 +228,26 @@ def main(argv: list[str] | None = None) -> int:
     test = sub.add_parser("email-test")
     test.add_argument("--to", required=True)
     examples = sub.add_parser("add-examples")
-    examples.add_argument("--company", required=True, help="the company's name, e.g. Zylker")
+    examples.add_argument(
+        "--company", required=True, help='the company\'s name, e.g. "AGN IT Services"'
+    )
     add_verticals = sub.add_parser("add-verticals")
-    add_verticals.add_argument("--company", required=True, help="the company's name, e.g. Zylker")
+    add_verticals.add_argument(
+        "--company", required=True, help='the company\'s name, e.g. "AGN IT Services"'
+    )
+    rename = sub.add_parser("rename-company")
+    rename.add_argument(
+        "--from",
+        dest="from_name",
+        required=True,
+        help="current company display name (case-insensitive)",
+    )
+    rename.add_argument(
+        "--to",
+        dest="to_name",
+        required=True,
+        help='new company display name, e.g. "AGN IT Services"',
+    )
     bench = sub.add_parser("benchmark")
     bench.add_argument("--provider", required=True, help="catalog vendor id, e.g. groq")
     bench.add_argument("--model", required=True)
@@ -208,6 +314,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "add-verticals":
         return add_verticals_cmd(env, args.company)
+    if args.cmd == "rename-company":
+        return rename_company_cmd(env, args.from_name, args.to_name)
     if args.cmd == "create-owner":
         store = open_store(env)
         if store.owner_exists():

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from sotto_worker.cloud import db as dbm
@@ -36,6 +37,71 @@ class PlaybookRepository(Repository):
             if added:
                 self.audit(db, "playbook.examples", f"{added} added", company_id=company_id)
         return added
+
+    def upsert_seed(self, company_id: str, items: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+        """Adds or updates seed playbook entries by question for one company; never deletes.
+        Unchanged rows are left untouched; changed rows update in place keeping their id."""
+        cleaned = [self._entry_enriched(dict(item)) for item in items]
+        t = dbm.now_ms()
+        added = updated = 0
+        with self._tx() as db:
+            for q, a, tags, details, follow_up, kind in cleaned:
+                have = db.execute(
+                    "SELECT id, answer, tags_json, details, follow_up, kind FROM playbook"
+                    " WHERE company_id = ? AND question = ? ORDER BY rowid LIMIT 1",
+                    (company_id, q),
+                ).fetchone()
+                if have is None:
+                    db.execute(
+                        "INSERT INTO playbook("
+                        " id, company_id, question, answer, tags_json,"
+                        " details, follow_up, kind, updated_at"
+                        ") VALUES (?,?,?,?,?,?,?,?,?)",
+                        (
+                            str(uuid.uuid4()),
+                            company_id,
+                            q,
+                            a,
+                            json.dumps(tags),
+                            details,
+                            follow_up,
+                            kind,
+                            t,
+                        ),
+                    )
+                    added += 1
+                    continue
+                if (
+                    str(have["answer"]) == a
+                    and json.loads(have["tags_json"]) == tags
+                    and str(have["details"] or "") == details
+                    and str(have["follow_up"] or "") == follow_up
+                    and str(have["kind"] or "faq") == kind
+                ):
+                    continue
+                db.execute(
+                    "UPDATE playbook SET answer = ?, tags_json = ?, details = ?,"
+                    " follow_up = ?, kind = ?, updated_at = ? WHERE id = ? AND company_id = ?",
+                    (
+                        a,
+                        json.dumps(tags),
+                        details,
+                        follow_up,
+                        kind,
+                        t,
+                        have["id"],
+                        company_id,
+                    ),
+                )
+                updated += 1
+            if added or updated:
+                self.audit(
+                    db,
+                    "playbook.seeded",
+                    f"{added} added, {updated} updated",
+                    company_id=company_id,
+                )
+        return {"added": added, "updated": updated}
 
     def playbook(self, company_id: str) -> list[dict[str, Any]]:
         rows = self._q(

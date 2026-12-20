@@ -1,0 +1,113 @@
+# Selling verticals for AGN IT Services (D-158, M-005). Data only: loaded by
+# `python -m sotto_worker.cloud add-verticals --company "AGN IT Services"`; no other company gets these.
+# Rule (suggest.md): no prices, discounts, service targets or dates here; those come only from the playbook.
+#
+# Official sources for Zoho and Gallabox:
+#   Zoho:      https://www.zoho.com/crm/
+#              https://www.zoho.com/crm/features.html
+#              https://www.zoho.com/one/
+#              https://www.zoho.com/security.html
+#   Gallabox:  https://gallabox.com/
+#              https://gallabox.com/whatsapp-business-api
+#              https://gallabox.com/pricing   (plan and feature names only, never prices)
+#   Claude Lab: AGN IT Services internal sales playbook (prices, dates, venue and seats live in agn-it-services-playbook.yaml)
+- name: Zoho
+  description: >-
+    Zoho CRM and Zoho One for growing companies that want sales, marketing, finance and
+    support on one connected platform.
+  metadata:
+    - key: Who buys
+      value: Founders, managing directors and heads of sales of growing companies
+    - key: In the meeting
+      value: Sales head, sales ops or CRM admin, often finance or IT for Zoho One
+    - key: Top pains
+      value: Manual follow-ups and contact tracking; teams working in silos stall deals; too many disconnected tools
+    - key: Top objections
+      value: We already have a CRM; migration effort and adoption risk; is our data safe
+    - key: Key terms
+      value: Zia, Zia Agents, Blueprint, Cadences, Canvas, CPQ, territory management, Zoho One
+    - key: Safe proof
+      value: AI assistant Zia, process enforcement with Blueprint, wide integration catalogue, data encrypted at rest and in transit, SSO and MFA
+  prompt: >-
+    This call sells Zoho CRM or Zoho One. Discover first: what they use today for leads and
+    deals, how many tools the team switches between, where deals stall, who owns the process
+    and who must approve. Tie every answer to a pain they named: follow-ups that slip (Cadences,
+    Zia), steps people skip (Blueprint), sales and finance in separate tools (Zoho One).
+    For "we already have a CRM", ask what is missing before comparing. For migration worries,
+    ask about data volume and must-keep workflows, then offer a scoped demo with their own
+    pipeline. Safe proof: encryption at rest and in transit, SSO and MFA, customer data stays
+    the customer's. Never promise prices, discounts, licence counts, go-live dates, custom
+    development or certifications by name unless the playbook states them. Next step: a demo
+    or trial set-up with the decision maker present.
+- name: Gallabox
+  description: >-
+    Gallabox: WhatsApp-first conversation platform with chatbots, broadcasts, a shared team
+    inbox and AI agents to qualify and convert leads.
+  metadata:
+    - key: Who buys
+      value: Sales heads, founders, marketing and CX leads running WhatsApp at scale
+    - key: In the meeting
+      value: Sales or marketing head, support lead, someone who owns the CRM
+    - key: Top pains
+      value: Inquiries go unanswered or to the wrong person; campaigns with no feedback loop; CRM blind to WhatsApp chats
+    - key: Top objections
+      value: WhatsApp rules and template approval; we already use the WhatsApp app; does it work with our CRM
+    - key: Key terms
+      value: WhatsApp Business API, chatbots, broadcast, sequences, Flows, Click-to-WhatsApp ads, team inbox
+    - key: Safe proof
+      value: Official Meta Business Partner; integrations with Zoho CRM, HubSpot, Salesforce and more
+  prompt: >-
+    This call sells Gallabox on the WhatsApp Business API. Discover: how leads reach them on
+    WhatsApp today, how many people answer, how fast, what happens after hours, and whether
+    chats are logged in their CRM. Map pains to features: missed or misrouted inquiries (team
+    inbox, chatbot routing), cold leads (sequences, broadcast), ad leads (Click-to-WhatsApp),
+    CRM gaps (Zoho CRM, HubSpot or Salesforce integration). For "we use the WhatsApp app",
+    ask how they share one number across a team and track follow-ups. For policy worries,
+    explain that business messages follow Meta's template and opt-in rules, and Gallabox is an
+    official Meta Business Partner. Never promise prices, message costs, plan limits, approval
+    times for templates, uptime or which plan includes a feature unless the playbook states it.
+    Next step: a demo on their own use case with the person who owns the CRM.
+- name: Claude Lab
+  description: >-
+    Hands-on in-person workshop for business owners and MDs to build a working Claude AI
+    assistant on their laptop for one real weekly task, guided live by Saeeda.
+  metadata:
+    - key: Who buys
+      value: Business owners and MDs only. Note non-owners or managers in Zoho for separate corporate team sessions instead of booking them into this room.
+    - key: Goal
+      value: Fill all paid seats for the room. Check the playbook for the live seat cap, price, date, start time, venue, booking deadline and daily funnel targets.
+    - key: Must not sell
+      value: 'Never sell the deeper follow-on roadmap. If asked about deeper help, say: "Saeeda covers that at the end of the Lab — come and see it."'
+    - key: Contact order
+      value: "Warmest first: BNI, PBC, Zoho past enquiries and open deals, Gulf News AI quiz leads, Saeeda's WA contacts. Personal WA only, never cold-call or broadcast; ask warm BNI on WA before calling."
+    - key: CLOSER call steps
+      value: "Ten-minute call, owner talks most: Qualify owner/MD; Clarify why now; Label one weekly task; Overview past tries; Sell result; Ask and pause five seconds; Explain one worry; Reinforce with link."
+    - key: Top objections
+      value: YouTube, ChatGPT/Zoho, send manager, busy/bad day, send details, pitch after, cost, online, catch, non-tech, think/partner, team/vendor trust. Answer with a question, one exchange; check playbook.
+    - key: WhatsApp opener
+      value: "Personal note from Mahsa at AGN about Saeeda's hands-on Claude Lab for owners: build an assistant on your laptop for a weekly task, one personal reason, and ask for a ten-minute call."
+    - key: WhatsApp follow-ups
+      value: 'Next-day follow-up: ask if AI is on their list or not a priority now. Two-day final note: seats are filling, reply "seat" for details. Max three messages total; never fake seat counts.'
+    - key: After-they-pay checklist
+      value: "Within an hour: send confirmation and bring-laptop note, ask their first task, log source, Lab Paid stage and exact words in Zoho, add to Saeeda's sheet, and send day-before and morning reminders."
+    - key: Bring-a-Friend script
+      value: "Call buyers within two days of payment (three minutes): thank and confirm, ask first task, calm doubts first, ask for a busy BNI/supplier/partner owner friend, send forwardable WA text, log in Zoho."
+    - key: Existing-prospect invite
+      value: "Short CLOSER call to open Zoho deals: prep CRM card, uncover one task, label lost hours, paint working assistant, probe polite cover, lock seat or callback time, optional brief bridge with Saeeda."
+    - key: Safe proof and rules
+      value: Hands-on room build, no tech skills needed, Saeeda's long software background, AGN Microsoft/AWS/Zoho partner. Never guess unconfirmed prices, dates, venue or seats; say you will check with Saeeda.
+  prompt: >-
+    This call books paid seats for AGN IT Services' Claude Lab, led by Saeeda, where business
+    owners build a working Claude AI assistant on their laptop for one weekly task. Qualify
+    owner or MD first; note non-owners in Zoho for team sessions. Follow six-step CLOSER and
+    let the owner talk most: Clarify why AI matters now, Label one painful weekly task in
+    their words, Overview past tries, Sell the working assistant, Explain one worry, Reinforce
+    and send the link on the call. For the Ask, pull price, date, time, venue and seat cap
+    from the playbook, then pause silently five seconds. Never sell the deeper roadmap; say:
+    "Saeeda covers that at the end of the Lab — come and see it." Avoid three mistakes:
+    lecturing on Claude for minutes, offering details before asking, or ending without a link
+    sent or fixed callback. Answer worries with a question, max one exchange; three objections
+    means move on politely. On Bring-a-Friend calls, thank and calm doubts first, then ask for
+    a busy owner friend. On existing-prospect calls, find their task first and probe polite
+    cover. Never state prices, dates, venue, discounts or seat counts absent from the playbook;
+    check with Saeeda instead.
