@@ -117,7 +117,7 @@ describe("cardsReducer", () => {
         msg({
           card_id: H,
           seq: 0,
-          delta: "Let me confirm.",
+          delta: "I'm not sure. Let me check and tell you.",
           type: "holding",
           source: "holding",
           done: true,
@@ -160,7 +160,7 @@ describe("cardsReducer", () => {
     const holding = msg({
       card_id: H,
       seq: 0,
-      delta: "Let me confirm that.",
+      delta: "I'm not sure. Let me check and tell you.",
       type: "holding",
       source: "holding",
       done: true,
@@ -391,6 +391,182 @@ describe("cardsReducer", () => {
         card(msg({ card_id: B, seq: 0, delta: "T2", turn_id: T2, done: true }), 330),
       ]);
       expect(selectCards(s).map((c) => c.id)).toEqual([C, B, A]);
+    });
+  });
+
+  describe("card hold and Got it release (D-165)", () => {
+    const W = "6f1c2a52-3b7e-4d0a-9a51-0c3f8e2b7d19";
+
+    it("holds a newly opened non-warning card and updates customerSaidMore on card_hold", () => {
+      const s1 = run([
+        { type: "turn_end", now: 0, turnId: T1 },
+        card(msg({ card_id: A, seq: 0, delta: "Offer a site visit.", turn_id: T1, done: true })),
+      ]);
+      expect(selectCards(s1)[0]).toMatchObject({
+        id: A,
+        held: true,
+        customerSaidMore: false,
+        acknowledged: false,
+      });
+
+      const s2 = cardsReducer(s1, {
+        type: "card_hold",
+        cardId: A,
+        held: true,
+        customerSaidMore: true,
+      });
+      expect(selectCards(s2)[0]).toMatchObject({
+        id: A,
+        held: true,
+        customerSaidMore: true,
+        acknowledged: false,
+      });
+
+      // Server releasing a different card does not disturb the held card.
+      const s3 = cardsReducer(s2, {
+        type: "card_hold",
+        cardId: B,
+        held: false,
+        customerSaidMore: false,
+      });
+      expect(s3).toBe(s2);
+
+      // Server releasing the held card clears hold and hint.
+      const s4 = cardsReducer(s2, {
+        type: "card_hold",
+        cardId: A,
+        held: false,
+        customerSaidMore: false,
+      });
+      expect(selectCards(s4)[0]).toMatchObject({
+        id: A,
+        held: false,
+        customerSaidMore: false,
+        acknowledged: false,
+      });
+    });
+
+    it("got_it acknowledges the card, clears hold/hint, and ignores late card_hold for it", () => {
+      const s1 = run([
+        card(msg({ card_id: A, seq: 0, delta: "Answer A.", done: true })),
+        { type: "card_hold", cardId: A, held: true, customerSaidMore: true },
+        { type: "got_it", cardId: A },
+      ]);
+      expect(s1.heldCardId).toBeNull();
+      expect(s1.customerSaidMore).toBe(false);
+      expect(selectCards(s1)[0]).toMatchObject({
+        id: A,
+        held: false,
+        customerSaidMore: false,
+        acknowledged: true,
+      });
+
+      // Stale card_hold(held=true) arriving after got_it does not re-hold an acknowledged card.
+      const s2 = cardsReducer(s1, {
+        type: "card_hold",
+        cardId: A,
+        held: true,
+        customerSaidMore: true,
+      });
+      expect(s2).toBe(s1);
+    });
+
+    it("late answer replacing a held holding card of the same turn transfers hold and customerSaidMore", () => {
+      const s = run([
+        { type: "turn_end", now: 0, turnId: T1 },
+        card(
+          msg({
+            card_id: H,
+            seq: 0,
+            delta: "I'm not sure. Let me check and tell you.",
+            type: "holding",
+            source: "holding",
+            turn_id: T1,
+            done: true,
+          }),
+          1000,
+        ),
+        { type: "card_hold", cardId: H, held: true, customerSaidMore: true },
+        card(
+          msg({
+            card_id: A,
+            seq: 0,
+            delta: "District cooling is billed separately.",
+            source: "ai",
+            turn_id: T1,
+            done: true,
+          }),
+          1500,
+        ),
+      ]);
+      expect(s.heldCardId).toBe(A);
+      expect(s.customerSaidMore).toBe(true);
+      expect(selectCards(s)).toHaveLength(1);
+      expect(selectCards(s)[0]).toMatchObject({
+        id: A,
+        held: true,
+        customerSaidMore: true,
+        acknowledged: false,
+      });
+    });
+
+    it("a new non-warning card on the next turn takes hold with customerSaidMore reset", () => {
+      const s = run([
+        { type: "turn_end", now: 0, turnId: T1 },
+        card(msg({ card_id: A, seq: 0, delta: "First.", turn_id: T1, done: true })),
+        { type: "card_hold", cardId: A, held: true, customerSaidMore: true },
+        { type: "turn_end", now: 5000, turnId: T2 },
+        card(msg({ card_id: B, seq: 0, delta: "Second.", turn_id: T2, done: true })),
+      ]);
+      expect(s.heldCardId).toBe(B);
+      expect(s.customerSaidMore).toBe(false);
+      expect(selectCards(s).map((c) => [c.id, c.held, c.customerSaidMore])).toEqual([
+        [B, true, false],
+        [A, false, false],
+      ]);
+    });
+
+    it("warning cards never steal hold or clear customerSaidMore", () => {
+      const s = run([
+        { type: "turn_end", now: 0, turnId: T1 },
+        card(msg({ card_id: A, seq: 0, delta: "Offer a viewing.", turn_id: T1, done: true })),
+        { type: "card_hold", cardId: A, held: true, customerSaidMore: true },
+        card(
+          msg({
+            card_id: W,
+            seq: 0,
+            delta: "Do not promise custom SLAs.",
+            type: "warning",
+            source: "ai",
+            turn_id: T1,
+            done: true,
+          }),
+        ),
+      ]);
+      expect(s.heldCardId).toBe(A);
+      expect(s.customerSaidMore).toBe(true);
+      const cards = selectCards(s);
+      expect(cards.find((c) => c.id === W)).toMatchObject({
+        held: false,
+        customerSaidMore: false,
+      });
+      expect(cards.find((c) => c.id === A)).toMatchObject({
+        held: true,
+        customerSaidMore: true,
+      });
+    });
+
+    it("reset clears hold, customerSaidMore, and acknowledgedIds", () => {
+      const s = run([
+        card(msg({ card_id: A, seq: 0, delta: "A.", done: true })),
+        { type: "card_hold", cardId: A, held: true, customerSaidMore: true },
+        { type: "got_it", cardId: A },
+        { type: "reset" },
+      ]);
+      expect(s).toEqual(initialCardsState);
+      expect(s.heldCardId).toBeNull();
+      expect(s.customerSaidMore).toBe(false);
+      expect(s.acknowledgedIds).toEqual({});
     });
   });
 });

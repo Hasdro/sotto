@@ -83,6 +83,19 @@ class DemoClientMessage7(BaseModel):
     ]
 
 
+class DemoClientMessage8(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    type: Literal["got_it"]
+    card_id: Annotated[
+        StrictStr,
+        Field(
+            pattern="^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        ),
+    ]
+
+
 class DemoClientMessage(
     RootModel[
         DemoClientMessage1
@@ -92,6 +105,7 @@ class DemoClientMessage(
         | DemoClientMessage5
         | DemoClientMessage6
         | DemoClientMessage7
+        | DemoClientMessage8
     ]
 ):
     root: (
@@ -102,6 +116,7 @@ class DemoClientMessage(
         | DemoClientMessage5
         | DemoClientMessage6
         | DemoClientMessage7
+        | DemoClientMessage8
     )
 
 
@@ -276,6 +291,21 @@ class DemoServerMessage11(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
+    type: Literal["card_hold"]
+    card_id: Annotated[
+        StrictStr,
+        Field(
+            pattern="^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        ),
+    ]
+    held: StrictBool
+    customer_said_more: StrictBool
+
+
+class DemoServerMessage12(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
     type: Literal["error"]
     message: Annotated[StrictStr, Field(min_length=1)]
 
@@ -293,6 +323,7 @@ class DemoServerMessage(
         | DemoServerMessage9
         | DemoServerMessage10
         | DemoServerMessage11
+        | DemoServerMessage12
     ]
 ):
     root: (
@@ -307,4 +338,5 @@ class DemoServerMessage(
         | DemoServerMessage9
         | DemoServerMessage10
         | DemoServerMessage11
+        | DemoServerMessage12
     )

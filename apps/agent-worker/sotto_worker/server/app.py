@@ -567,6 +567,8 @@ def create_app(
                     await send(
                         {"type": "regenerated", "card_id": msg.card_id, "outcome": "unknown"}
                     )
+                elif msg.type == "got_it":
+                    pass
         except WebSocketDisconnect:
             pass
         finally:

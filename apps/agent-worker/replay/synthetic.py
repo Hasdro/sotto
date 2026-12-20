@@ -59,6 +59,9 @@ class LatencyProfile:
     pace_step: int = 3
     pace_wait_ms: int = 0
     min_card_ms: int = 0
+    # D-165: agent "Got it" delay before releasing a held card (0 = immediate tick after card).
+    got_it_delay_ms: int = 0
+    card_release: str = "got_it"
 
 
 class ProvidersDown(RuntimeError):
@@ -93,12 +96,14 @@ class _JitterLLM:
         self.requests = 0
         self.in_chars = 0
         self.out_chars = 0
+        self.last_user_content = ""
 
     async def warm(self) -> None:
         return None
 
     async def stream(self, req: LLMRequest) -> AsyncIterator[LLMChunk]:
         self.requests += 1
+        self.last_user_content = req.messages[-1].content if req.messages else ""
         msg_chars = sum(len(m.content) for m in req.messages)
         self.in_chars += len(req.system) + msg_chars
         await self._clock.sleep(self._rng.lognormvariate(0, self._spread) * self._p50)
@@ -161,6 +166,8 @@ class ReplayReport:
     # newer waiting card replaced before they were shown.
     dwell_waits: list[int] = field(default_factory=list)
     dwell_superseded: int = 0
+    # D-165: hold wait durations (ms) recorded when queued customer turns release on "Got it".
+    hold_waits: list[int] = field(default_factory=list)
     cards: int = 0
     agent_triggered: int = 0
     unmet_expectations: list[str] = field(default_factory=list)
@@ -519,6 +526,27 @@ def populate_report_cost(report: ReplayReport, config: RoutingConfig, calls: int
     report.cost_per_call_usd = estimate_per_call_token_cost(report, table, catalog, config, calls)
 
 
+async def _advance_with_hold(
+    clock: FakeClock,
+    session: CallSession,
+    until_ms: int,
+    release_slot: list[int | None],
+) -> None:
+    """Advance `clock` to `until_ms`, ticking `session.got_it()` whenever a hold delay expires."""
+    step_ms = 50
+    while clock.now_ms() < until_ms:
+        rel = release_slot[0]
+        if rel is not None and rel <= clock.now_ms():
+            await session.got_it()
+            continue
+        stop_at = min(until_ms, rel) if rel is not None else until_ms
+        chunk = min(step_ms, max(stop_at - clock.now_ms(), 1))
+        await clock.advance(chunk)
+    rel = release_slot[0]
+    if rel is not None and rel <= clock.now_ms():
+        await session.got_it()
+
+
 async def replay_synthetic(
     scenarios: Sequence[Scenario],
     profile: LatencyProfile,
@@ -533,6 +561,8 @@ async def replay_synthetic(
         rng = random.Random(f"{profile.seed}:{scenario.id}")  # noqa: S311 - latency simulation, not security
         base = build_demo_runtime(clock, {}, force_fake=True)
         company, playbook = apply_scenario_overrides(base, scenario)
+        if profile.card_release != company.card_release:
+            company = company.with_overrides(card_release=profile.card_release)
         primary = _JitterLLM(
             clock,
             rng,
@@ -576,6 +606,7 @@ async def replay_synthetic(
         scenario_pw_records: list[CardTimingRecord] = []
         escalations: list[Escalation] = []
         call_state_updates = 0
+        hold_release_at: list[int | None] = [None]
 
         shown_at: list[tuple[int, str | None, str]] = []
 
@@ -607,6 +638,19 @@ async def replay_synthetic(
             nonlocal call_state_updates
             call_state_updates += 1
 
+        async def on_hold_state(
+            _card_id: str,
+            held: bool,
+            _customer_said_more: bool,
+            release_slot: list[int | None] = hold_release_at,
+            clk: FakeClock = clock,
+        ) -> None:
+            if held:
+                if release_slot[0] is None and profile.got_it_delay_ms > 0:
+                    release_slot[0] = clk.now_ms() + profile.got_it_delay_ms
+            else:
+                release_slot[0] = None
+
         session = CallSession(
             call_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"sotto-replay:{scenario.id}")),
             company=company,
@@ -621,6 +665,8 @@ async def replay_synthetic(
             game_plan=scenario.game_plan,
             vertical=vertical,
             on_call_state=on_call_state,
+            card_hold_enabled=True,
+            on_hold_state=on_hold_state,
         )
         if not holding_line:
             session.holding_at_ms = 10**9  # model path only
@@ -631,49 +677,128 @@ async def replay_synthetic(
         overlapped = False
         pending_check: tuple[int, ScriptLine, int, int, int, bool] | None = None
 
-        for idx, line in enumerate(scenario.lines):
-            if overlapped:
-                t = clock.now_ms()
-                await clock.advance(profile.final_after_t0_ms)
-                overlapped = False
-            else:
+        if profile.got_it_delay_ms > 0:
+            for line in scenario.lines:
                 t += line.gap_ms + line.duration_ms
-                await clock.advance(max(t + profile.final_after_t0_ms - clock.now_ms(), 0))
-            before_cards = len([c for c in cards if c.seq == 0])
-            before_esc = len(escalations)
-            before_recs = len(scenario_records)
-            repeat_candidate = tracker.is_repeat_candidate(line, playbook)
-            if line.simulate_policy_watch_failure:
-                pw_proxy.fail_next = True
-            event = TranscriptEvent(
-                speaker=line.speaker,
-                text=line.text,
-                final=True,
-                start_ms=max(t - line.duration_ms, 0),
-                end_ms=t,
-            )
-            await session.on_transcript(event, t0_ms=t)
-            if line.overlap_next_ms is not None:
-                await clock.advance(line.overlap_next_ms)
-                overlapped = True
-                pending_check = (
-                    idx,
-                    line,
-                    before_cards,
-                    before_esc,
-                    before_recs,
-                    repeat_candidate,
+                target_ms = t + profile.final_after_t0_ms
+                await _advance_with_hold(clock, session, target_ms, hold_release_at)
+                if line.simulate_policy_watch_failure:
+                    pw_proxy.fail_next = True
+                before_non_warn = len([c for c in cards if c.seq == 0 and c.type != "warning"])
+                event = TranscriptEvent(
+                    speaker=line.speaker,
+                    text=line.text,
+                    final=True,
+                    start_ms=max(t - line.duration_ms, 0),
+                    end_ms=t,
                 )
-                continue
+                await session.on_transcript(event, t0_ms=t)
+                if line.speaker == "agent":
+                    after_non_warn = len([c for c in cards if c.seq == 0 and c.type != "warning"])
+                    report.agent_triggered += max(0, after_non_warn - before_non_warn)
+            if hold_release_at[0] is None:
+                await clock.advance(6000)
+            if hold_release_at[0] is not None:
+                await _advance_with_hold(clock, session, hold_release_at[0], hold_release_at)
+                await clock.advance(6000)
+            llm_turn_records.extend(r for r in scenario_records if r.source in ("ai", "backup"))
+            history_lines = [f"{ln.speaker}: {ln.text}" for ln in scenario.lines]
+            last_text = scenario.lines[-1].text if scenario.lines else ""
+            for nc in [c for c in cards if c.seq == 0 and c.type != "warning"]:
+                if nc.source in ("ai", "backup"):
+                    report.quality.scores.append(
+                        judge_card_stub(
+                            card_id=nc.card_id,
+                            card_text=_card_full_text(cards, nc.card_id),
+                            turn_text=last_text,
+                            history=history_lines,
+                        )
+                    )
+        else:
+            for idx, line in enumerate(scenario.lines):
+                if overlapped:
+                    t = clock.now_ms()
+                    await clock.advance(profile.final_after_t0_ms)
+                    overlapped = False
+                else:
+                    t += line.gap_ms + line.duration_ms
+                    await clock.advance(max(t + profile.final_after_t0_ms - clock.now_ms(), 0))
+                before_cards = len([c for c in cards if c.seq == 0])
+                before_esc = len(escalations)
+                before_recs = len(scenario_records)
+                repeat_candidate = tracker.is_repeat_candidate(line, playbook)
+                if line.simulate_policy_watch_failure:
+                    pw_proxy.fail_next = True
+                event = TranscriptEvent(
+                    speaker=line.speaker,
+                    text=line.text,
+                    final=True,
+                    start_ms=max(t - line.duration_ms, 0),
+                    end_ms=t,
+                )
+                await session.on_transcript(event, t0_ms=t)
+                if line.overlap_next_ms is not None:
+                    await clock.advance(line.overlap_next_ms)
+                    overlapped = True
+                    pending_check = (
+                        idx,
+                        line,
+                        before_cards,
+                        before_esc,
+                        before_recs,
+                        repeat_candidate,
+                    )
+                    continue
 
-            await clock.advance(6000)
-            t = clock.now_ms() - profile.final_after_t0_ms
+                await clock.advance(6000)
+                t = clock.now_ms() - profile.final_after_t0_ms
+                if pending_check is not None:
+                    flush_pending_check(
+                        pending=pending_check,
+                        end_cards=before_cards,
+                        end_esc=before_esc,
+                        end_recs=before_recs,
+                        report=report,
+                        scenario=scenario,
+                        session=session,
+                        playbook=playbook,
+                        tracker=tracker,
+                        cards=cards,
+                        scenario_records=scenario_records,
+                        llm_turn_records=llm_turn_records,
+                        providers_down=profile.providers_down,
+                    )
+                    pending_check = None
+
+                new_cards = [c for c in cards if c.seq == 0][before_cards:]
+                record_evaluated_turn(
+                    report=report,
+                    scenario=scenario,
+                    line=line,
+                    idx=idx,
+                    session=session,
+                    playbook=playbook,
+                    tracker=tracker,
+                    all_cards=cards,
+                    new_cards=new_cards,
+                    escalations_delta=len(escalations) - before_esc,
+                    repeat_candidate=repeat_candidate,
+                    providers_down=profile.providers_down,
+                )
+                llm_turn_records.extend(
+                    r for r in scenario_records[before_recs:] if r.source in ("ai", "backup")
+                )
+                if session.is_card_held:
+                    await session.got_it()
+
             if pending_check is not None:
+                await clock.advance(6000)
+                t = clock.now_ms() - profile.final_after_t0_ms
                 flush_pending_check(
                     pending=pending_check,
-                    end_cards=before_cards,
-                    end_esc=before_esc,
-                    end_recs=before_recs,
+                    end_cards=len([c for c in cards if c.seq == 0]),
+                    end_esc=len(escalations),
+                    end_recs=len(scenario_records),
                     report=report,
                     scenario=scenario,
                     session=session,
@@ -685,45 +810,8 @@ async def replay_synthetic(
                     providers_down=profile.providers_down,
                 )
                 pending_check = None
-
-            new_cards = [c for c in cards if c.seq == 0][before_cards:]
-            record_evaluated_turn(
-                report=report,
-                scenario=scenario,
-                line=line,
-                idx=idx,
-                session=session,
-                playbook=playbook,
-                tracker=tracker,
-                all_cards=cards,
-                new_cards=new_cards,
-                escalations_delta=len(escalations) - before_esc,
-                repeat_candidate=repeat_candidate,
-                providers_down=profile.providers_down,
-            )
-            llm_turn_records.extend(
-                r for r in scenario_records[before_recs:] if r.source in ("ai", "backup")
-            )
-
-        if pending_check is not None:
-            await clock.advance(6000)
-            t = clock.now_ms() - profile.final_after_t0_ms
-            flush_pending_check(
-                pending=pending_check,
-                end_cards=len([c for c in cards if c.seq == 0]),
-                end_esc=len(escalations),
-                end_recs=len(scenario_records),
-                report=report,
-                scenario=scenario,
-                session=session,
-                playbook=playbook,
-                tracker=tracker,
-                cards=cards,
-                scenario_records=scenario_records,
-                llm_turn_records=llm_turn_records,
-                providers_down=profile.providers_down,
-            )
-            pending_check = None
+                if session.is_card_held:
+                    await session.got_it()
 
         await session.close()
         for stage, model in (
@@ -738,6 +826,7 @@ async def replay_synthetic(
             used[2] += model.out_chars
         report.call_ms += t
         report.escalations += len(escalations)
+        report.hold_waits.extend(r.hold_wait_ms for r in scenario_records if r.hold_wait_ms > 0)
         waits, superseded = simulate_dwell(shown_at, profile.min_card_ms)
         report.dwell_waits += waits
         report.dwell_superseded += superseded
@@ -986,9 +1075,23 @@ def format_report(
         *[f"  - {u}" for u in report.unmet_expectations],
         f"Escalations: {report.escalations}",
         format_pace(report, profile),
+        format_hold(report, profile),
         format_quality_report(report.quality),
     ]
     return "\n".join(lines)
+
+
+def format_hold(report: ReplayReport, profile: LatencyProfile) -> str:
+    """D-165: card hold/release mode and wait times for customer turns queued while held."""
+    if report.hold_waits:
+        waits = (
+            f"{len(report.hold_waits)} queued turn(s) waited "
+            f"(p50 {percentile(report.hold_waits, 50)} / "
+            f"p95 {percentile(report.hold_waits, 95)} ms)"
+        )
+    else:
+        waits = "0 turns queued"
+    return f"Card hold ({profile.card_release}, delay {profile.got_it_delay_ms} ms): {waits}"
 
 
 def format_pace(report: ReplayReport, profile: LatencyProfile) -> str:
@@ -1161,4 +1264,162 @@ async def replay_local_stub() -> LocalStubReport:
         backup_fallback_ok=backup_fallback_ok,
         holding_fallback_ok=holding_fallback_ok,
         details=details,
+    )
+
+
+@dataclass(frozen=True)
+class HoldWaitDrillReport:
+    """D-165: synthetic 10-second agent wait drill verifying queued context and release latency."""
+
+    cards: int
+    hold_wait_ms: int
+    p95_ms: int
+    card2_first_delta_ms: int
+    queued_combined: bool
+    no_replacement_during_hold: bool
+    passed: bool
+
+
+async def replay_hold_wait_drill(seed: int = 42) -> HoldWaitDrillReport:
+    """Run a realistic multi-turn call where the agent waits 10 s before ticking 'Got it'."""
+    profile = LatencyProfile(seed=seed)
+    clock = FakeClock()
+    base = build_demo_runtime(clock, {}, force_fake=True)
+    primary = _JitterLLM(
+        clock,
+        random.Random(f"{seed}:hold-drill:primary"),  # noqa: S311 - latency simulation
+        profile.primary_p50_ms,
+        profile.spread,
+        profile.chunk_ms,
+    )
+    backup = _JitterLLM(
+        clock,
+        random.Random(f"{seed}:hold-drill:backup"),  # noqa: S311 - latency simulation
+        profile.backup_p50_ms,
+        profile.spread,
+        profile.chunk_ms,
+    )
+    call_state_llm = _JitterLLM(
+        clock,
+        random.Random(f"{seed}:hold-drill:call_state"),  # noqa: S311 - latency simulation
+        250,
+        0.1,
+        20,
+    )
+    config = RoutingConfig(
+        stages={
+            "suggest": StageRoute(provider="fake", model="primary", first_token_ms=700),
+            "suggest_backup": StageRoute(provider="fake", model="backup", first_token_ms=700),
+            "call_state": StageRoute(provider="fake", model="call_state"),
+        }
+    )
+    adapters: dict[str, LLMAdapter] = {
+        "primary": primary,
+        "backup": backup,
+        "call_state": call_state_llm,
+    }
+    router = ModelRouter(config, partial(_pick, adapters), clock)
+    cards: list[CardMessage] = []
+    records: list[CardTimingRecord] = []
+
+    async def on_card(card: CardMessage) -> None:
+        cards.append(card)
+
+    async def on_escalation(_e: Escalation) -> None:
+        return None
+
+    session = CallSession(
+        call_id=str(uuid.uuid5(uuid.NAMESPACE_URL, "sotto-replay:hold-wait-drill")),
+        company=base.company,
+        router=router,
+        prompts=base.prompts,
+        playbook=base.playbook,
+        clock=clock,
+        on_card=on_card,
+        on_escalation=on_escalation,
+        on_timing=records.append,
+        card_hold_enabled=True,
+    )
+
+    # 1. Customer asks Q1 -> Card 1 shows and is held.
+    t1 = 1000
+    await clock.advance(t1 + profile.final_after_t0_ms)
+    await session.on_transcript(
+        TranscriptEvent(
+            speaker="customer",
+            text="What's the payment plan?",
+            final=True,
+            start_ms=0,
+            end_ms=t1,
+        ),
+        t0_ms=t1,
+    )
+    await clock.advance(50)
+    shown_at = clock.now_ms()
+    card1_id = session.held_card_id
+
+    # 2. Agent waits 10 s; during the hold (+3 s and +6 s) customer says two more turns.
+    t2 = shown_at + 3_000
+    await clock.advance(t2 - clock.now_ms())
+    await session.on_transcript(
+        TranscriptEvent(
+            speaker="customer",
+            text="Our budget cap is 1.5 million dirhams, and Nadia has final sign-off.",
+            final=True,
+            start_ms=t2 - 1500,
+            end_ms=t2,
+        ),
+        t0_ms=t2,
+    )
+
+    t3 = shown_at + 6_000
+    await clock.advance(t3 - clock.now_ms())
+    await session.on_transcript(
+        TranscriptEvent(
+            speaker="customer",
+            text="Another company quoted us 20% less for something similar.",
+            final=True,
+            start_ms=t3 - 1500,
+            end_ms=t3,
+        ),
+        t0_ms=t3,
+    )
+
+    release_at = shown_at + 10_000
+    await clock.advance(release_at - clock.now_ms())
+    no_replacement = (
+        len([c for c in cards if c.seq == 0]) == 1
+        and card1_id is not None
+        and session.held_card_id == card1_id
+        and session.customer_said_more
+    )
+
+    # 3. At +10 s agent ticks "Got it" -> Card 2 generates immediately from BOTH queued turns.
+    released = await session.got_it(card1_id)
+    await clock.advance(6000)
+    await session.close()
+
+    queued_recs = [r for r in records if r.hold_wait_ms > 0]
+    hold_wait_ms = queued_recs[0].hold_wait_ms if queued_recs else 0
+    card2_first_delta_ms = queued_recs[0].first_delta_ms if queued_recs else 10**9
+    prompt_seen = primary.last_user_content or backup.last_user_content
+    queued_combined = "1.5 million" in prompt_seen and "20% less" in prompt_seen
+    p95_ms = summarise(records).p95_ms if records else 0
+    passed = (
+        released
+        and len(records) == 2
+        and no_replacement
+        and queued_combined
+        and hold_wait_ms >= 6500
+        and card2_first_delta_ms <= R1_P95_MS
+        and p95_ms <= R1_P95_MS
+    )
+    return HoldWaitDrillReport(
+        cards=len(records),
+        hold_wait_ms=hold_wait_ms,
+        p95_ms=p95_ms,
+        card2_first_delta_ms=card2_first_delta_ms,
+        queued_combined=queued_combined,
+        no_replacement_during_hold=no_replacement,
+        passed=passed,
     )

@@ -3,6 +3,7 @@ import { themes, UIProvider } from "@sotto/ui";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { CardStack } from "../features/call/components/CardStack";
 import type { CardView } from "../features/cards/reducer";
+import { registerCardRelease } from "../features/cards/releaseChannel";
 import { LocaleProvider } from "../lib/locale";
 
 const card = (id: string, text: string): CardView => ({
@@ -164,7 +165,7 @@ describe("earlier list (UX-13, UX-14)", () => {
   });
 
   it("drops a holding card once a real card for the same turn exists", async () => {
-    const holding = card("h", "Let me confirm.");
+    const holding = card("h", "I'm not sure. Let me check and tell you.");
     holding.type = "holding";
     holding.source = "holding";
     holding.turnKey = "t1";
@@ -176,7 +177,7 @@ describe("earlier list (UX-13, UX-14)", () => {
 
   it("keeps a holding card whose turn has no real card yet, with its dashed edge", async () => {
     const holding = {
-      ...card("h", "Let me confirm."),
+      ...card("h", "I'm not sure. Let me check and tell you."),
       type: "holding" as const,
       source: "holding" as const,
     };
@@ -204,5 +205,123 @@ describe("hero slot (PROD-002 regression)", () => {
     for (let n = 2; n <= ids.length; n++) await view.rerender(tree(n));
     expect(screen.getAllByTestId("hero-card")).toHaveLength(1);
     expect(screen.getByTestId("hero-card")).toHaveTextContent(/Card e\./);
+  });
+});
+
+describe("live Got it release control (D-165)", () => {
+  it.each([
+    ["playbook", card("p1", "From playbook.")],
+    ["ai", ai("a1", "From AI.")],
+    [
+      "holding",
+      {
+        ...card("h1", "I'm not sure. Let me check and tell you."),
+        type: "holding" as const,
+        source: "holding" as const,
+      },
+    ],
+  ])("shows the Got it checkbox on live %s hero cards and invokes onToggle", async (_kind, c) => {
+    const onToggle = jest.fn();
+    await render(
+      <LocaleProvider>
+        <UIProvider direction="ltr">
+          <CardStack cards={[c]} wide listening gotIt={{ onToggle }} />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    const box = screen.getByRole("checkbox", { name: "Got it" });
+    expect(box).not.toBeChecked();
+    await fireEvent.press(box);
+    expect(onToggle).toHaveBeenCalledWith(c.id);
+  });
+
+  it("omits Got it on warning cards and after the call ends (R11 ratings remain)", async () => {
+    const warning = ai("w1", "Do not promise custom SLAs.", {
+      type: "warning",
+      presentation: "warning",
+      label: "Caution",
+    });
+    const view = await render(
+      <LocaleProvider>
+        <UIProvider direction="ltr">
+          <CardStack cards={[warning]} wide listening />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    expect(screen.queryByTestId("hero-card-got-it")).toBeNull();
+
+    await view.rerender(
+      <LocaleProvider>
+        <UIProvider direction="ltr">
+          <CardStack cards={[ai("a2", "Ended AI card.")]} wide listening={false} />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    expect(screen.queryByTestId("hero-card-got-it")).toBeNull();
+    expect(screen.getByTestId("rating-a2")).toBeOnTheScreen();
+  });
+
+  it("shows the quiet more-speech hint when customerSaidMore is true and hides it once ticked", async () => {
+    const held = ai("a3", "Offer a pilot.", { held: true, customerSaidMore: true });
+    const view = await render(
+      <LocaleProvider>
+        <UIProvider direction="ltr">
+          <CardStack cards={[held]} wide listening />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    expect(screen.getByTestId("hero-card-more-hint")).toHaveTextContent(
+      "Customer said more. Tick Got it for a new card.",
+    );
+
+    await view.rerender(
+      <LocaleProvider>
+        <UIProvider direction="ltr">
+          <CardStack
+            cards={[{ ...held, acknowledged: true, held: false, customerSaidMore: false }]}
+            wide
+            listening
+          />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    expect(screen.getByRole("checkbox", { name: "Got it" })).toBeChecked();
+    expect(screen.queryByTestId("hero-card-more-hint")).toBeNull();
+  });
+
+  it("falls back to releaseChannel when no explicit gotIt prop is passed", async () => {
+    const released = jest.fn(() => true);
+    const cleanup = registerCardRelease("c", released);
+    try {
+      await render(
+        <LocaleProvider>
+          <UIProvider direction="ltr">
+            <CardStack cards={[card("p2", "Via channel.")]} wide listening />
+          </UIProvider>
+        </LocaleProvider>,
+      );
+      await fireEvent.press(screen.getByTestId("hero-card-got-it"));
+      expect(released).toHaveBeenCalledWith("p2");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("renders Arabic label and more-speech hint in Arabic RTL", async () => {
+    await render(
+      <LocaleProvider initial="ar">
+        <UIProvider direction="rtl">
+          <CardStack
+            cards={[ai("ar1", "اعرض خطة سنوية.", { held: true, customerSaidMore: true })]}
+            wide
+            listening
+          />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    expect(screen.getByRole("checkbox", { name: "فهمت" })).toBeOnTheScreen();
+    expect(screen.getByTestId("hero-card-more-hint")).toHaveTextContent(
+      "تحدّث العميل أكثر. ضع علامة «فهمت» لبطاقة جديدة.",
+    );
   });
 });

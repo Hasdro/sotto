@@ -143,7 +143,7 @@ export const PAST_CALLS: PastCall[] = [
       {
         type: "holding",
         source: "holding",
-        text: "Good question. Let me confirm that and send it to you today.",
+        text: "I'm not sure. Let me check and tell you.",
         atMs: 9400,
       },
     ],

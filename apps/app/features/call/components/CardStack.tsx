@@ -30,7 +30,10 @@ import { formatNumber } from "../../../lib/i18n";
 import { useI18n } from "../../../lib/locale";
 import { shortcutKeys } from "../../../lib/platform";
 import type { CardView } from "../../cards/reducer";
+import { triggerCardRelease } from "../../cards/releaseChannel";
+import { useCardsText } from "../../cards/strings";
 import { RatingControls, useCanRate } from "../../rating/RatingControls";
+import { useOptionalSharedCall } from "../CallSessionProvider";
 import { usePaceText } from "../paceText";
 import { useCallText } from "../strings";
 import { cardStrings } from "./strings";
@@ -77,6 +80,14 @@ type Props = {
   practice?: boolean;
   /** D-159: Regenerate on the live AI hero card (call_pace on). */
   regenerate?: RegenerateControl | null | undefined;
+  /** D-165: live "Got it" release control (falls back to shared session / releaseChannel). */
+  gotIt?:
+    | {
+        onToggle: (cardId: string) => void;
+        customerSaidMore?: boolean | undefined;
+      }
+    | null
+    | undefined;
 };
 
 /** D-159: ask for another card; `state` = the one in flight, or the card nothing new came for. */
@@ -103,9 +114,12 @@ export function CardStack({
   speaking = false,
   practice = false,
   regenerate = null,
+  gotIt = null,
 }: Props) {
   const { t, locale } = useI18n();
   const ct = useCallText();
+  const tCards = useCardsText();
+  const shared = useOptionalSharedCall();
   const strings = useCardStrings();
   const cardStyleGate = useFeature("card_style_v2");
   const showWhy = cardStyleGate.state === "available";
@@ -123,6 +137,29 @@ export function CardStack({
     [hero],
   );
   const heroWhyOpen = Boolean(hero && !listening && showWhy && whyOpenId === hero.id);
+  const heroGotIt =
+    listening && hero && hero.type !== "warning" && hero.presentation !== "warning"
+      ? (() => {
+          const sharedGotIt =
+            shared && shared.session.state.callId === hero.callId
+              ? shared.session.gotIt
+              : undefined;
+          const onToggle =
+            gotIt?.onToggle ??
+            sharedGotIt ??
+            ((id: string) => {
+              triggerCardRelease(hero.callId, id);
+            });
+          const checked = Boolean(hero.acknowledged);
+          const customerSaidMore = Boolean(gotIt?.customerSaidMore ?? hero.customerSaidMore);
+          return {
+            label: tCards("gotIt.label"),
+            checked,
+            onToggle: () => onToggle(hero.id),
+            hint: customerSaidMore && !checked ? tCards("gotIt.moreHint") : null,
+          };
+        })()
+      : null;
   useAnnounceWhenDone(hero, heroParts, listening);
   const writing = Boolean(hero && !hero.done);
   const shown = all ? earlier : earlier.slice(0, EARLIER_LIMIT);
@@ -143,6 +180,7 @@ export function CardStack({
             text={heroParts.displayText}
             done={hero.done}
             wide={wide}
+            gotIt={heroGotIt}
             strings={strings(hero.type, hero.source)}
           />
           <HeroActions

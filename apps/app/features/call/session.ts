@@ -68,7 +68,9 @@ export type SessionAction =
   /** D-159: Regenerate was asked for this card; the button stays disabled until `regenerated`. */
   | { type: "regenerate_requested"; cardId: string }
   /** D-159: no answer came (an older server, a lost message): release the button. */
-  | { type: "regenerate_timeout"; cardId: string };
+  | { type: "regenerate_timeout"; cardId: string }
+  /** D-165: the agent ticked "Got it" on a live suggestion card. */
+  | { type: "got_it"; cardId: string };
 
 /** Transcript lines kept in memory per call. */
 export const MAX_TRANSCRIPT = 200;
@@ -118,6 +120,12 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       return state.regenerate?.cardId === action.cardId && state.regenerate.status === "running"
         ? { ...state, regenerate: null }
         : state;
+    case "got_it":
+      if (state.phase !== "live") return state;
+      return {
+        ...state,
+        cards: cardsReducer(state.cards, { type: "got_it", cardId: action.cardId }),
+      };
     case "dismiss_ended":
       if (state.phase !== "ended") return state;
       return {
@@ -226,6 +234,17 @@ function applyServer(state: SessionState, msg: DemoServerMessage, now: number): 
       return {
         ...state,
         regenerate: msg.outcome === "skip" ? { cardId: msg.card_id, status: "none" } : null,
+      };
+    case "card_hold":
+      if (state.phase !== "live") return state;
+      return {
+        ...state,
+        cards: cardsReducer(state.cards, {
+          type: "card_hold",
+          cardId: msg.card_id,
+          held: msg.held,
+          customerSaidMore: msg.customer_said_more,
+        }),
       };
     case "error":
       return {

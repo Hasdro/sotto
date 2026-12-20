@@ -218,7 +218,8 @@ describe("local call bridge", () => {
       fetchFn,
     );
     const states: string[] = [];
-    const cards: { presentation?: string | null | undefined; delta: string }[] = [];
+    const cards: { card_id: string; presentation?: string | null | undefined; delta: string }[] =
+      [];
     const call = new LocalCall({
       runtime,
       send: (m) => {
@@ -246,6 +247,8 @@ describe("local call bridge", () => {
     expect(states.at(-1)).toBe(call.callState);
     expect(seenRequests.some((r) => r.system.includes("CFO prefers annual billing."))).toBe(true);
 
+    // Release Card 1 so echo suppression (not hold) is what blocks the overlapping customer speech
+    if (cards[0]) call.gotIt(cards[0].card_id);
     // Direct onAgentVoice suppresses overlapping customer speech
     call.onAgentVoice(1000, 1800, "Our standard plan includes onboarding.");
     call.turn("customer", "Our standard plan includes onboarding.", 1050, 1750, 1750);

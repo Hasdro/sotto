@@ -280,3 +280,36 @@ describe("ending a call (UX-007)", () => {
     expect(sessionReducer(idle, { type: "dismiss_ended" })).toBe(idle);
   });
 });
+
+describe("card hold and Got it (D-165)", () => {
+  it("routes card_hold and got_it through the card reducer while live, ignoring when idle/ended", () => {
+    const idle = run([
+      server(hello),
+      server({ type: "card_hold", card_id: CARD, held: true, customer_said_more: true }),
+      { type: "got_it", cardId: CARD },
+    ]);
+    expect(idle.cards.heldCardId).toBeNull();
+    expect(idle.cards.acknowledgedIds).toEqual({});
+
+    const live = run([
+      server(hello),
+      server(started, 1000),
+      server(cardMsg(CALL, 0), 1100),
+      server({ type: "card_hold", card_id: CARD, held: true, customer_said_more: true }, 1200),
+    ]);
+    expect(selectCards(live.cards)[0]).toMatchObject({
+      id: CARD,
+      held: true,
+      customerSaidMore: true,
+      acknowledged: false,
+    });
+
+    const released = sessionReducer(live, { type: "got_it", cardId: CARD });
+    expect(selectCards(released.cards)[0]).toMatchObject({
+      id: CARD,
+      held: false,
+      customerSaidMore: false,
+      acknowledged: true,
+    });
+  });
+});

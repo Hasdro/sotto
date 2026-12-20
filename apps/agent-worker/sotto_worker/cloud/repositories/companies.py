@@ -124,6 +124,12 @@ def load_zoho_hosted_urls(raw: str | None) -> dict[str, str]:
 
 ZOHO_HOSTED_URLS = load_zoho_hosted_urls(os.environ.get("SOTTO_ZOHO_HOSTED_URLS_JSON"))
 
+CARD_RELEASE_MODES = ("got_it", "timeout")
+DEFAULT_CARD_RELEASE = "got_it"
+DEFAULT_CARD_RELEASE_SECONDS = 30
+MIN_CARD_RELEASE_SECONDS = 10
+MAX_CARD_RELEASE_SECONDS = 120
+
 SETTINGS: dict[str, tuple[type, tuple[object, ...]]] = {
     "ai_answers_allowed": (bool, ()),
     "backup_allowed": (bool, ()),
@@ -131,6 +137,9 @@ SETTINGS: dict[str, tuple[type, tuple[object, ...]]] = {
     "audio_retention_days": (int, (0, 7, 30, 90, 365)),
     # Where unanswered questions are emailed (R2 step 4); empty = the managers (owner, 22 Oct).
     "manager_email": (str, ()),
+    # D-165: how a shown card is released ("got_it" default, or "timeout" after N seconds).
+    "card_release": (str, CARD_RELEASE_MODES),
+    "card_release_seconds": (int, ()),
 }
 
 CONTEXT_MAX_CHARS = 8000
@@ -424,6 +433,14 @@ class CompaniesRepository(Repository):
                 value = value.strip()
                 if value and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", value):
                     raise CloudError("invalid", "that is not an email address")
+            if key == "card_release_seconds" and not (
+                MIN_CARD_RELEASE_SECONDS <= value <= MAX_CARD_RELEASE_SECONDS
+            ):
+                raise CloudError(
+                    "invalid",
+                    f"card_release_seconds must be between {MIN_CARD_RELEASE_SECONDS} and "
+                    f"{MAX_CARD_RELEASE_SECONDS}",
+                )
             clean[key] = value
         t = dbm.now_ms()
         prev = self.settings(who.company)

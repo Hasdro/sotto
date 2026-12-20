@@ -171,7 +171,7 @@ def test_tenant_auth_research_covers_every_catalogue_vendor() -> None:
 
 def test_suggest_prompt_has_static_prefix_cache_split_and_four_verdicts() -> None:
     meta, body = _split(SEED / "prompts" / "suggest.md")
-    assert meta["version"] >= 9
+    assert meta["version"] >= 10
     assert body.count("---turn---") == 1
     prefix, _, turn = body.partition("---turn---")
     expected_prefix_vars = {

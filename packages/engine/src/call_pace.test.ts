@@ -2,7 +2,7 @@
 import { type CardMessage, DemoServerMessage } from "@sotto/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "./__tests__/bundle.json" with { type: "json" };
-import { buildRuntime, type CallSummary, LocalCallBridge } from "./call.ts";
+import { buildRuntime, type CallSummary, LocalCall, LocalCallBridge } from "./call.ts";
 import { CardDwell } from "./dwell.ts";
 import {
   clampPaceStep,
@@ -453,10 +453,19 @@ describe("Regenerate", () => {
 });
 
 describe("local call: pace message, dwell and Regenerate end to end", () => {
-  function call(model: LLMAdapter) {
+  function call(
+    model: LLMAdapter,
+    companyOver: Partial<CallBundle["company"]> = {},
+    engineOver?: Partial<EngineConfig>,
+  ) {
     const msgs: DemoServerMessage[] = [];
     let summary: CallSummary | null = null;
-    const runtime = buildRuntime(bundle);
+    const runtime = buildRuntime({
+      ...bundle,
+      ...(engineOver
+        ? { engine_config: { ...(bundle.engine_config as EngineConfig), ...engineOver } }
+        : {}),
+    });
     const b = new LocalCallBridge({
       runtime: {
         ...runtime,
@@ -465,7 +474,7 @@ describe("local call: pace message, dwell and Regenerate end to end", () => {
           () => model,
           realClock,
         ),
-        company: { ...runtime.company, ai_answers_allowed: true },
+        company: { ...runtime.company, ai_answers_allowed: true, ...companyOver },
         playbook: new PlaybookIndex([]),
       },
       send: (m) => msgs.push(DemoServerMessage.parse(m)),
@@ -499,22 +508,47 @@ describe("local call: pace message, dwell and Regenerate end to end", () => {
     expect(summary()).toMatchObject({ cards: 2, ai_cards: 2, p50_ms: 200, p95_ms: 200 });
   });
 
-  it("at a slow step a new turn's card waits; the holding line still comes at 1400 ms", async () => {
+  it("combines hold + dwell: got_it releases immediately, timeout respects max(timeout, dwell), holding line still comes at 1400 ms", async () => {
     fakeTime();
+    // 1. Default got_it mode at slow pace step 5 (dwell 9000 ms): holds past dwell, releases on tick!
     const model = new Lines(["SAY: First.", "SAY: Second."], 100);
     const { b, msgs } = call(model);
     b.handle({ type: "start", scenario_id: null });
     b.handle({ type: "pace", step: 5 }); // dwell 9000 ms
     b.handle({ type: "say", speaker: "customer", text: "We have twenty agents." });
     await pass(200);
+    const first = firsts(msgs)[0];
     expect(firsts(msgs)).toHaveLength(1);
     b.handle({ type: "say", speaker: "customer", text: "That sounds expensive, honestly." });
     await pass(1000);
-    expect(firsts(msgs)).toHaveLength(1); // waits behind the first card
-    await pass(8000);
+    expect(firsts(msgs)).toHaveLength(1); // held behind the first card
+    // Ticking Got it at 1.2 s bypasses the remaining 9000 ms dwell and shows Card 2 immediately
+    b.handle({ type: "got_it", card_id: first?.card_id ?? "" });
+    await pass(150);
     expect(firsts(msgs)).toHaveLength(2);
 
-    // A question the model is too slow for: the holding line ignores the dwell (R2).
+    // 2. Timeout mode with dwell > timeout: respects max(card_release_seconds * 1000, min_card_ms)
+    const customPace = {
+      default_step: 3,
+      steps: DEFAULT_PACE.steps.map((s, i) => (i === 4 ? { ...s, min_card_ms: 12_000 } : s)),
+    };
+    const timed = call(
+      new Lines(["SAY: First.", "SAY: Second."], 100),
+      { card_release: "timeout", card_release_seconds: 10 },
+      { pace: customPace },
+    );
+    timed.b.handle({ type: "start", scenario_id: null });
+    timed.b.handle({ type: "pace", step: 5 }); // dwell 12 000 ms > 10 000 ms timeout
+    timed.b.handle({ type: "say", speaker: "customer", text: "We have twenty agents." });
+    await pass(200);
+    expect(firsts(timed.msgs)).toHaveLength(1);
+    timed.b.handle({ type: "say", speaker: "customer", text: "That sounds expensive, honestly." });
+    await pass(10_500);
+    expect(firsts(timed.msgs)).toHaveLength(1); // still held because dwell 12 s > timeout 10 s
+    await pass(2000);
+    expect(firsts(timed.msgs)).toHaveLength(2); // auto-released after max(10 s, 12 s) = 12 s
+
+    // 3. A question the model is too slow for: the holding line ignores the dwell (R2).
     const slow = new Lines(["SAY: Late."], 3000);
     const late = call(slow);
     late.b.handle({ type: "start", scenario_id: null });
@@ -525,8 +559,83 @@ describe("local call: pace message, dwell and Regenerate end to end", () => {
     await pass(2);
     expect(firsts(late.msgs).map((c) => c.source)).toEqual(["holding"]);
     late.b.handle({ type: "end" });
+    timed.b.handle({ type: "end" });
     b.handle({ type: "end" });
     await pass(10_000);
+  });
+
+  it("combines pace step 5 (pace_wait_ms) and hold (got_it + hold_wait_ms) on the same call", async () => {
+    fakeTime();
+    const sockRef: { current: Sock | null } = { current: null };
+    const msgs: DemoServerMessage[] = [];
+    let summary: CallSummary | null = null;
+    const model = new Lines(["SAY: Ask team size.", "SAY: Offer annual plan."], 150);
+    const baseRuntime = buildRuntime({
+      ...bundle,
+      keys: { GROQ_API_KEY: "k" },
+      key_status: { ASSEMBLYAI_API_KEY: 1 },
+    });
+    const localCall = new LocalCall({
+      runtime: {
+        ...baseRuntime,
+        router: new ModelRouter(
+          { suggest: { provider: "fake", model: "lines" } },
+          () => model,
+          realClock,
+        ),
+        company: { ...baseRuntime.company, ai_answers_allowed: true, card_release: "got_it" },
+        playbook: new PlaybookIndex([]),
+      },
+      send: (m) => msgs.push(DemoServerMessage.parse(m)),
+      tokens: async () => ({ token: "t", param: "token" }),
+      socketFactory: fakeSocket(sockRef),
+      onEnded: (s) => {
+        summary = s;
+      },
+      paceStep: 5,
+    });
+    localCall.begin();
+    const started = localCall.audioStart();
+    await pass(0);
+    const sock = sockRef.current as Sock;
+    sock.readyState = 1;
+    sock.onopen?.({});
+    await started;
+
+    const push = (frames: Int16Array[]) => {
+      for (const f of frames) localCall.audioFrame(f.buffer as ArrayBuffer);
+    };
+    // Turn 1 at step 5: closes after 1190 ms silence -> paceWaitMs = 840 ms, holdWaitMs = 0
+    push([...tone(400), ...quiet(1200)]);
+    sock.emit(final("We have twenty agents."));
+    await pass(250);
+    const card1 = firsts(msgs)[0];
+    if (!card1) throw new Error("expected first card");
+    expect(localCall.cardTimings[0]).toMatchObject({
+      paceStep: 5,
+      paceWaitMs: 840,
+      holdWaitMs: 0,
+    });
+
+    // Turn 2 at step 5 while Card 1 is held: queues after 840 ms pace wait
+    push([...tone(400), ...quiet(1200)]);
+    sock.emit(final("What is the annual price?"));
+    await pass(4000);
+    expect(firsts(msgs)).toHaveLength(1); // still held!
+
+    // Agent ticks Got it -> Card 2 generates immediately (bypassing 9000 ms dwell), logging BOTH waits
+    localCall.gotIt(card1.card_id);
+    await pass(250);
+    expect(firsts(msgs)).toHaveLength(2);
+    const t2 = localCall.cardTimings[1];
+    expect(t2?.paceStep).toBe(5);
+    expect(t2?.paceWaitMs).toBe(840);
+    expect(t2?.holdWaitMs).toBeGreaterThanOrEqual(4000);
+    expect(t2?.firstDeltaMs).toBeLessThanOrEqual(1500);
+
+    await localCall.end();
+    expect(summary).toMatchObject({ cards: 2, ai_cards: 2 });
+    expect((summary as CallSummary | null)?.p95_ms).toBeLessThanOrEqual(1500);
   });
 
   it("unknown cards and calls that are over answer `unknown`", () => {
@@ -560,7 +669,7 @@ describe("latency-guardian findings (D-159 review)", () => {
     expect(shown.at(-1)).toBe("late:0");
   });
 
-  it("a new customer turn ends a Regenerate still running", async () => {
+  it("a new customer turn ends an unheld Regenerate still running", async () => {
     fakeTime();
     const model = new Lines(["SAY: First.", "SAY: Old turn again.", "SAY: New turn."], 300);
     const { s, cards } = session(model);
@@ -568,6 +677,7 @@ describe("latency-guardian findings (D-159 review)", () => {
     await pass(400);
     await s.drain();
     const first = cards.find((c) => c.seq === 0);
+    s.gotIt(first?.card_id); // unheld: a new customer turn supersedes an in-flight Regenerate
     const running = s.regenerate(first?.card_id ?? "");
     await pass(100);
     s.onTranscript(

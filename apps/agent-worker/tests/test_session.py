@@ -69,6 +69,8 @@ def make(
     primary_error_after: int | None = None,
     backup_error: bool = False,
     hang: bool = False,
+    card_hold_enabled: bool = False,
+    on_hold_state: Any = None,
     **company_overrides: object,
 ) -> Harness:
     clock = FakeClock()
@@ -110,6 +112,8 @@ def make(
         on_card=on_card,
         on_escalation=on_escalation,
         on_timing=timings.append,
+        card_hold_enabled=card_hold_enabled,
+        on_hold_state=on_hold_state,
     )
     return Harness(clock, session, primary, backup, cards, escalations, timings)
 
@@ -174,7 +178,7 @@ async def test_no_safe_answer_gives_holding_line_and_one_escalation() -> None:
     [(_, source, text)] = h.texts()
     assert (source, text) == (
         "holding",
-        "Good question. Let me confirm that and send it to you today.",
+        "I'm not sure. Let me check and tell you.",
     )
     assert h.cards[0].type == "holding"
     assert [e.question for e in h.escalations] == ["Is there a school nearby?"]
@@ -238,7 +242,7 @@ async def test_arabic_turn_gets_arabic_holding_line() -> None:
     h = make(primary_text="NO_SAFE_ANSWER")
     await h.say("customer", "هل توجد مدرسة قريبة؟", at_ms=1000)
     [(_, _, text)] = h.texts()
-    assert text == "سؤال ممتاز. خلّيني أتأكد وأرسل لك الجواب اليوم."
+    assert text == "ما أنا متأكد. خلّني أتأكد وأرجع لك."
 
 
 async def test_fillers_do_not_trigger() -> None:
@@ -731,3 +735,349 @@ async def test_lead_in_stitches_prompt_and_escalation_without_hurting_playbook()
     await h3.say("agent", "Thanks for calling!", at_ms=42_000)
     await h3.say("customer", "It was on Instagram.", at_ms=44_000)
     assert turn_of(h3.primary.requests[-1]) == "It was on Instagram."
+
+
+# --- D-165 / D-166: card hold/release, half-finished guard & rotating holding lines -----------
+
+
+async def test_got_it_hold_queues_customer_turns_and_records_hold_wait_ms() -> None:
+    hold_events: list[tuple[str, bool, bool]] = []
+
+    async def on_hold(card_id: str, held: bool, customer_said_more: bool) -> None:
+        hold_events.append((card_id, held, customer_said_more))
+
+    h = make(
+        primary_text="SAY: Fair point. Let's compare both quotes side by side.",
+        primary_ms=250,
+        card_hold_enabled=True,
+        on_hold_state=on_hold,
+    )
+    assert await h.session.got_it() is False
+
+    # Turn 1 -> Playbook card 1 is emitted and held.
+    await h.say("customer", "What's the payment plan?", at_ms=1000, run_ms=500)
+    card1_id = h.texts()[0][0]
+    assert h.session.is_card_held
+    assert h.session.held_card_id == card1_id
+    assert hold_events == [(card1_id, True, False)]
+    assert await h.session.got_it("00000000-0000-0000-0000-000000000000") is False
+
+    # Customer says two turns while Card 1 is held -> queued, NO replacement card!
+    await h.say(
+        "customer",
+        "Our budget cap is 1.5 million dirhams, and Nadia decides.",
+        at_ms=4000,
+        run_ms=500,
+    )
+    await h.say(
+        "customer",
+        "Another company quoted us 20% less.",
+        at_ms=7000,
+        run_ms=500,
+    )
+    assert len(h.texts()) == 1
+    assert h.session.customer_said_more is True
+    assert hold_events == [(card1_id, True, False), (card1_id, True, True)]
+
+    # At t=11_000, agent ticks "Got it" -> Card 2 generates immediately from BOTH queued turns.
+    await h.clock.advance(11_000 - h.clock.now_ms())
+    assert await h.session.got_it(card1_id) is True
+    await h.clock.advance(1500)
+
+    assert len(h.texts()) == 2
+    card2_id = h.texts()[1][0]
+    assert hold_events[2] == (card1_id, False, False)
+    assert hold_events[3] == (card2_id, True, False)
+
+    user_msg = h.primary.requests[-1].messages[0].content
+    assert "1.5 million dirhams" in user_msg
+    assert "Another company quoted us 20% less." in user_msg
+    assert "Turn kind: objection" in user_msg
+
+    rec2 = next(t for t in h.timings if t.card_id == card2_id)
+    assert rec2.stt_final_ms == 0
+    assert rec2.hold_wait_ms == 11_000 - 4000
+    assert rec2.first_delta_ms <= 500
+
+    # Releasing with empty queue clears hold so next turn runs with hold_wait_ms == 0.
+    assert await h.session.got_it(card2_id) is True
+    assert not h.session.is_card_held
+    await h.say("customer", "Do you allow pets in the building?", at_ms=20_000)
+    assert h.timings[-1].hold_wait_ms == 0
+    await h.session.close()
+
+
+async def test_timeout_mode_auto_releases_and_manual_got_it_cancels_timer() -> None:
+    hold_events: list[tuple[str, bool, bool]] = []
+
+    async def on_hold(card_id: str, held: bool, said_more: bool) -> None:
+        hold_events.append((card_id, held, said_more))
+
+    # Values below 10 clamp to 10 seconds.
+    h = make(
+        primary_text="SAY: Pets are welcome in most units.",
+        primary_ms=200,
+        card_hold_enabled=True,
+        on_hold_state=on_hold,
+        card_release="timeout",
+        card_release_seconds=5,
+    )
+    await h.say("customer", "What's the payment plan?", at_ms=1000, run_ms=500)
+    card1_id = h.texts()[0][0]
+    assert h.session.held_card_id == card1_id
+
+    await h.say("customer", "Do you allow pets in the building?", at_ms=4000, run_ms=1000)
+    assert len(h.texts()) == 1  # Still held before 10 s timeout
+
+    # Advance past the 10 s timeout from card1 emission (at t=1100 -> releases at t=11_100).
+    await h.clock.advance(10_000)
+    assert len(h.texts()) == 2
+    assert any(ev == (card1_id, False, False) for ev in hold_events)
+    assert h.timings[-1].hold_wait_ms > 0
+
+    # Manual got_it cancels the new card's timeout task, and close leaves zero dangling tasks.
+    card2_id = h.texts()[1][0]
+    assert await h.session.got_it(card2_id) is True
+    await h.session.close()
+    await h.clock.advance(20_000)
+    assert not asyncio.all_tasks() - {asyncio.current_task()}
+
+
+async def test_late_answer_replaces_holding_card_in_place_preserving_queue() -> None:
+    hold_events: list[tuple[str, bool, bool]] = []
+
+    async def on_hold(card_id: str, held: bool, said_more: bool) -> None:
+        hold_events.append((card_id, held, said_more))
+
+    h = make(
+        primary_ms=2000,
+        backup_ms=1300,
+        backup_text="SAY: Late answer from backup.",
+        card_hold_enabled=True,
+        on_hold_state=on_hold,
+        card_release="timeout",
+        card_release_seconds=20,
+    )
+    await h.clock.advance(1100)
+    await h.session.on_transcript(
+        TranscriptEvent(
+            speaker="customer",
+            text="Do you allow pets in the building?",
+            final=True,
+            start_ms=0,
+            end_ms=1000,
+        ),
+        t0_ms=1000,
+    )
+    await h.clock.advance(1400)  # t=2500: holding card emitted at t0+1400=2400
+    holding_id = h.texts()[0][0]
+    assert h.session.held_card_id == holding_id
+
+    # Customer says more while holding card is up
+    await h.session.on_transcript(
+        TranscriptEvent(
+            speaker="customer",
+            text="What's the payment plan?",
+            final=True,
+            start_ms=2450,
+            end_ms=2500,
+        ),
+        t0_ms=2500,
+    )
+    assert h.session.customer_said_more is True
+
+    # Late backup answer arrives at t0+2015=3015 -> replaces holding card in place
+    await h.clock.advance(2000)
+    assert len(h.texts()) == 2
+    late_id = h.texts()[1][0]
+    assert h.session.held_card_id == late_id
+    assert h.session.customer_said_more is True
+    assert hold_events[-1] == (late_id, True, True)
+
+    # Releasing the late card triggers the queued payment-plan turn immediately
+    assert await h.session.got_it(late_id) is True
+    await h.clock.advance(500)
+    assert h.texts()[-1][1] == "playbook"
+    await h.session.close()
+
+
+async def test_hold_skips_pure_filler_and_buffers_half_finished_queued_turns() -> None:
+    h = make(primary_text="SAY: Sure, I can send it.", primary_ms=100, card_hold_enabled=True)
+    await h.say("customer", "What's the payment plan?", at_ms=1000, run_ms=500)
+    card1_id = h.texts()[0][0]
+
+    # Empty whitespace and pure filler queued during hold produce no card on release.
+    await h.session.on_transcript(TranscriptEvent("customer", "   ", True, 1600, 1700), t0_ms=1700)
+    await h.say("customer", "Okay.", at_ms=2000, run_ms=200)
+    assert await h.session.got_it(card1_id) is True
+    await h.clock.advance(1000)
+    assert len(h.texts()) == 1
+
+    # Half-finished queued turn moves to _pending_fragment on release and stitches to next turn.
+    await h.say("customer", "Do you allow pets in the building?", at_ms=5000, run_ms=500)
+    card2_id = h.texts()[1][0]
+    await h.say("customer", "I was wondering if you could", at_ms=7000, run_ms=200)
+    assert await h.session.got_it(card2_id) is True
+    await h.clock.advance(500)
+    assert len(h.texts()) == 2  # Buffered, no premature card
+
+    await h.say("customer", "send the brochure?", at_ms=9000, run_ms=500)
+    assert len(h.texts()) == 3
+    assert "I was wondering if you could send the brochure?" in (
+        h.primary.requests[-1].messages[0].content
+    )
+
+    # Short non-filler queued fragments combine and classify as a statement on release.
+    card3_id = h.texts()[2][0]
+    await h.say("customer", "Our budget", at_ms=12_000, run_ms=200)
+    await h.say("customer", "is 1.5M.", at_ms=13_000, run_ms=200)
+    assert await h.session.got_it(card3_id) is True
+    await h.clock.advance(1000)
+    assert len(h.texts()) == 4
+    await h.session.close()
+
+
+async def test_half_finished_sentences_en_and_ar_buffer_and_stitch() -> None:
+    from sotto_worker.pipeline.trigger import is_half_finished_sentence
+
+    for incomplete in (
+        "We are comparing three buildings and",
+        "I need to check so",
+        "We want a discount because",
+        "If you could...",
+        "I was wondering if you could",
+        "We can",
+        "Well,",
+        "Wait…",
+        "Option:",
+        "Next;",
+        "First —",
+        "Part -",
+        "Wait...?",
+        "وكمان كنا نبي نعرف بالنسبة للفيزا بس",
+        "نريد نعرف التفاصيل و",
+        "المشكلة عشان",
+        "يعني،",
+    ):
+        assert is_half_finished_sentence(incomplete) is True, incomplete
+
+    for complete in (
+        "",
+        "   ",
+        "What's the payment plan?",
+        "Can we?",
+        "كم السعر؟",
+        "Our budget is 1.5",
+        "My name is Sara.",
+        "Our business partner Nadia has final sign-off.",
+        "Wait, let me also ask about the handover timeline",
+        "...",
+    ):
+        if complete == "...":
+            assert is_half_finished_sentence(complete) is True
+        else:
+            assert is_half_finished_sentence(complete) is False, complete
+
+    h = make(primary_text="SAY: Happy to send the brochure.", primary_ms=100)
+    # Half-finished EN fragments buffer with zero cards and zero escalations.
+    assert (
+        await h.session.on_transcript(
+            TranscriptEvent("customer", "I was wondering if you could", True, 0, 1000), t0_ms=1000
+        )
+        is None
+    )
+    await h.clock.advance(2000)
+    assert h.cards == []
+    assert h.escalations == []
+
+    # Pure filler does not drop the buffered fragment; short completion stitches cleanly.
+    await h.say("customer", "Okay.", at_ms=3500, run_ms=500)
+    assert h.cards == []
+    await h.say("customer", "the brochure.", at_ms=4500, run_ms=1000)
+    assert len(h.texts()) == 1
+    assert "I was wondering if you could the brochure." in (
+        h.primary.requests[-1].messages[0].content
+    )
+
+    # Half-finished Arabic fragment buffers and stitches onto next Arabic question.
+    await h.say("customer", "وكمان كنا نبي نعرف بالنسبة للفيزا بس", at_ms=10_000, run_ms=500)
+    assert len(h.texts()) == 1
+    await h.say("customer", "هل توجد مدرسة قريبة؟", at_ms=11_500, run_ms=1000)
+    assert len(h.texts()) == 2
+    assert "بالنسبة للفيزا بس هل توجد مدرسة قريبة؟" in h.primary.requests[-1].messages[0].content
+
+
+async def test_holding_lines_rotate_per_call_en_and_ar_and_custom_fallback() -> None:
+    from sotto_worker.company import load_holding_lines
+
+    expected = load_holding_lines()
+    h = make(primary_text="NO_SAFE_ANSWER")
+    questions = [
+        "Is there a school nearby?",
+        "Can I pay in Bitcoin?",
+        "Do you allow rooftop solar?",
+        "Can I sublease short term?",
+        "Is there a helicopter pad?",
+    ]
+    for i, q in enumerate(questions):
+        await h.say("customer", q, at_ms=(i + 1) * 8000)
+    emitted = [text for _, src, text in h.texts() if src == "holding"]
+    assert emitted[:4] == list(expected["en"])
+    assert emitted[4] == expected["en"][0]  # wraps cleanly after 4 variants
+
+    h_ar = make(primary_text="NO_SAFE_ANSWER", card_language="ar")
+    ar_questions = ["هل توجد مدرسة قريبة؟", "هل يوجد شحن سيارات؟"]
+    for i, q in enumerate(ar_questions):
+        await h_ar.say("customer", q, at_ms=(i + 1) * 8000)
+    ar_emitted = [text for _, src, text in h_ar.texts() if src == "holding"]
+    assert ar_emitted == list(expected["ar"][:2])
+
+    # Custom company with empty holding_lines falls back to company.holding_line.
+    h_custom = make(
+        primary_text="NO_SAFE_ANSWER",
+        holding_lines={},
+        holding_line={"en": "Custom holding fallback."},
+    )
+    await h_custom.say("customer", "Is there a school nearby?", at_ms=1000)
+    assert h_custom.texts()[0][2] == "Custom holding fallback."
+
+
+async def test_r4_agent_speech_never_queues_or_flips_customer_said_more_during_hold() -> None:
+    hold_events: list[tuple[str, bool, bool]] = []
+
+    async def on_hold(card_id: str, held: bool, said_more: bool) -> None:
+        hold_events.append((card_id, held, said_more))
+
+    h = make(
+        primary_text="SAY: Never triggered by agent.",
+        card_hold_enabled=True,
+        on_hold_state=on_hold,
+        dna_fields={
+            "never_promise_rules": "Never promise unapproved discounts above 5%.",
+            "pricing_terms_bounds": "Maximum 5% discount only with manager approval.",
+        },
+    )
+    await h.say("customer", "What's the payment plan?", at_ms=1000, run_ms=500)
+    card1_id = h.texts()[0][0]
+    assert h.session.held_card_id == card1_id
+    assert h.session.customer_said_more is False
+
+    # Agent speaks normal questions, objections, AND a policy-watch violation while Card 1 is held.
+    await h.say("agent", "Is the price too expensive for you?", at_ms=3000, run_ms=500)
+    await h.say(
+        "agent",
+        "We can give you a 25% discount today without manager approval.",
+        at_ms=5000,
+        run_ms=2000,
+    )
+    # Policy watch warning may emit, but it NEVER overwrites Card 1's hold or flips said_more.
+    assert h.session.held_card_id == card1_id
+    assert h.session.customer_said_more is False
+    assert hold_events == [(card1_id, True, False)]
+
+    # Releasing Card 1 produces zero new cards (agent turns were never queued).
+    before = len(h.texts())
+    assert await h.session.got_it(card1_id) is True
+    await h.clock.advance(1000)
+    assert len(h.texts()) == before
+    await h.session.close()

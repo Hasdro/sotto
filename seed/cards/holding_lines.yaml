@@ -1,0 +1,14 @@
+# Natural holding lines rotated when there is no safe answer (R2 step 3, D-166).
+# Plain everyday words, at most 2 short sentences, zero stiff openers or jargon.
+version: 1
+variants:
+  en:
+    - "I'm not sure. Let me check and tell you."
+    - "I don't know that yet. I'll check and tell you."
+    - "Let me check with my team and tell you right after."
+    - "I want to get that right. Let me check and tell you."
+  ar:
+    - "ما أنا متأكد. خلّني أتأكد وأرجع لك."
+    - "ما عندي الجواب الحين. بشيك وأخبرك."
+    - "خلّني أراجع الفريق وأعطيك الجواب الأكيد."
+    - "أبي أعطيك جواب دقيق. بشيك وأرجع لك اليوم."
