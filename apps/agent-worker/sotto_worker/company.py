@@ -174,11 +174,6 @@ DEFAULT_HOLDING_LINES: dict[str, tuple[str, ...]] = {
     "ar": ("ما أنا متأكد. خلّني أتأكد وأرجع لك.",),
 }
 
-_LEGACY_DEFAULT_HOLDING_LINE: dict[str, str] = {
-    "en": "Good question. Let me confirm that and send it to you today.",
-    "ar": "سؤال ممتاز. خلّيني أتأكد وأرسل لك الجواب اليوم.",
-}
-
 
 @functools.lru_cache(maxsize=8)
 def _load_holding_lines_cached(path: Path) -> tuple[tuple[str, tuple[str, ...]], ...]:
@@ -249,18 +244,16 @@ class CompanyProfile:
                 if isinstance(items, (list, tuple))
             }
         elif "holding_lines" not in data:
+            # No line, or the seed's own default (one of the variants): rotate the seed
+            # variants (D-166). A company's own holding line is kept as it is.
             loaded = load_holding_lines()
             hl = data.get("holding_line")
-            if not isinstance(hl, Mapping) or not hl:
+            if (
+                not isinstance(hl, Mapping)
+                or not hl
+                or all(str(val).strip() in loaded.get(str(lang), ()) for lang, val in hl.items())
+            ):
                 data["holding_lines"] = loaded
-            else:
-                is_default = all(
-                    str(val).strip() == _LEGACY_DEFAULT_HOLDING_LINE.get(str(lang))
-                    or str(val).strip() in loaded.get(str(lang), ())
-                    for lang, val in hl.items()
-                )
-                if is_default:
-                    data["holding_lines"] = loaded
         data["extra"] = {k: v for k, v in raw.items() if k not in known}
         return cls(**data)
 

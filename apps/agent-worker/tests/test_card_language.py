@@ -42,8 +42,8 @@ from sotto_worker.runtime import DEMO, SEED
 from sotto_worker.scenarios import load_all
 from tests.conftest import REPO_ROOT
 
+# Openings of the retired canned holding lines (EN and both AR variants), D-166.
 CANNED_HOLDING_SUBSTRINGS = (
-    "Good question. Let me confirm that and send it to you today.",
     "Good question. Let me confirm",
     "سؤال ممتاز. خلّيني أتأكد",
     "سؤال جيد. دعني أتأكد",
