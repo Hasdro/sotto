@@ -200,7 +200,7 @@ def add_verticals_cmd(env: Mapping[str, str], company: str, seed_dir: Path | Non
         playbook_path = base_dir / f"{slug}-playbook.yaml"
         if playbook_path.exists():
             playbook_items = yaml.safe_load(playbook_path.read_text(encoding="utf-8")) or []
-            pb = store.repos.playbook.upsert_seed(company_id, playbook_items)
+            pb = store.upsert_seed(company_id, playbook_items)
             print(
                 f"{out['added']} verticals added, {out['updated']} updated;"
                 f" {pb['added']} playbook entries added, {pb['updated']} updated for {company}"
