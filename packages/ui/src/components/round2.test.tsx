@@ -6,7 +6,7 @@ import { UIProvider } from "../theme.tsx";
 import { ChatComposer, ChatThread } from "./ChatThread.tsx";
 import { FilterBar } from "./FilterBar.tsx";
 import { Pagination } from "./Pagination.tsx";
-import { Popover } from "./Popover.tsx";
+import { Popover, placePopover } from "./Popover.tsx";
 import { Tabs } from "./Tabs.tsx";
 
 const portalCalls: Array<{ container: unknown }> = [];
@@ -69,9 +69,12 @@ describe("Popover", () => {
     Object.defineProperty(Platform, "OS", { value: "web", configurable: true });
     const fakeBody = { nodeType: 1 };
     const listeners = new Map<string, Set<(e: unknown) => void>>();
+    // The trigger has focus when the popover opens (it was clicked or reached with Tab).
+    const triggerFocus = jest.fn();
     Object.defineProperty(globalThis, "document", {
       value: {
         body: fakeBody,
+        activeElement: { focus: triggerFocus },
         addEventListener: (type: string, fn: (e: unknown) => void) => {
           const set = listeners.get(type) ?? new Set();
           set.add(fn);
@@ -115,11 +118,6 @@ describe("Popover", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // Click outside BOTH trigger wrapper and portaled popover closes it and suppresses focus return.
-    const triggerFocus = jest.fn();
-    const wrapInstance = screen.getByTestId("pw");
-    (wrapInstance as unknown as { querySelector?: () => { focus: () => void } }).querySelector =
-      () => ({ focus: triggerFocus });
-
     await act(async () => {
       for (const fn of listeners.get("mousedown") ?? []) fn({ target: outsideTarget });
     });
@@ -170,6 +168,61 @@ describe("Popover", () => {
       </Popover>,
     );
     expect(triggerFocus).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("placePopover (D-164)", () => {
+  const vp = { width: 1280, height: 800 };
+  const base = { minWidth: 220, maxWidth: 420, estimatedHeight: 320 } as const;
+  const rect = (left: number, top: number, width = 180, height = 44) => ({
+    left,
+    top,
+    width,
+    right: left + width,
+    bottom: top + height,
+  });
+
+  it("hangs below the trigger from its start edge, at least as wide as the trigger", () => {
+    const p = placePopover(rect(300, 200, 260), vp, { ...base, dir: "ltr", align: "start" });
+    expect(p.above).toBe(false);
+    expect(p.top).toBe(248);
+    expect(p.left).toBe(300);
+    expect(p.right).toBeUndefined();
+    expect(p.minWidth).toBe(260);
+    expect(p.maxWidth).toBe(420);
+  });
+
+  it("mirrors in RTL: the start edge is the trigger's right edge", () => {
+    const p = placePopover(rect(800, 200), vp, { ...base, dir: "rtl", align: "start" });
+    expect(p.left).toBeUndefined();
+    expect(p.right).toBe(1280 - 980);
+  });
+
+  it("never leaves the viewport: shifts in from the edge and caps the width", () => {
+    const p = placePopover(rect(1200, 200, 60), vp, { ...base, dir: "ltr", align: "start" });
+    expect(p.left).toBe(1280 - 12 - 220);
+    expect((p.left ?? 0) + p.maxWidth).toBeLessThanOrEqual(1280 - 12);
+    const phone = placePopover(
+      rect(20, 200, 350),
+      { width: 390, height: 800 },
+      {
+        ...base,
+        dir: "ltr",
+        align: "start",
+      },
+    );
+    expect(phone.minWidth).toBeLessThanOrEqual(390 - 24);
+    expect(phone.maxWidth).toBeLessThanOrEqual(390 - 24);
+  });
+
+  it("flips above when the room below is short, and limits its height to the room", () => {
+    const p = placePopover(rect(300, 700), vp, { ...base, dir: "ltr", align: "start" });
+    expect(p.above).toBe(true);
+    expect(p.bottom).toBe(800 - 700 + 4);
+    expect(p.maxHeight).toBeLessThanOrEqual(360);
+    const mid = placePopover(rect(300, 400), vp, { ...base, dir: "ltr", align: "start" });
+    expect(mid.above).toBe(false);
+    expect(mid.maxHeight).toBe(800 - 444 - 4 - 12);
   });
 });
 

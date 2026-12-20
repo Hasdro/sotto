@@ -10,7 +10,14 @@
  * typing goes to the search field.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useTheme } from "../theme.tsx";
 import { layout, minTouchTarget, radius, space } from "../tokens.ts";
 import { isHovered } from "./Button.tsx";
@@ -107,7 +114,7 @@ export function Dropdown<V extends string>({
         if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       };
     }
-  }, [open, wide, searchable, cursor, shown.length]);
+  }, [open, wide, searchable, cursor]);
 
   const pick = (v: V) => {
     setOpen(false);
@@ -263,8 +270,8 @@ export function Dropdown<V extends string>({
         setQuery(q);
         setCursor(0);
       }}
+      // react-native-web's TextInput stops keydown bubbling, so the list keys come from here.
       onKeyPress={onSearchKey}
-      {...({ onKeyDown: onSearchKey } as object)}
       testID={id("search")}
     />
   ) : null;

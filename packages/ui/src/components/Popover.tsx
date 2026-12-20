@@ -1,12 +1,15 @@
 /// <reference path="../react-dom.d.ts" />
 /**
- * A popover anchored to its trigger (UX2-13). Wide windows use it for menus and dropdown lists
- * instead of a full Sheet. It opens below the trigger and flips above when there is no room
- * underneath, closes on Escape and on a click outside, and hands focus back to the trigger
- * (except when closed via an outside click).
+ * A popover anchored to its trigger (UX2-13, D-164). Wide windows use it for menus and dropdown
+ * lists instead of a full Sheet. It opens below the trigger and flips above when there is no room
+ * underneath, closes on Escape, Tab and a click outside, and hands focus back to the trigger
+ * (except after a click outside, where focus goes wherever the person clicked).
  *
- * On web, the popup portals into `document.body` with fixed viewport coordinates so overflow
- * containers and stacking contexts never clip or obscure it. On native / RNTL it renders inline
+ * On web the popup is portalled into `document.body` with fixed viewport coordinates: every
+ * react-native-web View is `position: relative; z-index: 0`, a stacking context of its own, so an
+ * in-flow popup drew under the next card whatever its z-index (the Call page "Listening to" bug).
+ * The surface is opaque (`surfaceRaised`); its width follows the trigger and the options, between
+ * `minWidth` and `maxWidth`, and it never leaves the viewport. On native it renders in the flow
  * with a high zIndex.
  */
 import {
@@ -35,56 +38,88 @@ export type PopoverProps = {
   accessibilityLabel: string;
   /** Which edge of the trigger the popover lines up with (logical: follows RTL). */
   align?: "start" | "end" | undefined;
-  /** Explicit popover width; overrides automatic trigger/minWidth sizing. */
+  /** A fixed popover width; otherwise it sizes to its content between minWidth and maxWidth. */
   width?: number | undefined;
-  /** Minimum popover width in px (defaults to 220). */
+  /** Smallest width (default 220; never narrower than the trigger). */
   minWidth?: number | undefined;
-  /** Maximum popover width in px (defaults to 420, clamped to viewport). */
+  /** Largest width (default 420; never wider than the viewport). */
   maxWidth?: number | undefined;
   /** Rough height used to decide whether to flip above the trigger. */
   estimatedHeight?: number | undefined;
-  /** Return focus to trigger on close (defaults to true; suppressed on outside click). */
+  /** Give focus back to the trigger on close (default true; never after a click outside). */
   returnFocusOnClose?: boolean | undefined;
-  /** Optional ref forwarded to the popup surface container. */
+  /** Receives the popup surface (tests, callers that measure it). */
   popRef?: RefObject<unknown> | undefined;
-  /** Extra keys (arrows, Enter) for list popovers; Escape is handled here. */
+  /** Extra keys (arrows, Enter) for list popovers; Escape and Tab are handled here. */
   onKeyDown?: ((key: string, event: unknown) => void) | undefined;
   testID?: string | undefined;
 };
 
-type DomRect = {
-  top: number;
-  bottom: number;
-  left: number;
-  right: number;
-  width: number;
-  height: number;
-};
-
+type DomRect = { top: number; bottom: number; left: number; right: number; width: number };
 type DomNode = {
   contains?: (n: unknown) => boolean;
   focus?: () => void;
   getBoundingClientRect?: () => DomRect;
   querySelector?: (selector: string) => DomNode | null;
 };
-
-type PortalCoords = {
+type Placement = {
   top?: number;
   bottom?: number;
   left?: number;
   right?: number;
   minWidth: number;
   maxWidth: number;
+  maxHeight: number;
 };
 
-const VIEWPORT_MARGIN = 12;
-const POPOVER_Z_INDEX = 1000;
+/** Distance kept from the viewport edges. */
+const EDGE = 12;
+const Z = 1000;
+const MAX_HEIGHT = 360;
+const MIN_HEIGHT = 120;
+const TRIGGER = "[data-popover-trigger] button, [data-popover-trigger] [tabindex]";
 
-const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
+const useBrowserLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
-function clamp(value: number, lo: number, hi: number): number {
-  if (hi < lo) return lo;
-  return Math.max(lo, Math.min(hi, value));
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(Math.max(lo, hi), v));
+
+/** Where the portalled popup goes, in viewport pixels (pure; exported for tests). */
+export function placePopover(
+  rect: DomRect,
+  viewport: { width: number; height: number },
+  opts: {
+    dir: "ltr" | "rtl";
+    align: "start" | "end";
+    width?: number | undefined;
+    minWidth: number;
+    maxWidth: number;
+    estimatedHeight: number;
+  },
+): Placement & { above: boolean } {
+  const { width: vw, height: vh } = viewport;
+  const widest = Math.max(160, vw - EDGE * 2);
+  const maxWidth = Math.min(opts.width ?? opts.maxWidth, widest);
+  const minWidth = Math.min(opts.width ?? Math.max(Math.ceil(rect.width), opts.minWidth), maxWidth);
+  const below = vh - rect.bottom - space.xs - EDGE;
+  const aboveRoom = rect.top - space.xs - EDGE;
+  const above = below < Math.min(opts.estimatedHeight, MAX_HEIGHT) && aboveRoom > below;
+  const out: Placement & { above: boolean } = {
+    above,
+    minWidth,
+    maxWidth,
+    maxHeight: clamp(above ? aboveRoom : below, MIN_HEIGHT, MAX_HEIGHT),
+  };
+  if (above) out.bottom = clamp(vh - rect.top + space.xs, EDGE, vh - EDGE);
+  else out.top = clamp(rect.bottom + space.xs, EDGE, vh - EDGE);
+  // Logical alignment: start in LTR and end in RTL hang from the trigger's left edge.
+  if ((opts.dir === "rtl") === (opts.align === "end")) {
+    out.left = clamp(rect.left, EDGE, vw - EDGE - minWidth);
+    out.maxWidth = Math.max(minWidth, Math.min(maxWidth, vw - EDGE - out.left));
+  } else {
+    out.right = clamp(vw - rect.right, EDGE, vw - EDGE - minWidth);
+    out.maxWidth = Math.max(minWidth, Math.min(maxWidth, vw - EDGE - out.right));
+  }
+  return out;
 }
 
 export function Popover({
@@ -96,8 +131,8 @@ export function Popover({
   accessibilityLabel,
   align = "start",
   width,
-  minWidth,
-  maxWidth,
+  minWidth = 220,
+  maxWidth = 420,
   estimatedHeight = 320,
   returnFocusOnClose = true,
   popRef,
@@ -108,88 +143,57 @@ export function Popover({
   const dir = useDirection();
   const windowDims = useWindowDimensions();
   const wrapRef = useRef<unknown>(null);
-  const internalPopRef = useRef<unknown>(null);
-  const closedByOutsideRef = useRef(false);
+  const popNode = useRef<unknown>(null);
+  /** What had focus when the popover opened (the trigger), for the focus hand-back. */
+  const opener = useRef<DomNode | null>(null);
+  const outside = useRef(false);
   const wasOpen = useRef(false);
-  const [above, setAbove] = useState(false);
-  const [portalCoords, setPortalCoords] = useState<PortalCoords | null>(null);
+  const [place, setPlace] = useState<(Placement & { above: boolean }) | null>(null);
 
-  const canPortal =
-    Platform.OS === "web" && typeof document !== "undefined" && Boolean(document.body);
+  const portal = Platform.OS === "web" && typeof document !== "undefined" && Boolean(document.body);
 
-  const setPopNode = useCallback(
+  const setPop = useCallback(
     (node: unknown) => {
-      internalPopRef.current = node;
-      if (popRef) {
-        (popRef as { current: unknown }).current = node;
-      }
+      popNode.current = node;
+      if (popRef) (popRef as { current: unknown }).current = node;
     },
     [popRef],
   );
 
   const measure = useCallback(() => {
-    const node = wrapRef.current as unknown as DomNode | null;
-    const rect = node?.getBoundingClientRect?.();
+    const rect = (wrapRef.current as DomNode | null)?.getBoundingClientRect?.();
     if (!rect) return;
-    const win = globalThis as { window?: { innerWidth?: number; innerHeight?: number } };
-    const vw = typeof win.window?.innerWidth === "number" ? win.window.innerWidth : windowDims.width;
-    const vh =
-      typeof win.window?.innerHeight === "number" ? win.window.innerHeight : windowDims.height;
+    const win = (globalThis as { window?: { innerWidth?: number; innerHeight?: number } }).window;
+    setPlace(
+      placePopover(
+        rect,
+        {
+          width: win?.innerWidth ?? windowDims.width,
+          height: win?.innerHeight ?? windowDims.height,
+        },
+        { dir, align, width, minWidth, maxWidth, estimatedHeight },
+      ),
+    );
+  }, [windowDims.width, windowDims.height, dir, align, width, minWidth, maxWidth, estimatedHeight]);
 
-    const spaceBelow = vh - rect.bottom;
-    const flipAbove = spaceBelow < estimatedHeight && rect.top > spaceBelow;
-    setAbove(flipAbove);
-
-    const effectiveMinWidth = width ?? Math.max(Math.ceil(rect.width), minWidth ?? 220);
-    const effectiveMaxWidth = Math.min(maxWidth ?? 420, Math.max(200, vw - VIEWPORT_MARGIN * 2));
-    const placedWidth = Math.min(effectiveMinWidth, effectiveMaxWidth);
-    const maxHoriz = vw - placedWidth - VIEWPORT_MARGIN;
-
-    // Start-aligned in LTR or end-aligned in RTL anchors to `left`; the opposite anchors to `right`.
-    const alignLeft = (dir === "rtl") === (align === "end");
-    const next: PortalCoords = {
-      minWidth: placedWidth,
-      maxWidth: effectiveMaxWidth,
-    };
-
-    if (flipAbove) {
-      next.bottom = clamp(vh - rect.top + space.xs, VIEWPORT_MARGIN, vh - VIEWPORT_MARGIN);
-    } else {
-      next.top = clamp(rect.bottom + space.xs, VIEWPORT_MARGIN, vh - VIEWPORT_MARGIN);
-    }
-
-    if (alignLeft) {
-      next.left = clamp(rect.left, VIEWPORT_MARGIN, maxHoriz);
-    } else {
-      next.right = clamp(vw - rect.right, VIEWPORT_MARGIN, maxHoriz);
-    }
-
-    setPortalCoords(next);
-  }, [windowDims.width, windowDims.height, estimatedHeight, width, minWidth, maxWidth, dir, align]);
-
-  // Measure on open and keep viewport coordinates synced on scroll/resize.
-  useIsomorphicLayoutEffect(() => {
+  // Place before paint on open, and follow the trigger while the page scrolls or resizes.
+  useBrowserLayoutEffect(() => {
     if (!open) return;
-    closedByOutsideRef.current = false;
+    outside.current = false;
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      opener.current = ((document as { activeElement?: unknown }).activeElement ??
+        null) as DomNode | null;
+    }
     measure();
-    if (Platform.OS !== "web") return;
     const win = (
       globalThis as {
         window?: {
-          addEventListener?: (
-            type: string,
-            listener: () => void,
-            options?: boolean | AddEventListenerOptions,
-          ) => void;
-          removeEventListener?: (
-            type: string,
-            listener: () => void,
-            options?: boolean | EventListenerOptions,
-          ) => void;
+          addEventListener?: (t: string, f: () => void, o?: boolean) => void;
+          removeEventListener?: (t: string, f: () => void, o?: boolean) => void;
         };
       }
     ).window;
-    if (!win?.addEventListener || !win?.removeEventListener) return;
+    if (Platform.OS !== "web" || !win?.addEventListener) return;
     win.addEventListener("scroll", measure, true);
     win.addEventListener("resize", measure);
     return () => {
@@ -198,26 +202,22 @@ export function Popover({
     };
   }, [open, measure]);
 
-  // Web: Escape anywhere and a pointer-down outside BOTH trigger wrapper and portaled popover close it.
+  // Web: Escape anywhere, or a press outside both the trigger and the (portalled) popup, closes.
   useEffect(() => {
     if (!open || Platform.OS !== "web" || typeof document === "undefined") return;
     const onDocKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        closedByOutsideRef.current = false;
-        onClose();
-      }
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      outside.current = false;
+      onClose();
     };
     const onDown = (e: Event) => {
-      const wrapNode = wrapRef.current as unknown as DomNode | null;
-      const popNode = internalPopRef.current as unknown as DomNode | null;
-      if (!wrapNode?.contains && !popNode?.contains) return;
-      const inWrap = Boolean(wrapNode?.contains?.(e.target));
-      const inPop = Boolean(popNode?.contains?.(e.target));
-      if (!inWrap && !inPop) {
-        closedByOutsideRef.current = true;
-        onClose();
-      }
+      const wrap = wrapRef.current as DomNode | null;
+      const pop = popNode.current as DomNode | null;
+      if (!wrap?.contains && !pop?.contains) return;
+      if (wrap?.contains?.(e.target) || pop?.contains?.(e.target)) return;
+      outside.current = true;
+      onClose();
     };
     document.addEventListener("keydown", onDocKey, true);
     document.addEventListener("mousedown", onDown, true);
@@ -227,38 +227,40 @@ export function Popover({
     };
   }, [open, onClose]);
 
-  // Focus returns to the trigger when closed via Escape or selection, never on outside click.
+  // Focus goes back to the trigger after Escape, Tab or a pick; never after a click outside.
   useEffect(() => {
     if (wasOpen.current && !open) {
-      if (returnFocusOnClose && !closedByOutsideRef.current) {
-        const node = wrapRef.current as unknown as DomNode | null;
-        node
-          ?.querySelector?.("[data-popover-trigger] [tabindex], [data-popover-trigger] button")
-          ?.focus?.();
+      if (returnFocusOnClose && !outside.current) {
+        const wrap = wrapRef.current as DomNode | null;
+        (wrap?.querySelector?.(TRIGGER) ?? opener.current)?.focus?.();
       }
-      closedByOutsideRef.current = false;
+      outside.current = false;
+      opener.current = null;
     }
     wasOpen.current = open;
   }, [open, returnFocusOnClose]);
 
-  const portalStyle: ViewStyle | null = canPortal
+  const fixed: ViewStyle | null = portal
     ? ({
         position: "fixed",
-        zIndex: POPOVER_Z_INDEX,
+        zIndex: Z,
         direction: dir,
-        ...(portalCoords?.top !== undefined ? { top: portalCoords.top } : {}),
-        ...(portalCoords?.bottom !== undefined ? { bottom: portalCoords.bottom } : {}),
-        ...(portalCoords?.left !== undefined ? { left: portalCoords.left } : {}),
-        ...(portalCoords?.right !== undefined ? { right: portalCoords.right } : {}),
+        ...(place?.top !== undefined ? { top: place.top } : {}),
+        ...(place?.bottom !== undefined ? { bottom: place.bottom } : {}),
+        ...(place?.left !== undefined ? { left: place.left } : {}),
+        ...(place?.right !== undefined ? { right: place.right } : {}),
         ...(width !== undefined ? { width } : {}),
-        minWidth: portalCoords?.minWidth ?? width ?? minWidth ?? 220,
-        maxWidth: portalCoords?.maxWidth ?? maxWidth ?? 420,
+        minWidth: place?.minWidth ?? width ?? minWidth,
+        maxWidth: place?.maxWidth ?? width ?? maxWidth,
+        maxHeight: place?.maxHeight ?? MAX_HEIGHT,
+        // Hidden until placed, so it never flashes at the corner of the page.
+        ...(place ? {} : { visibility: "hidden" }),
       } as unknown as ViewStyle)
     : null;
 
   const popup = open ? (
     <View
-      ref={setPopNode}
+      ref={setPop}
       testID={testID ? `${testID}-popover` : undefined}
       // "listbox" is a web ARIA role React Native's Role type does not list; RN-web passes it on.
       {...({ role, ...(Platform.OS === "web" ? { dir } : {}) } as object)}
@@ -266,8 +268,11 @@ export function Popover({
       accessibilityLabel={accessibilityLabel}
       onKeyDown={(e: unknown) => {
         const key = keyOf(e);
-        if (key === "Escape") {
-          closedByOutsideRef.current = false;
+        // Tab would leave the portalled popup for the end of the page: close and go back to
+        // the trigger instead, so the next Tab continues from there.
+        if (key === "Escape" || key === "Tab") {
+          (e as { preventDefault?: () => void }).preventDefault?.();
+          outside.current = false;
           onClose();
           return;
         }
@@ -275,21 +280,14 @@ export function Popover({
       }}
       style={[
         styles.pop,
-        canPortal
-          ? portalStyle
+        portal
+          ? fixed
           : [
-              above ? styles.above : styles.below,
+              place?.above ? styles.above : styles.below,
               align === "end" ? styles.alignEnd : styles.alignStart,
-              {
-                width: width ?? "100%",
-                minWidth: width ?? minWidth ?? 220,
-                maxWidth: maxWidth ?? 420,
-              },
+              { width: width ?? "100%", minWidth: width ?? minWidth, maxWidth: width ?? maxWidth },
             ],
-        {
-          backgroundColor: color.surfaceRaised,
-          borderColor: color.borderStrong,
-        },
+        { backgroundColor: color.surfaceRaised, borderColor: color.borderStrong },
         // Opaque raised surface (list text stays readable) with the glass float shadow.
         Platform.OS === "web" ? ({ boxShadow: glass.shadowElevated } as ViewStyle) : null,
       ]}
@@ -307,22 +305,22 @@ export function Popover({
       testID={testID}
     >
       <View {...(Platform.OS === "web" ? { dataSet: { popoverTrigger: "" } } : {})}>{trigger}</View>
-      {canPortal && popup ? createPortal(popup, document.body) : popup}
+      {portal && popup ? createPortal(popup, document.body) : popup}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: { position: "relative" },
-  raised: { zIndex: POPOVER_Z_INDEX },
+  raised: { zIndex: Z },
   pop: {
     position: "absolute",
-    zIndex: POPOVER_Z_INDEX,
+    zIndex: Z,
     borderWidth: 1,
     borderRadius: radius.lg,
     padding: space.xs,
     gap: space.xs,
-    maxHeight: 360,
+    maxHeight: MAX_HEIGHT,
     overflow: "hidden",
     elevation: 6,
   },
