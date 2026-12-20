@@ -213,6 +213,7 @@ def test_no_canned_holding_line_remains_in_seeds_landing_or_docs() -> None:
         REPO_ROOT / "apps" / "landing" / "index.html",
         REPO_ROOT / "apps" / "landing" / "i18n.js",
         REPO_ROOT / "docs" / "RUN-ON-MAC.md",
+        REPO_ROOT / "docs" / "REQUIREMENTS.md",  # R2 step 3 (D-166)
     ]
     violations: list[str] = []
     for path in scan_paths:
