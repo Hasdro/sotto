@@ -263,6 +263,8 @@ export type SessionDeps = {
 
 type PendingTurnHandle = {
   turnId: string;
+  /** The turn itself, so a release can still escalate its question (R2 step 4, D-165). */
+  turn: Turn;
   ctrl: AbortController;
   writer: CardWriter | null;
   holdingSent: boolean;
@@ -596,13 +598,13 @@ export class CallSession {
     const prevTurnId = held.turnId;
     this.heldCard = null;
     this.regenerateCtrl?.abort();
-    if (
-      this.activePending &&
-      this.activePending.turnId === prevTurnId &&
-      this.activePending.writer === null
-    ) {
-      this.activePending.aborted = true;
-      this.activePending.ctrl.abort();
+    const pending = this.activePending;
+    if (pending && pending.turnId === prevTurnId && pending.writer === null && !pending.aborted) {
+      // The agent moved on from the holding line: a late answer would replace the next card, so
+      // it is dropped, and the question still goes to the manager (R2 step 4), exactly once.
+      pending.aborted = true;
+      pending.ctrl.abort();
+      if (pending.holdingSent) this.escalate(pending.turn);
     }
     this.deps.onHoldState?.({ cardId: prevCardId, held: false, customerSaidMore: false });
     const queued = this.queuedTurns;
@@ -656,6 +658,7 @@ export class CallSession {
   private startTurn(turn: Turn): string {
     const handle: PendingTurnHandle = {
       turnId: turn.turnId,
+      turn,
       ctrl: new AbortController(),
       writer: null,
       holdingSent: false,

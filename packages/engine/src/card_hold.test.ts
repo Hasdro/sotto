@@ -365,7 +365,7 @@ describe("card hold constants and got_it mode (D-165)", () => {
       ["SAY: Too late answer.", "SAY: Answer for next turn."],
       (idx) => (idx === 0 ? 3000 : 100),
     );
-    const { s, firstCards } = makeSession(model);
+    const { s, firstCards, escalations } = makeSession(model);
     s.onTranscript(
       { speaker: "customer", text: "Is parking included?", final: true, start_ms: 0, end_ms: 1000 },
       realClock.now(),
@@ -389,6 +389,60 @@ describe("card hold constants and got_it mode (D-165)", () => {
     // Only holdingCard + gym hours card emitted; stale late answer was aborted
     expect(firstCards()).toHaveLength(2);
     expect(firstCards()[1]?.delta).toContain("Answer for next turn.");
+    // R2 step 4: the question the holding line promised to check still reaches the manager, once.
+    expect(escalations).toEqual(["Is parking included?"]);
+    s.close();
+  });
+
+  it("escalates the held question exactly once when Got it drops its pending late answer", async () => {
+    fakeTime();
+    const model = new ScriptedLines(["SAY: Too late answer.", "SAY: Next card."], (idx) =>
+      idx === 0 ? 3000 : 100,
+    );
+    const { s, firstCards, escalations } = makeSession(model);
+    s.onTranscript(
+      { speaker: "customer", text: "Is parking included?", final: true, start_ms: 0, end_ms: 1000 },
+      realClock.now(),
+    );
+    await pass(1500);
+    const holdingCard = firstCards()[0] as CardMessage;
+    expect(holdingCard.type).toBe("holding");
+    // Nothing queued: the agent read the holding line and moved on.
+    expect(s.gotIt(holdingCard.card_id)).toBe(true);
+    await pass(6000);
+    await s.drain();
+    expect(firstCards()).toHaveLength(1);
+    expect(escalations).toEqual(["Is parking included?"]);
+
+    // The next customer end-of-turn triggers a card as before, measured from its own end.
+    s.onTranscript(
+      { speaker: "customer", text: "Is there a gym?", final: true, start_ms: 9000, end_ms: 9500 },
+      realClock.now(),
+    );
+    await pass(300);
+    await s.drain();
+    expect(firstCards()).toHaveLength(2);
+    expect(firstCards()[1]?.delta).toContain("Next card.");
+    expect(escalations).toEqual(["Is parking included?"]);
+    s.close();
+  });
+
+  it("does not escalate again when Got it follows a holding line that already escalated", async () => {
+    fakeTime();
+    const model = new ScriptedLines(["NO_SAFE_ANSWER"], 100);
+    const { s, firstCards, escalations } = makeSession(model);
+    s.onTranscript(
+      { speaker: "customer", text: "Is parking included?", final: true, start_ms: 0, end_ms: 1000 },
+      realClock.now(),
+    );
+    await pass(300);
+    await s.drain();
+    const holdingCard = firstCards()[0] as CardMessage;
+    expect(holdingCard.type).toBe("holding");
+    expect(escalations).toEqual(["Is parking included?"]);
+    expect(s.gotIt(holdingCard.card_id)).toBe(true);
+    await pass(100);
+    expect(escalations).toEqual(["Is parking included?"]);
     s.close();
   });
 });
