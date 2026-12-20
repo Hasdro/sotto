@@ -568,6 +568,8 @@ def create_app(
                         {"type": "regenerated", "card_id": msg.card_id, "outcome": "unknown"}
                     )
                 elif msg.type == "got_it":
+                    # D-165: card hold and release run in the client engine (D-022); this demo
+                    # server holds no card, so a "Got it" tick needs no answer.
                     pass
         except WebSocketDisconnect:
             pass

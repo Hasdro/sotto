@@ -74,6 +74,27 @@ def test_typed_question_gets_a_playbook_card_and_is_kept_in_history(
     assert shown["text"] == cards[0]["delta"] + "".join(c["delta"] for c in cards[1:])
 
 
+def test_got_it_is_taken_silently_and_the_next_question_still_gets_a_card(
+    make_client: MakeClient,
+) -> None:
+    # D-165: hold and release run in the client engine (D-022); this demo server holds nothing.
+    client = make_client()
+    with client.websocket_connect("/ws") as ws:
+        ws.receive_text()
+        ws.send_text(
+            json.dumps({"type": "say", "speaker": "customer", "text": "What's the payment plan?"})
+        )
+        first = [m["card"] for m in collect(ws, 1) if m["type"] == "card"]
+        ws.send_text(json.dumps({"type": "got_it", "card_id": first[0]["card_id"]}))
+        ws.send_text(
+            json.dumps({"type": "say", "speaker": "customer", "text": "When is handover?"})
+        )
+        msgs = collect(ws, 1)
+    assert [m for m in msgs if m["type"] == "error"] == []
+    second = next(m["card"] for m in msgs if m["type"] == "card")
+    assert second["turn_id"] != first[0]["turn_id"]
+
+
 def test_scenario_playback_never_carries_agent_cards(make_client: MakeClient) -> None:
     client = make_client()
     with client.websocket_connect("/ws") as ws:
