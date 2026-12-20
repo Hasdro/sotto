@@ -235,11 +235,12 @@ describe("live Got it release control (D-165)", () => {
     expect(onToggle).toHaveBeenCalledWith(c.id);
   });
 
-  it("omits Got it on warning cards and after the call ends (R11 ratings remain)", async () => {
+  it("omits Got it on a lone policy-watch warning and after the call ends (R11 ratings remain)", async () => {
     const warning = ai("w1", "Do not promise custom SLAs.", {
       type: "warning",
       presentation: "warning",
       label: "Caution",
+      turnId: null,
     });
     const view = await render(
       <LocaleProvider>
@@ -287,6 +288,72 @@ describe("live Got it release control (D-165)", () => {
     );
     expect(screen.getByRole("checkbox", { name: "Got it" })).toBeChecked();
     expect(screen.queryByTestId("hero-card-more-hint")).toBeNull();
+  });
+
+  it("shows Got it on a warning card that answers a customer turn (the engine holds it)", async () => {
+    const onToggle = jest.fn();
+    const warning = ai("w2", "Do not promise a discount yet.", {
+      type: "warning",
+      presentation: "warning",
+      label: "Caution",
+      turnId: "t-w2",
+      held: true,
+    });
+    await render(
+      <LocaleProvider>
+        <UIProvider direction="ltr">
+          <CardStack cards={[warning]} wide listening gotIt={{ onToggle }} />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    await fireEvent.press(screen.getByRole("checkbox", { name: "Got it" }));
+    expect(onToggle).toHaveBeenCalledWith("w2");
+  });
+
+  it("keeps Got it for the held card when a policy-watch warning lands on top of it", async () => {
+    const onToggle = jest.fn();
+    const held = ai("a5", "Offer the yearly plan.", {
+      turnId: "t-a5",
+      held: true,
+      customerSaidMore: true,
+    });
+    const watch = ai("pw1", "Do not promise a 20% cut.", {
+      type: "warning",
+      presentation: "warning",
+      label: "Caution",
+      turnId: null,
+      turnKey: "n:1",
+    });
+    const view = await render(
+      <LocaleProvider>
+        <UIProvider direction="ltr">
+          <CardStack cards={[watch, held]} wide listening gotIt={{ onToggle }} />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    expect(screen.getByTestId("hero-card")).toHaveTextContent(/20% cut/);
+    const box = screen.getByRole("checkbox", { name: "Got it" });
+    expect(box).not.toBeChecked();
+    expect(screen.getByTestId("hero-card-more-hint")).toHaveTextContent(
+      "Customer said more. Tick Got it for a new card.",
+    );
+    await fireEvent.press(box);
+    expect(onToggle).toHaveBeenCalledWith("a5");
+
+    // Once released, nothing is held: the policy-watch warning alone shows no checkbox.
+    await view.rerender(
+      <LocaleProvider>
+        <UIProvider direction="ltr">
+          <CardStack
+            cards={[watch, { ...held, held: false, customerSaidMore: false, acknowledged: true }]}
+            wide
+            listening
+            gotIt={{ onToggle }}
+          />
+        </UIProvider>
+      </LocaleProvider>,
+    );
+    expect(screen.queryByTestId("hero-card-got-it")).toBeNull();
   });
 
   it("falls back to releaseChannel when no explicit gotIt prop is passed", async () => {

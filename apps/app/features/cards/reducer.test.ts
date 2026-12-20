@@ -526,7 +526,7 @@ describe("cardsReducer", () => {
       ]);
     });
 
-    it("warning cards never steal hold or clear customerSaidMore", () => {
+    it("policy-watch warnings (no turn) never steal hold or clear customerSaidMore", () => {
       const s = run([
         { type: "turn_end", now: 0, turnId: T1 },
         card(msg({ card_id: A, seq: 0, delta: "Offer a viewing.", turn_id: T1, done: true })),
@@ -538,7 +538,7 @@ describe("cardsReducer", () => {
             delta: "Do not promise custom SLAs.",
             type: "warning",
             source: "ai",
-            turn_id: T1,
+            turn_id: null,
             done: true,
           }),
         ),
@@ -546,14 +546,35 @@ describe("cardsReducer", () => {
       expect(s.heldCardId).toBe(A);
       expect(s.customerSaidMore).toBe(true);
       const cards = selectCards(s);
-      expect(cards.find((c) => c.id === W)).toMatchObject({
-        held: false,
-        customerSaidMore: false,
-      });
+      expect(cards[0]).toMatchObject({ id: W, turnId: null, held: false, customerSaidMore: false });
       expect(cards.find((c) => c.id === A)).toMatchObject({
+        turnId: T1,
         held: true,
         customerSaidMore: true,
       });
+    });
+
+    it("a warning card answering a customer turn is held like any suggestion card", () => {
+      // The engine holds every card of a customer turn, whatever its verdict (D-165).
+      const s = run([
+        { type: "turn_end", now: 0, turnId: T1 },
+        card(msg({ card_id: A, seq: 0, delta: "Offer a viewing.", turn_id: T1, done: true })),
+        { type: "got_it", cardId: A },
+        { type: "turn_end", now: 10, turnId: T2 },
+        card(
+          msg({
+            card_id: W,
+            seq: 0,
+            delta: "Do not promise a discount yet.",
+            type: "warning",
+            source: "ai",
+            turn_id: T2,
+            done: true,
+          }),
+        ),
+      ]);
+      expect(s.heldCardId).toBe(W);
+      expect(selectCards(s)[0]).toMatchObject({ id: W, held: true, acknowledged: false });
     });
 
     it("reset clears hold, customerSaidMore, and acknowledgedIds", () => {

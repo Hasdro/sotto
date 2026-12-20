@@ -90,6 +90,22 @@ type Props = {
     | undefined;
 };
 
+/** An agent policy-watch warning: about the agent's own words, so never held (R4, D-165). */
+function isAgentWatchCard(card: CardView): boolean {
+  return card.type === "warning" && !card.turnId;
+}
+
+/**
+ * D-165: the card the hero's "Got it" acts on. Normally the hero itself. When a policy-watch
+ * warning lands on top of a held card, the box stays on top but releases the held card, so the
+ * agent can always ask for the next card; with nothing held, a lone warning shows no box.
+ */
+export function gotItTarget(hero: CardView, cards: readonly CardView[]): CardView | null {
+  if (!isAgentWatchCard(hero)) return hero;
+  const newest = cards.find((c) => !isAgentWatchCard(c));
+  return newest?.held ? newest : null;
+}
+
 /** D-159: ask for another card; `state` = the one in flight, or the card nothing new came for. */
 export type RegenerateControl = {
   onPress: (cardId: string) => void;
@@ -137,29 +153,29 @@ export function CardStack({
     [hero],
   );
   const heroWhyOpen = Boolean(hero && !listening && showWhy && whyOpenId === hero.id);
-  const heroGotIt =
-    listening && hero && hero.type !== "warning" && hero.presentation !== "warning"
-      ? (() => {
-          const sharedGotIt =
-            shared && shared.session.state.callId === hero.callId
-              ? shared.session.gotIt
-              : undefined;
-          const onToggle =
-            gotIt?.onToggle ??
-            sharedGotIt ??
-            ((id: string) => {
-              triggerCardRelease(hero.callId, id);
-            });
-          const checked = Boolean(hero.acknowledged);
-          const customerSaidMore = Boolean(gotIt?.customerSaidMore ?? hero.customerSaidMore);
-          return {
-            label: tCards("gotIt.label"),
-            checked,
-            onToggle: () => onToggle(hero.id),
-            hint: customerSaidMore && !checked ? tCards("gotIt.moreHint") : null,
-          };
-        })()
-      : null;
+  const releasable = listening && hero ? gotItTarget(hero, cards) : null;
+  const heroGotIt = releasable
+    ? (() => {
+        const sharedGotIt =
+          shared && shared.session.state.callId === releasable.callId
+            ? shared.session.gotIt
+            : undefined;
+        const onToggle =
+          gotIt?.onToggle ??
+          sharedGotIt ??
+          ((id: string) => {
+            triggerCardRelease(releasable.callId, id);
+          });
+        const checked = Boolean(releasable.acknowledged);
+        const customerSaidMore = Boolean(gotIt?.customerSaidMore ?? releasable.customerSaidMore);
+        return {
+          label: tCards("gotIt.label"),
+          checked,
+          onToggle: () => onToggle(releasable.id),
+          hint: customerSaidMore && !checked ? tCards("gotIt.moreHint") : null,
+        };
+      })()
+    : null;
   useAnnounceWhenDone(hero, heroParts, listening);
   const writing = Boolean(hero && !hero.done);
   const shown = all ? earlier : earlier.slice(0, EARLIER_LIMIT);

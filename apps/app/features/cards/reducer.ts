@@ -37,6 +37,8 @@ export type CardView = {
   done: boolean;
   /** The turn this card answers: its turn_id, or `n:<count of turn_end events>` without one. */
   turnKey: string;
+  /** D-165: the customer turn behind this card; null for agent policy-watch warnings. */
+  turnId?: string | null;
   /** Monotonic turn sequence at turn_end so delayed older-turn cards never jump above newer turns. */
   turnSeq?: number;
   /** Client clock (ms) when the first delta arrived. */
@@ -218,6 +220,7 @@ function openCard(state: CardsState, msg: CardMessage, now: number): CardsState 
     text: msg.delta,
     done: msg.done,
     turnKey,
+    turnId: msg.turn_id ?? null,
     turnSeq: cardTurnSeq,
     firstSeenAt: now,
     shownAfterMs: shownAfter(state, msg, now),
@@ -247,7 +250,9 @@ function openCard(state: CardsState, msg: CardMessage, now: number): CardsState 
   }
   let heldCardId = state.heldCardId;
   let customerSaidMore = state.customerSaidMore;
-  if (msg.type !== "warning") {
+  // The engine holds every card of a customer turn (any type); an agent policy-watch warning has
+  // no turn and is never held (R4, D-165). `card_hold` from the engine confirms either way.
+  if (msg.turn_id) {
     const replacedHeld = state.heldCardId !== null && replaced.has(state.heldCardId);
     heldCardId = card.id;
     customerSaidMore = replacedHeld ? state.customerSaidMore : false;
