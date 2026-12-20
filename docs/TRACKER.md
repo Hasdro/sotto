@@ -26,6 +26,7 @@ Tags:
 ## Now
 
 <!-- SessionStart hook prints this section. Keep it under 15 lines. -->
+- **AGN IT Services round → 0.9.0 (21 Dec 2026, in progress, D-160):** overnight, owner asleep. `agy` workers `content`, `ui`, `cards`, then `release`; live state in `docs/prompts/reports/STATE.md`, task lines G-1–G-4 below.
 - **Verticals + call pace (17 Dec 2026):** PR #29 and PR #30 merged to `main` (`049d66d`), CI green; deployed to us3, Zylker seeded (V-3), released as 0.8.1 (PR #31, GitHub Release `v0.8.1`, landing downloads 0.8.1).
 - **Phase:** 9 — AGN Sales Shield product round (`docs/phases/phase-9-product-round.md`), version ladder 0.3.0 → 0.8.0 (D-030).
 - **Version now:** **0.8.1** (17 Dec 2026: selling verticals `D-158` PR #29, in-call pace bar + Regenerate `D-159` PR #30; on top of 0.8.0, 8 Dec 2026: Morning Briefs off by default `D-152` PR #22; natural EN/AR Context chat `D-153` PR #23; bounded non-scrolling Post-Call wizard & `dismissEnded` `D-154` PR #24; merged Home+Call workspace & 5-tab UX simplification `D-155` PR #25; WCAG AA semantic color system `D-156` amending `D-041` PR #26; DeepSeek-only backend LLM routing `D-157` PR #27; old `AGN Sales Shield` installer cleanup globs in `deploy/downloads-cleanup.txt`).
@@ -301,6 +302,12 @@ Wave 4
 - [x] V-1 Selling verticals (company list, call picker, `{{call.vertical}}`, Zylker seed: Zoho, Gallabox, Claude Lab) — `phase9/verticals`, PR open to `main`; evidence `docs/evidence/phase9/verticals/` (replay p50 717 / p95 1115 ms with and without a vertical; axe 0 serious on 24 picker/admin states; `pnpm a11y` 106 checks 0 serious). Owner hand-off: run `add-verticals --company Zylker` on `us3` after deploy.
 - [x] V-2 In-call pace bar + Regenerate card (R1 clock after chosen wait, suggest v9 `{{turn.regenerate}}`) — `phase9/call-pace`, PR open to `main`; evidence `docs/evidence/phase9/call-pace/`
 - [x] V-3 Deployed V-1 + V-2 to us3 from `e45e9f8` (17 Dec 2026; backup `/var/lib/sotto/cloud.db.pre-2026-12-17-verticals-pace`, integrity ok) and ran `add-verticals --company Zylker` (`3 verticals added, 0 updated`). `sotto-cloud` active, no journal errors, `200` on `/healthz`, `/owner`, app; live bundles carry the call pace and verticals screens. Earlier SSH refusal was an IP block on us3, cleared by the owner. Not released: desktop installers released as 0.8.1.
+
+### AGN IT Services round (21 Dec 2026, version 0.9.0, D-160–D-168)
+- [ ] G-1 `content`: Claude Lab vertical + playbook from Mahsa's playbook (D-161), rename Zylker → "AGN IT Services" (D-162); `phase9/content`
+- [ ] G-2 `ui`: shared Collapsible in app + owner console (D-163), Call page "Listening to" popover and layout fixes (D-164); `phase9/ui`
+- [ ] G-3 `cards`: "Got it" card hold + `card_release` company setting (D-165), plain short card language + new holding lines (D-166); `phase9/cards`; replay p95 ≤ 1500 ms gate
+- [ ] G-4 `release`: merge G-1–G-3, CI green, 0.9.0 DMG + Windows, deploy us3 + data steps, GitHub Release, install on the Mac; `release/0.9.0`
 
 ## Waiting on owner
 
