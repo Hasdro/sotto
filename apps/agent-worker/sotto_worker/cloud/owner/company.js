@@ -167,8 +167,37 @@ function tileSummary(key) {
       return { dot: "neutral", head: "—", sub: "" };
   }
 }
+// --- collapsible sections (D-163) -----------------------------------------------------------
+// Every #sec-* panel folds into a remembered section (collapsible.js) whose closed summary is
+// its tile's line. Plan and Users start open; a tile, a section link or a #sec-* address opens
+// its section before scrolling to it.
+const FOLD_OPEN = new Set(["sec-plan", "sec-users"]);
+function foldLine(key) {
+  const s = tileSummary(key);
+  const parts = [s.head, s.sub].filter((x) => x && x !== "—");
+  // "12 devices", "0 of 11 custom stages", but "trial · 14 days left".
+  return parts.join(/^\d/.test(String(s.head)) ? " " : " · ");
+}
+function foldSections() {
+  const C = window.Collapsible;
+  if (!C || !c) return;
+  for (const key of Object.keys(SECTIONS)) {
+    const el = document.getElementById(SECTIONS[key].sec);
+    if (!el) continue;
+    C.enhance(el, {
+      id: SECTIONS[key].sec,
+      page: "company",
+      summary: foldLine(key),
+      defaultOpen: FOLD_OPEN.has(SECTIONS[key].sec),
+    });
+  }
+  C.resolveOwner();
+}
 function renderTiles() {
   if (!c) return;
+  for (const key of Object.keys(SECTIONS)) {
+    window.Collapsible?.setSummary(SECTIONS[key].sec, foldLine(key), "company");
+  }
   $("#tiles").replaceChildren(
     ...Object.keys(SECTIONS).map((key) => {
       const s = tileSummary(key);
@@ -183,9 +212,13 @@ function renderTiles() {
             onclick: () => goToSection(SECTIONS[key].sec),
             "aria-label": `${SECTIONS[key].title}: ${s.head}, ${s.sub}`,
           },
+          // The spaces keep the words apart in the visible text that the name must contain
+          // (WCAG 2.5.3); the grid does not render them.
           h("span", { class: `tile-dot ${s.dot}` }),
           h("span", { class: "tile-title" }, SECTIONS[key].title),
+          " ",
           h("span", { class: "tile-head" }, s.head),
+          " ",
           h("span", { class: "tile-sub" }, s.sub),
         ),
       );
@@ -232,6 +265,7 @@ function setActive(sec) {
 function goToSection(sec) {
   const el = document.getElementById(sec);
   if (!el) return;
+  window.Collapsible?.openSection(sec);
   if (location.hash !== `#${sec}`) history.pushState(null, "", `#${sec}`);
   setActive(sec);
   navHold = Date.now() + 200;
@@ -262,6 +296,7 @@ window.addEventListener("scroll", spyScroll, { passive: true });
 window.addEventListener("hashchange", () => {
   const sec = location.hash.slice(1);
   if (NAV_IDS.includes(sec)) {
+    window.Collapsible?.openSection(sec);
     setActive(sec);
     navHold = Date.now() + 200;
     document.getElementById(sec)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -304,6 +339,7 @@ async function load() {
   renderModels();
   loadEngineConfig();
   loadSender();
+  foldSections();
   renderTiles();
   const start = location.hash.slice(1);
   if (NAV_IDS.includes(start)) goToSection(start);

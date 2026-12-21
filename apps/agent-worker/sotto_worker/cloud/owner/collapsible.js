@@ -1,5 +1,7 @@
-// Shared collapsible sections for the owner console: accessible accordion trigger,
+// Shared collapsible sections for the owner console (D-163): accessible accordion trigger,
 // closed one-line summary, RTL chevron mirroring, and per-owner localStorage persistence.
+// The key is `sotto.owner.collapsible.v1:<owner>:<page>:<section>` with values "1"/"0" only;
+// <owner> is a short hash of the signed-in owner's email, never the email or a token.
 // Classic script (loaded after shared.js, before page scripts); also loadable by node:test.
 
 const STORAGE_PREFIX = "sotto.owner.collapsible.v1:";
@@ -17,8 +19,21 @@ function norm(value, fallback) {
   return clean || fallback;
 }
 
+/** "anon", or "o" + the FNV-1a hash of the normalised email: stable, short, not the address. */
+function ownerKey(raw) {
+  const clean = norm(raw, "");
+  if (!clean || clean === "anon") return "anon";
+  if (/^o[0-9a-f]{8}$/.test(clean)) return clean;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < clean.length; i++) {
+    hash ^= clean.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `o${hash.toString(16).padStart(8, "0")}`;
+}
+
 function storageKey(ownerId, pageId, sectionId) {
-  return `${STORAGE_PREFIX}${norm(ownerId, "anon")}:${norm(pageId, "owner")}:${norm(sectionId, "section")}`;
+  return `${STORAGE_PREFIX}${ownerKey(ownerId)}:${norm(pageId, "owner")}:${norm(sectionId, "section")}`;
 }
 
 function safeGet(key) {
@@ -55,25 +70,19 @@ function writeState(ownerId, pageId, sectionId, open) {
   safeSet(storageKey(ownerId, pageId, sectionId), open ? "1" : "0");
 }
 
+// The last signed-in owner's hashed id, so a new tab shows their layout before /me answers.
 function readOwnerHint() {
-  try {
-    const ss = typeof globalThis === "object" ? globalThis.sessionStorage : null;
-    if (ss && typeof ss.getItem === "function") {
-      const val = ss.getItem(OWNER_HINT_KEY);
-      return val ? norm(val, "anon") : "anon";
-    }
-  } catch {
-    // Ignore storage access restrictions.
-  }
-  return "anon";
+  return ownerKey(safeGet(OWNER_HINT_KEY));
 }
 
 function writeOwnerHint(ownerId) {
+  if (ownerId && ownerId !== "anon") {
+    safeSet(OWNER_HINT_KEY, ownerId);
+    return;
+  }
+  memStore.delete(OWNER_HINT_KEY);
   try {
-    const ss = typeof globalThis === "object" ? globalThis.sessionStorage : null;
-    if (!ss) return;
-    if (ownerId && ownerId !== "anon") ss.setItem(OWNER_HINT_KEY, ownerId);
-    else if (typeof ss.removeItem === "function") ss.removeItem(OWNER_HINT_KEY);
+    globalThis.localStorage?.removeItem?.(OWNER_HINT_KEY);
   } catch {
     // Ignore storage access restrictions.
   }
@@ -94,7 +103,7 @@ function refreshAll() {
 }
 
 function setOwner(ownerId) {
-  currentOwner = norm(ownerId, "anon");
+  currentOwner = ownerKey(ownerId);
   writeOwnerHint(currentOwner);
   refreshAll();
   return currentOwner;
@@ -471,6 +480,7 @@ function resetRegistry() {
 }
 
 const Collapsible = {
+  ownerKey,
   storageKey,
   readState,
   writeState,
