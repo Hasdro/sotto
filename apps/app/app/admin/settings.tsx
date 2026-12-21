@@ -4,13 +4,12 @@
  * outside the playbook (R2), who gets unanswered questions (derived from roles, changeable) and
  * who processes the calls (consent, DD-4). Every change is audited on the server (R3). The agent
  * track as context is AGN's platform default, not a company choice (D-062). Card and app language
- * sit under Advanced.
+ * sit under Advanced. Each section is a remembered Collapsible with a one-line summary (D-163).
  */
 import {
   Button,
-  Disclosure,
+  Collapsible,
   Divider,
-  Icon,
   type IconName,
   Panel,
   SegmentedControl,
@@ -19,7 +18,6 @@ import {
   Text,
   TextField,
   ToggleRow,
-  useTheme,
 } from "@sotto/ui";
 import { useRouter } from "expo-router";
 import { type ReactNode, useEffect, useState } from "react";
@@ -36,6 +34,11 @@ const RECORD_HINT: Record<RecordCalls, StringKey> = {
   agent_choice: "admin.defaults.record.agent_choice.hint",
   on: "admin.defaults.record.on.hint",
   off: "admin.defaults.record.off.hint",
+};
+const RECORD_LABEL: Record<RecordCalls, StringKey> = {
+  agent_choice: "admin.defaults.record.agent_choice",
+  on: "admin.defaults.record.on",
+  off: "admin.defaults.record.off",
 };
 const MANAGER_LINE: Record<"setting" | "managers" | "admins", StringKey> = {
   setting: "admin.defaults.manager.setting",
@@ -56,7 +59,12 @@ export default function SettingsScreen() {
       <Text variant="body" tone="muted">
         {t("admin.defaults.subtitle")}
       </Text>
-      <Section icon="call" title={t("admin.defaults.calls")}>
+      <Section
+        id="calls"
+        icon="call"
+        title={t("admin.defaults.calls")}
+        summary={`${t("admin.defaults.record")}: ${t(RECORD_LABEL[d.record_calls])}`}
+      >
         <TextLine
           testID="defaults-tone"
           label={t("admin.defaults.tone")}
@@ -104,7 +112,12 @@ export default function SettingsScreen() {
         />
         <CardReleaseSetting />
       </Section>
-      <Section icon="mail" title={t("admin.defaults.manager")}>
+      <Section
+        id="manager"
+        icon="mail"
+        title={t("admin.defaults.manager")}
+        summary={managerLine(t, d.manager)}
+      >
         <View style={styles.field}>
           <Text variant="label" tone="muted" testID="defaults-manager">
             {managerLine(t, d.manager)}
@@ -118,7 +131,7 @@ export default function SettingsScreen() {
       <FeatureGate feature="ai_knowledge">
         <CompanyDnaSection />
       </FeatureGate>
-      <Section icon="shield" title={t("admin.defaults.vendors")}>
+      <Section id="vendors" icon="shield" title={t("admin.defaults.vendors")}>
         <View style={styles.field}>
           <ConsentPanel state={defaults} hideTitle />
         </View>
@@ -133,7 +146,12 @@ export default function SettingsScreen() {
           {t("admin.defaults.error")}
         </Text>
       ) : null}
-      <Section icon="screen" title={t("admin.defaults.display")}>
+      <Section
+        id="display"
+        icon="screen"
+        title={t("admin.defaults.display")}
+        summary={`${t("admin.settings.appLanguage")}: ${t(locale === "ar" ? "lang.ar" : "lang.en")}`}
+      >
         <View style={styles.field}>
           <Text variant="body" weight="medium">
             {t("admin.settings.appLanguage")}
@@ -151,7 +169,11 @@ export default function SettingsScreen() {
         </View>
       </Section>
       <View style={styles.section}>
-        <Disclosure title={t("settings.advanced")} testID="defaults-advanced">
+        <Collapsible
+          title={t("settings.advanced")}
+          sectionId="admin.settings.advanced"
+          testID="defaults-advanced"
+        >
           <Panel style={styles.panel}>
             <View style={styles.field}>
               <Text variant="body" weight="medium">
@@ -169,7 +191,7 @@ export default function SettingsScreen() {
               />
             </View>
           </Panel>
-        </Disclosure>
+        </Collapsible>
       </View>
     </Stack>
   );
@@ -256,7 +278,13 @@ function CompanyDnaSection() {
   const router = useRouter();
   const { t } = useI18n();
   return (
-    <Section icon="spark" title={t("dna.section.title")}>
+    <Section
+      id="dna"
+      icon="spark"
+      title={t("dna.section.title")}
+      summary={t("dna.section.desc")}
+      defaultOpen={false}
+    >
       <Text variant="secondary" tone="muted">
         {t("dna.section.desc")}
       </Text>
@@ -273,32 +301,49 @@ function CompanyDnaSection() {
   );
 }
 
+/**
+ * One section of the page: a "section" Collapsible, open by default, whose open/closed state is
+ * remembered per signed-in user under `admin.settings.<id>` (D-163).
+ */
 function Section({
+  id,
   title,
   icon,
+  summary,
+  defaultOpen = true,
   children,
 }: {
+  /** Stable id; omitted, the section still folds but is not remembered. */
+  id?: string;
   title: string;
   icon?: IconName;
+  /** One line shown while the section is closed. */
+  summary?: string;
+  defaultOpen?: boolean;
   children: ReactNode;
 }) {
-  const { color } = useTheme();
   return (
     <View style={styles.section}>
-      <View style={styles.titleRow}>
-        {icon ? <Icon name={icon} size={20} color={color.textMuted} /> : null}
-        <Text variant="heading" weight="semibold" accessibilityRole="header">
-          {title}
-        </Text>
-      </View>
-      <Panel style={styles.panel}>{children}</Panel>
+      <Collapsible
+        variant="section"
+        title={title}
+        icon={icon}
+        summary={summary}
+        defaultOpen={defaultOpen}
+        sectionId={id ? `admin.settings.${id}` : undefined}
+        bodyStyle={styles.body}
+        testID={id ? `settings-section-${id}` : undefined}
+      >
+        {children}
+      </Collapsible>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   section: { gap: space.md, maxWidth: 760 },
-  titleRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
+  // The rows bring their own padding and dividers.
+  body: { gap: 0, paddingTop: space.sm, paddingBottom: space.sm },
   panel: { paddingVertical: space.sm },
   field: { gap: space.sm, paddingVertical: space.md },
 });

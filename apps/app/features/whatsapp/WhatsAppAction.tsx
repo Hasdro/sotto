@@ -11,7 +11,7 @@
  */
 import {
   Button,
-  Disclosure,
+  Collapsible,
   Dropdown,
   LtrRun,
   Panel,
@@ -318,7 +318,7 @@ function Composer({
                     phoneField
                   )}
                   {filledBox}
-                  <Disclosure
+                  <Collapsible
                     title={t("whatsapp.editFields")}
                     summary={t("whatsapp.editFieldsSummary")}
                     defaultOpen={!filled}
@@ -328,7 +328,7 @@ function Composer({
                       {nameField}
                       {paramFields}
                     </Stack>
-                  </Disclosure>
+                  </Collapsible>
                 </>
               ) : (
                 <>

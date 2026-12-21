@@ -26,6 +26,7 @@ let tourTimer = null;
 async function start() {
   try {
     const me = await api("/api/owner/me");
+    window.Collapsible?.setOwner(me.email);
     $("#whoEmail").textContent = me.email;
     $("#login").hidden = true;
     $("#app").hidden = false;
@@ -33,6 +34,7 @@ async function start() {
       b.hidden = me.must_change && b.dataset.view !== "account";
     if (me.must_change) {
       show("account");
+      window.Collapsible?.openSection("account-password");
       $("#pwMsg").textContent = "First sign-in: choose your own password to open the console.";
     } else {
       // SS-202: a #v-<known view> hash opens that view on load; anything else opens Overview.
@@ -67,6 +69,7 @@ $("#loginForm").addEventListener("submit", async (e) => {
   }
 });
 $("#logout").addEventListener("click", async () => {
+  window.Collapsible?.clearOwner();
   await api("/api/owner/logout", { method: "POST", body: {} }).catch(() => {});
   showLogin();
 });
@@ -679,6 +682,19 @@ function groupedFeatures(features) {
 }
 function renderFeatures(data) {
   featuresData = data;
+  const killedCount = data.features.filter((f) => f.killed_at).length;
+  window.Collapsible?.setSummary(
+    "features-kills",
+    killedCount
+      ? `${killedCount} killed of ${data.features.length}`
+      : `${data.features.length} live`,
+    "owner",
+  );
+  window.Collapsible?.setSummary(
+    "features-entitlements",
+    `${data.companies.length} ${plural(data.companies.length, "company", "companies")}`,
+    "owner",
+  );
   const killRows = [];
   for (const { group: grp, items } of groupedFeatures(data.features)) {
     killRows.push(h("tr", { class: "group-row" }, h("th", { colspan: 3, scope: "colgroup" }, grp)));
@@ -963,6 +979,11 @@ function zohoState(c) {
     ? `Saved (${c.dc}) on ${fmtTime(c.updated_at)}. Paste new values to replace it.`
     : "No platform client yet.";
   $("#zohoRemove").hidden = !c.configured;
+  window.Collapsible?.setSummary(
+    "account-zoho",
+    c.configured ? `Configured (${c.dc})` : "Not configured",
+    "owner",
+  );
 }
 async function loadZoho() {
   try {
@@ -1029,6 +1050,11 @@ function smtpState(c) {
   }
   $("#smtpRemove").hidden = !c.configured;
   $("#smtpTest").hidden = !c.configured;
+  window.Collapsible?.setSummary(
+    "account-smtp",
+    c.configured ? `Configured · ${c.from_address}` : "Not configured",
+    "owner",
+  );
 }
 async function loadSmtp() {
   try {
@@ -1137,6 +1163,11 @@ function githubState(c) {
   if (c.configured && c.repo) $("#githubRepo").value = c.repo;
   $("#githubRemove").hidden = !c.configured;
   $("#githubTest").hidden = !c.configured;
+  window.Collapsible?.setSummary(
+    "account-github",
+    c.configured ? `Configured · ${c.repo}` : "Not configured",
+    "owner",
+  );
 }
 async function loadGithub() {
   try {
@@ -1459,6 +1490,48 @@ $("#tourNext").addEventListener("click", () => {
 $("#tourDialog").addEventListener("close", () => {
   localStorage.setItem("sotto.adminTourDone", "1");
 });
+
+function initOwnerCollapsibles() {
+  if (!window.Collapsible) return;
+  window.Collapsible.enhance($("#featuresKillsPanel"), {
+    id: "features-kills",
+    page: "owner",
+    defaultOpen: true,
+    summary: "Global kill switches",
+  });
+  window.Collapsible.enhance($("#featuresEntitlementsPanel"), {
+    id: "features-entitlements",
+    page: "owner",
+    defaultOpen: false,
+    summary: "Per-company entitlements",
+  });
+  window.Collapsible.enhance($("#pwForm"), {
+    id: "account-password",
+    page: "owner",
+    defaultOpen: true,
+    summary: "Owner sign-in password",
+  });
+  window.Collapsible.enhance($("#zohoForm"), {
+    id: "account-zoho",
+    page: "owner",
+    defaultOpen: false,
+    summary: "Not configured",
+  });
+  window.Collapsible.enhance($("#smtpForm"), {
+    id: "account-smtp",
+    page: "owner",
+    defaultOpen: false,
+    summary: "Not configured",
+  });
+  window.Collapsible.enhance($("#githubForm"), {
+    id: "account-github",
+    page: "owner",
+    defaultOpen: false,
+    summary: "Not configured",
+  });
+}
+
+initOwnerCollapsibles();
 
 start();
 

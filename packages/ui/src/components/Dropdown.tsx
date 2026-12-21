@@ -6,12 +6,22 @@
  * an in-flow list) is what keeps a long list usable on a narrow phone.
  *
  * On a wide window (≥ 768 px, UX2-13) the list opens in a Popover anchored to the trigger
- * instead: ↑/↓ move, Enter picks, Escape closes, typing goes to the search field.
+ * instead: ↑/↓/Home/End move, Enter/Space pick, Escape closes and returns focus to the trigger,
+ * typing goes to the search field.
  */
-import { useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useTheme } from "../theme.tsx";
 import { layout, minTouchTarget, radius, space } from "../tokens.ts";
+import { isHovered } from "./Button.tsx";
+import { keyOf, useFocusRing } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 import { Popover } from "./Popover.tsx";
 import { Sheet } from "./Sheet.tsx";
@@ -21,7 +31,7 @@ import { TextField } from "./TextField.tsx";
 export type DropdownOption<V extends string> = {
   value: V;
   label: string;
-  /** Optional one-line description under the label. */
+  /** Optional description under the label (wraps across lines without truncation). */
   description?: string;
 };
 
@@ -32,8 +42,10 @@ export type DropdownProps<V extends string> = {
   options: readonly DropdownOption<V>[];
   value: V;
   onChange: (value: V) => void;
-  /** Accessible name of the trigger and the sheet. */
+  /** Accessible name of the trigger and the list/sheet. */
   accessibilityLabel: string;
+  /** Accessible name of the close button on the narrow-window Sheet (defaults to "Close"). */
+  closeLabel?: string | undefined;
   /** Text shown when the value matches no option. */
   placeholder?: string;
   /** Search field placeholder; English fallback when the app passes none. */
@@ -51,11 +63,14 @@ export type DropdownProps<V extends string> = {
   testID?: string | undefined;
 };
 
+type FocusableNode = { focus?: () => void };
+
 export function Dropdown<V extends string>({
   options,
   value,
   onChange,
   accessibilityLabel,
+  closeLabel = "Close",
   placeholder,
   searchPlaceholder = "Search",
   emptyLabel = "Nothing matches.",
@@ -66,11 +81,13 @@ export function Dropdown<V extends string>({
   testID,
 }: DropdownProps<V>) {
   const { color } = useTheme();
+  const focus = useFocusRing();
   const window = useWindowDimensions();
   const wide = (width ?? window.width) >= layout.sheetBreakpoint;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
+  const optionRefs = useRef<Array<FocusableNode | null>>([]);
   const chosen = options.find((o) => o.value === value);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -78,7 +95,27 @@ export function Dropdown<V extends string>({
   }, [options, query]);
   const disabled = options.length === 0;
   const searchable = options.length > DROPDOWN_SEARCH_AFTER;
+  const hasDescriptions = useMemo(() => options.some((o) => Boolean(o.description)), [options]);
   const id = (x: string) => (testID ? `${testID}-${x}` : undefined);
+
+  optionRefs.current.length = shown.length;
+
+  // On web, move DOM focus into the active option on open and on keyboard navigation (when not searching).
+  useEffect(() => {
+    if (!open || !wide || searchable || Platform.OS !== "web") return;
+    const node = optionRefs.current[cursor];
+    if (node?.focus) {
+      node.focus();
+      return;
+    }
+    if (typeof requestAnimationFrame === "function") {
+      const raf = requestAnimationFrame(() => optionRefs.current[cursor]?.focus?.());
+      return () => {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      };
+    }
+  }, [open, wide, searchable, cursor]);
+
   const pick = (v: V) => {
     setOpen(false);
     onChange(v);
@@ -93,30 +130,81 @@ export function Dropdown<V extends string>({
     );
     setOpen(true);
   };
+
+  const handleMenuKeyDown = (key: string, e: unknown, inSearchInput: boolean) => {
+    const ev = e as { preventDefault?: () => void; stopPropagation?: () => void };
+    if (key === "Escape") {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      setOpen(false);
+      return;
+    }
+    if (shown.length === 0) return;
+    if (key === "ArrowDown") {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      setCursor((c) => Math.min(shown.length - 1, c + 1));
+    } else if (key === "ArrowUp") {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      setCursor((c) => Math.max(0, c - 1));
+    } else if (key === "Home" && (!inSearchInput || query.length === 0)) {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      setCursor(0);
+    } else if (key === "End" && (!inSearchInput || query.length === 0)) {
+      ev.preventDefault?.();
+      ev.stopPropagation?.();
+      setCursor(shown.length - 1);
+    } else if (key === "Enter" || (!inSearchInput && (key === " " || key === "Spacebar"))) {
+      const o = shown[cursor];
+      if (o) {
+        ev.preventDefault?.();
+        ev.stopPropagation?.();
+        pick(o.value);
+      }
+    }
+  };
+
   const chip = variant === "chip";
   const label = chosen ? chosen.label : (placeholder ?? accessibilityLabel);
-  // A filter chip shows "Date: All time"; when its label is just the prefix, the name must
-  // carry that visible text (axe label-content-name-mismatch, WCAG 2.5.3).
   const triggerText = prefix ? `${prefix}: ${label}` : label;
+  // WCAG 2.5.3 (axe label-content-name-mismatch): the trigger's name holds its visible text, e.g.
+  // "Listening to: Microphone"; `accessibilityLabel` still names the list or sheet it opens.
+  const triggerName = prefix
+    ? triggerText
+    : accessibilityLabel.toLowerCase().includes(label.toLowerCase())
+      ? accessibilityLabel
+      : `${accessibilityLabel}: ${label}`;
   const trigger = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={
-        prefix && prefix === accessibilityLabel ? triggerText : accessibilityLabel
-      }
+      accessibilityLabel={triggerName}
+      // What pressing it does ("Change what Sales Shield listens to") is still spoken, after the name.
+      {...(triggerName === accessibilityLabel ? {} : { accessibilityHint: accessibilityLabel })}
       accessibilityState={{ disabled, expanded: open }}
       aria-disabled={disabled}
       aria-expanded={open}
       aria-haspopup={wide ? "listbox" : "dialog"}
       disabled={disabled}
       onPress={() => (open ? setOpen(false) : openList())}
+      onFocus={focus.onFocus}
+      onBlur={focus.onBlur}
       testID={id("trigger")}
-      style={[
+      style={(state) => [
         chip ? styles.chip : styles.trigger,
         {
-          backgroundColor: chip && active ? color.signalFill : color.surface,
+          backgroundColor:
+            chip && active
+              ? color.signalFill
+              : isHovered(state) && !disabled
+                ? color.surfaceSunken
+                : color.surface,
           borderColor: chip && active ? color.signal : color.borderStrong,
         },
+        state.pressed && !disabled ? styles.pressed : null,
+        disabled ? styles.disabled : null,
+        focus.ring,
       ]}
     >
       <Text
@@ -124,30 +212,39 @@ export function Dropdown<V extends string>({
         weight={chip ? "medium" : "regular"}
         tone={chosen || chip ? "default" : "muted"}
         numberOfLines={1}
-        style={chip ? null : styles.grow}
+        style={chip ? styles.chipText : styles.grow}
       >
         {triggerText}
       </Text>
       <Icon name="chevron" size={chip ? 14 : 18} color={color.textMuted} />
     </Pressable>
   );
+
   const rows = shown.map((o, i) => {
     const selected = o.value === value;
     const hot = wide && i === cursor;
+    const webOptionProps: object = Platform.OS === "web" && wide ? { tabIndex: hot ? 0 : -1 } : {};
     return (
       <Pressable
         key={o.value}
+        ref={(node) => {
+          optionRefs.current[i] = node as unknown as FocusableNode | null;
+        }}
         accessibilityRole={wide ? "menuitem" : "radio"}
         role={wide ? "option" : undefined}
         aria-selected={wide ? selected : undefined}
-        aria-checked={selected}
-        accessibilityLabel={o.label}
+        aria-checked={wide ? undefined : selected}
+        {...webOptionProps}
+        // With a description the name comes from the content (label, then description), so it
+        // always holds all the visible text (WCAG 2.5.3, axe label-content-name-mismatch).
+        {...(o.description ? {} : { accessibilityLabel: o.label })}
         onPress={() => pick(o.value)}
         testID={id(o.value)}
-        style={[
+        style={(state) => [
           styles.item,
-          selected || hot ? { backgroundColor: color.surfaceSunken } : null,
+          selected || hot || isHovered(state) ? { backgroundColor: color.surfaceSunken } : null,
           hot ? { borderColor: color.focus } : null,
+          state.pressed ? styles.pressed : null,
         ]}
       >
         <View style={styles.grow}>
@@ -155,7 +252,7 @@ export function Dropdown<V extends string>({
             {o.label}
           </Text>
           {o.description ? (
-            <Text variant="label" tone="muted" numberOfLines={1}>
+            <Text variant="label" tone="muted">
               {o.description}
             </Text>
           ) : null}
@@ -164,6 +261,12 @@ export function Dropdown<V extends string>({
       </Pressable>
     );
   });
+
+  const onSearchKey = (e: unknown) => {
+    const k = keyOf(e);
+    if (k) handleMenuKeyDown(k, e, true);
+  };
+
   const search = searchable ? (
     <TextField
       autoFocus
@@ -174,9 +277,12 @@ export function Dropdown<V extends string>({
         setQuery(q);
         setCursor(0);
       }}
+      // react-native-web's TextInput stops keydown bubbling, so the list keys come from here.
+      onKeyPress={onSearchKey}
       testID={id("search")}
     />
   ) : null;
+
   const none =
     shown.length === 0 ? (
       <Text tone="muted" style={styles.none}>
@@ -193,23 +299,10 @@ export function Dropdown<V extends string>({
           trigger={trigger}
           role="listbox"
           accessibilityLabel={accessibilityLabel}
+          minWidth={hasDescriptions ? 340 : 240}
+          maxWidth={420}
           testID={id("pop")}
-          onKeyDown={(key, e) => {
-            const prevent = () => (e as { preventDefault?: () => void }).preventDefault?.();
-            if (key === "ArrowDown") {
-              prevent();
-              setCursor((c) => Math.min(shown.length - 1, c + 1));
-            } else if (key === "ArrowUp") {
-              prevent();
-              setCursor((c) => Math.max(0, c - 1));
-            } else if (key === "Enter") {
-              const o = shown[cursor];
-              if (o) {
-                prevent();
-                pick(o.value);
-              }
-            }
-          }}
+          onKeyDown={(key, e) => handleMenuKeyDown(key, e, false)}
         >
           {search}
           <ScrollView style={styles.list}>{rows}</ScrollView>
@@ -226,7 +319,7 @@ export function Dropdown<V extends string>({
         open={open}
         title={accessibilityLabel}
         onClose={() => setOpen(false)}
-        closeLabel={accessibilityLabel}
+        closeLabel={closeLabel}
         testID={id("sheet")}
       >
         {search}
@@ -251,11 +344,13 @@ const styles = StyleSheet.create({
     minHeight: minTouchTarget,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
     gap: space.xs,
     paddingHorizontal: space.md,
     borderWidth: 1,
     borderRadius: radius.pill,
   },
+  chipText: { flexShrink: 1 },
   list: { maxHeight: 280 },
   grow: { flex: 1, minWidth: 0 },
   item: {
@@ -264,9 +359,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: space.md,
     paddingHorizontal: space.md,
+    paddingVertical: space.sm,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: "transparent",
   },
+  pressed: { opacity: 0.85 },
+  disabled: { opacity: 0.45 },
   none: { padding: space.md },
 });

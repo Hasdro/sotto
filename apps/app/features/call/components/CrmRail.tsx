@@ -18,7 +18,7 @@
 import {
   Badge,
   Button,
-  Disclosure,
+  Collapsible,
   Panel,
   Stack,
   space,
@@ -139,9 +139,9 @@ function LiveRail({
       <CallStatePanel state={callState} />
       <GamePlanCard plan={gamePlan} />
       {linked ? (
-        <Disclosure title={tc("rail.more")} testID="crm-more">
+        <Collapsible title={tc("rail.more")} testID="crm-more">
           <BriefView brief={crm.brief} />
-        </Disclosure>
+        </Collapsible>
       ) : null}
     </Stack>
   );

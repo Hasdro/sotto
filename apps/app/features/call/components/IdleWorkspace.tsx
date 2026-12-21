@@ -139,9 +139,11 @@ export function IdleWorkspace({
   );
 }
 
+// D-164: one gap between every card (hero → Up next and inside the grid), and cards in the same
+// row share a height, so no short card leaves a hole beside a tall one.
 const styles = StyleSheet.create({
   root: { gap: space.xl },
-  grid: { gap: space.lg },
-  gridWide: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start" },
+  grid: { gap: space.xl },
+  gridWide: { flexDirection: "row", flexWrap: "wrap", alignItems: "stretch" },
   cardWide: { flexBasis: 420, flexGrow: 1 },
 });

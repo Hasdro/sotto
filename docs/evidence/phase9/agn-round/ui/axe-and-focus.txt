@@ -1,0 +1,41 @@
+ok   call-closed-1280-light-ltr
+ok   call-source-open-1280-light-ltr
+     focus on open: start-source-mic; after Escape: start-source-trigger
+ok   app-company-defaults-1280-light-ltr
+ok   console-company-1280-light-ltr
+ok   call-closed-1280-light-rtl
+ok   call-source-open-1280-light-rtl
+     focus on open: start-source-mic; after Escape: start-source-trigger
+ok   app-company-defaults-1280-light-rtl
+ok   console-company-1280-light-rtl
+ok   call-closed-1280-dark-ltr
+ok   call-source-open-1280-dark-ltr
+     focus on open: start-source-mic; after Escape: start-source-trigger
+ok   app-company-defaults-1280-dark-ltr
+ok   console-company-1280-dark-ltr
+ok   call-closed-1280-dark-rtl
+ok   call-source-open-1280-dark-rtl
+     focus on open: start-source-mic; after Escape: start-source-trigger
+ok   app-company-defaults-1280-dark-rtl
+ok   console-company-1280-dark-rtl
+ok   call-closed-390-light-ltr
+ok   call-source-open-390-light-ltr
+     focus on open: start-source-sheet-scrim; after Escape: start-source-trigger
+ok   app-company-defaults-390-light-ltr
+ok   console-company-390-light-ltr
+ok   call-closed-390-light-rtl
+ok   call-source-open-390-light-rtl
+     focus on open: start-source-sheet-scrim; after Escape: start-source-trigger
+ok   app-company-defaults-390-light-rtl
+ok   console-company-390-light-rtl
+ok   call-closed-390-dark-ltr
+ok   call-source-open-390-dark-ltr
+     focus on open: start-source-sheet-scrim; after Escape: start-source-trigger
+ok   app-company-defaults-390-dark-ltr
+ok   console-company-390-dark-ltr
+ok   call-closed-390-dark-rtl
+ok   call-source-open-390-dark-rtl
+     focus on open: start-source-sheet-scrim; after Escape: start-source-trigger
+ok   app-company-defaults-390-dark-rtl
+ok   console-company-390-dark-rtl
+axe: 0 serious, 0 critical on every state

@@ -17,7 +17,7 @@ from urllib.parse import parse_qs
 
 import httpx
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from sotto_worker.cloud.bootstrap import routes as bootstrap_routes
@@ -36,6 +36,11 @@ from sotto_worker.runtime import SEED
 Handler = Callable[[Request], Awaitable[Response]]
 Inner = Callable[[Request, Principal], Awaitable[Response]]
 NO_STORE = {"Cache-Control": "no-store"}
+OWNER_STATIC_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+    "frame-ancestors 'none'; form-action 'self'"
+)
 STT_TOKEN_VENDORS = platform.STT_TOKEN_VENDORS
 SIGNUP_HEADER = "x-agn-signup-secret"
 MAX_HOOK_BODY = 8 * 1024
@@ -1162,6 +1167,21 @@ def make_routes(
             headers=NO_STORE,
         )
 
+    async def _host_ok(_r: Request, _who: Principal) -> Response:
+        return Response(status_code=200)
+
+    host_probe = owner_route(_host_ok)
+
+    async def owner_collapsible_js(request: Request) -> Response:
+        probe = await host_probe(request)
+        if probe.status_code == HTTPStatus.NOT_FOUND:
+            return PlainTextResponse("not found\n", status_code=404)
+        return FileResponse(
+            Path(__file__).parent / "collapsible.js",
+            media_type="text/javascript",
+            headers={"Content-Security-Policy": OWNER_STATIC_CSP, "Cache-Control": "no-store"},
+        )
+
     def o(path: str, fn: Inner, method: str = "GET") -> Route:
         return Route(
             f"/api/owner/{path}", owner_route(fn, mutating=method != "GET"), methods=[method]
@@ -1169,6 +1189,7 @@ def make_routes(
 
     api = "/api/v1"
     return [
+        Route("/owner/collapsible.js", owner_collapsible_js, methods=["GET"]),
         o("registry", o_registry),
         o("attention", o_attention),
         o("providers", o_providers),

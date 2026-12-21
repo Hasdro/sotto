@@ -1662,7 +1662,7 @@ summary {
   #local-models-list .row > :first-child {
     flex-basis: 100%;
   }
-  .ss-main button:not(.ss-icon-btn) {
+  .ss-main button:not(.ss-icon-btn):not(.ss-collapsible__trigger) {
     max-inline-size: 100%;
     white-space: normal;
     text-align: center;
@@ -1673,4 +1673,71 @@ summary {
 /* D-147: the sign-up queue says when no invite can be sent. */
 .signup-mailbox p {
   margin: 0 0 var(--ss-space-sm);
+}
+
+/* ---------- Collapsible sections reconciliation with owner.css ---------- */
+.panel.ss-collapsible {
+  padding: 0;
+  overflow: visible;
+}
+.panel .ss-collapsible__head,
+.ss-collapsible__head {
+  margin: 0;
+}
+button.ss-collapsible__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  inline-size: 100%;
+  min-block-size: var(--ss-touch-target);
+  padding: var(--ss-space-md) var(--ss-space-lg);
+  border-radius: var(--ss-radius-xl);
+  background: transparent;
+  color: var(--ss-text);
+  font-weight: var(--ss-weight-semibold);
+  text-align: start;
+  white-space: normal;
+}
+button.ss-collapsible__trigger::after {
+  content: none;
+}
+button.ss-collapsible__trigger:hover {
+  background: var(--ss-surface-sunken);
+}
+button.ss-collapsible__trigger:active {
+  transform: none;
+}
+.ss-collapsible--nested > button.ss-collapsible__trigger,
+.ss-collapsible--nested > .ss-collapsible__head > button.ss-collapsible__trigger {
+  border-radius: var(--ss-radius-lg);
+}
+.ss-collapsible[data-open="true"] > button.ss-collapsible__trigger,
+.ss-collapsible[data-open="true"] > .ss-collapsible__head > button.ss-collapsible__trigger {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.ss-collapsible__title small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ss-text-muted);
+  font-size: var(--ss-text-secondary);
+  line-height: var(--ss-leading-secondary);
+  font-weight: var(--ss-weight-regular);
+}
+form.panel.ss-collapsible > .ss-collapsible__body > button {
+  margin-top: var(--ss-space-xl);
+  margin-inline-end: var(--ss-space-sm);
+}
+.ss-collapsible--flush > .ss-collapsible__body th:first-child,
+.ss-collapsible--flush > .ss-collapsible__body td:first-child {
+  padding-inline-start: var(--ss-space-lg);
+}
+.ss-collapsible--flush > .ss-collapsible__body th:last-child,
+.ss-collapsible--flush > .ss-collapsible__body td:last-child {
+  padding-inline-end: var(--ss-space-lg);
+}
+#owner-setup-steps,
+#memoryList {
+  display: grid;
+  gap: var(--ss-space-md);
 }

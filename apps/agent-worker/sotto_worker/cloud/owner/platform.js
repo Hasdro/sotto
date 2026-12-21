@@ -51,6 +51,12 @@ function testCell(t) {
   );
 }
 function renderProviders(data) {
+  const savedKeys = data.providers.filter((p) => p.key_set).length;
+  window.Collapsible?.setSummary(
+    "providers-keys",
+    `${savedKeys} of ${data.providers.length} keys saved`,
+    "owner",
+  );
   $("#providers tbody").replaceChildren(
     ...data.providers.map((p) => {
       const input = h("input", {
@@ -183,6 +189,15 @@ function renderProviders(data) {
   );
 }
 function renderByo(list) {
+  const updateByoSummary = () => {
+    const on = list.filter((c) => c.byo).length;
+    window.Collapsible?.setSummary(
+      "providers-byo",
+      `${on} ${plural(on, "company", "companies")} with BYO`,
+      "owner",
+    );
+  };
+  updateByoSummary();
   $("#byoList").replaceChildren(
     list.length
       ? h(
@@ -205,6 +220,8 @@ function renderByo(list) {
                           method: "PUT",
                           body: { enabled: e.target.checked },
                         });
+                        c.byo = e.target.checked;
+                        updateByoSummary();
                       },
                       `${c.name}: bring your own ${e.target.checked ? "on" : "off"}`,
                     ),
@@ -720,6 +737,11 @@ function renderPrompt(resetBody, preserveMode = false) {
     ),
   ];
   $("#promptVersions tbody").replaceChildren(...rows);
+  window.Collapsible?.setSummary(
+    "prompt-versions",
+    `${rows.length} ${plural(rows.length, "version")}`,
+    "owner",
+  );
   refreshPromptPreview();
 }
 window.Validate.bind({
@@ -836,7 +858,9 @@ function renderEngineDefaults(data) {
   }
   const sections = [];
   const engineFields = {};
+  let catIndex = 0;
   for (const [cat, items] of byCategory.entries()) {
+    const overriddenCount = items.filter((s) => s.source === "platform").length;
     const rows = items.map((s) => {
       const ctrl = buildEngineInput(s);
       engineFields[s.key] = { read: ctrl.read, write: ctrl.write };
@@ -865,39 +889,57 @@ function renderEngineDefaults(data) {
         h("td", { class: "act" }, s.source === "platform" ? resetBtn : null),
       );
     });
-    sections.push(
+    const tableWrap = h(
+      "section",
+      {
+        class: "table-wrap",
+        tabindex: "0",
+        "aria-label": `${ENGINE_CATEGORY_TITLES[cat] || cat} defaults`,
+      },
       h(
-        "div",
-        { class: "panel flush" },
-        h("div", { class: "engine-head" }, h("h2", {}, ENGINE_CATEGORY_TITLES[cat] || cat)),
+        "table",
+        {},
         h(
-          "section",
-          {
-            class: "table-wrap",
-            tabindex: "0",
-            "aria-label": `${ENGINE_CATEGORY_TITLES[cat] || cat} defaults`,
-          },
+          "thead",
+          {},
           h(
-            "table",
+            "tr",
             {},
-            h(
-              "thead",
-              {},
-              h(
-                "tr",
-                {},
-                h("th", { scope: "col" }, "Setting"),
-                h("th", { scope: "col" }, "Value"),
-                h("th", { scope: "col" }, "Seed default"),
-                h("th", { scope: "col" }, "Source"),
-                h("th", { scope: "col" }, h("span", { class: "sr-only" }, "Actions")),
-              ),
-            ),
-            h("tbody", {}, ...rows),
+            h("th", { scope: "col" }, "Setting"),
+            h("th", { scope: "col" }, "Value"),
+            h("th", { scope: "col" }, "Seed default"),
+            h("th", { scope: "col" }, "Source"),
+            h("th", { scope: "col" }, h("span", { class: "sr-only" }, "Actions")),
           ),
         ),
+        h("tbody", {}, ...rows),
       ),
     );
+    const catSummary =
+      `${items.length} ${plural(items.length, "setting")}` +
+      (overriddenCount ? ` · ${overriddenCount} overridden` : "");
+    if (window.Collapsible) {
+      const col = window.Collapsible.create({
+        id: `engine-default-${cat}`,
+        page: "owner",
+        title: ENGINE_CATEGORY_TITLES[cat] || cat,
+        summary: catSummary,
+        defaultOpen: catIndex < 2,
+        flush: true,
+        body: tableWrap,
+      });
+      sections.push(col.root);
+    } else {
+      sections.push(
+        h(
+          "div",
+          { class: "panel flush" },
+          h("div", { class: "engine-head" }, h("h2", {}, ENGINE_CATEGORY_TITLES[cat] || cat)),
+          tableWrap,
+        ),
+      );
+    }
+    catIndex += 1;
   }
   const engineWrap = h("div", { class: "engine-groups" }, ...sections);
   const engineBar = window.SaveBar.create({
@@ -1044,9 +1086,34 @@ const emptyWithAction = (text, actionLabel, focusId) =>
     "p",
     { class: "empty" },
     `${text} `,
-    btn(actionLabel, () => $(`#${focusId}`).focus(), "ghost"),
+    btn(
+      actionLabel,
+      () => {
+        const target = $(`#${focusId}`);
+        if (target) {
+          window.Collapsible?.openContaining?.(target);
+          target.focus();
+        }
+      },
+      "ghost",
+    ),
   );
 function renderZohoClients(z) {
+  window.Collapsible?.setSummary(
+    "zoho-main",
+    z.platform.configured ? `Configured (${z.platform.dc ?? "—"})` : "Not configured",
+    "owner",
+  );
+  window.Collapsible?.setSummary(
+    "zoho-dc-list",
+    `${z.dc_clients.length} ${plural(z.dc_clients.length, "data centre")}`,
+    "owner",
+  );
+  window.Collapsible?.setSummary(
+    "zoho-ovr-list",
+    `${z.overrides.length} ${plural(z.overrides.length, "override")}`,
+    "owner",
+  );
   $("#zohoMain").textContent = z.platform.configured
     ? `Client ID ends ${z.platform.client_id_ends ?? "…"} · main data centre ${z.platform.dc ?? "—"} · saved ${fmtTime(z.platform.updated_at)}`
     : "No main client yet (Account › Zoho OAuth client).";
@@ -1429,6 +1496,7 @@ $("#routingCapClear").addEventListener("click", () => saveRoutingJob({ monthly_c
 $("#routingToSpend")?.addEventListener("click", () => show("spend"));
 $("#signupToMailbox")?.addEventListener("click", async () => {
   await show("account");
+  window.Collapsible?.openSection("account-smtp");
   $("#smtpHost")?.focus();
 });
 
@@ -1555,6 +1623,76 @@ async function loadSpend() {
     }),
   );
 }
+
+function initPlatformCollapsibles() {
+  if (!window.Collapsible) return;
+  window.Collapsible.enhance($("#providersKeysPanel"), {
+    id: "providers-keys",
+    page: "owner",
+    title: "Provider keys",
+    defaultOpen: true,
+    flush: true,
+    summary: "Platform API keys",
+  });
+  window.Collapsible.enhance($("#byoPanel"), {
+    id: "providers-byo",
+    page: "owner",
+    defaultOpen: false,
+    summary: "Companies with BYO",
+  });
+  window.Collapsible.enhance($("#promptForm"), {
+    id: "prompt-editor",
+    page: "owner",
+    defaultOpen: true,
+    summary: "Edit prompt and company mode",
+  });
+  window.Collapsible.enhance($("#promptVersionsPanel"), {
+    id: "prompt-versions",
+    page: "owner",
+    title: "Version history",
+    defaultOpen: true,
+    flush: true,
+    summary: "Prompt versions",
+  });
+  window.Collapsible.enhance($("#engineIntegrationForm"), {
+    id: "engine-add-integration",
+    page: "owner",
+    defaultOpen: false,
+    summary: "Register a custom context source",
+  });
+  window.Collapsible.enhance($("#zohoMainPanel"), {
+    id: "zoho-main",
+    page: "owner",
+    defaultOpen: true,
+    summary: "Platform Zoho OAuth client",
+  });
+  window.Collapsible.enhance($("#dcForm"), {
+    id: "zoho-dc-form",
+    page: "owner",
+    defaultOpen: false,
+    summary: "Add or update regional secret",
+  });
+  window.Collapsible.enhance($("#dcListPanel"), {
+    id: "zoho-dc-list",
+    page: "owner",
+    defaultOpen: false,
+    summary: "0 data centres",
+  });
+  window.Collapsible.enhance($("#ovrForm"), {
+    id: "zoho-ovr-form",
+    page: "owner",
+    defaultOpen: false,
+    summary: "Company-specific Zoho app",
+  });
+  window.Collapsible.enhance($("#ovrListPanel"), {
+    id: "zoho-ovr-list",
+    page: "owner",
+    defaultOpen: false,
+    summary: "0 overrides",
+  });
+}
+
+initPlatformCollapsibles();
 
 window.platformViews = {
   providers: loadProviders,

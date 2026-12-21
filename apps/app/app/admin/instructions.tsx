@@ -2,11 +2,13 @@
  * Admin → Instructions (R11, D-034, T-060): the short rules the AI learned from card ratings.
  * Edit, reorder, switch off, delete, add; every save is a new version that applies from the next
  * call; any version can be restored; "review before apply" holds new learned versions for
- * approval. Card-rating aggregates sit underneath (T-058).
+ * approval. Card-rating aggregates sit underneath (T-058). Ratings and the version history are
+ * remembered Collapsibles, closed by default, with a one-line summary (D-163).
  */
 import {
   Badge,
   Button,
+  Collapsible,
   EmptyState,
   Icon,
   minTouchTarget,
@@ -261,23 +263,26 @@ export function InstructionsScreen() {
       <Ratings summary={summary} />
 
       {data && data.versions.length > 0 ? (
-        <Stack gap="sm">
-          <Text variant="label" weight="semibold" tone="muted" accessibilityRole="header">
-            {t("learning.versions")}
-          </Text>
-          <Panel>
-            {data.versions.map((v, i) => (
-              <VersionRow
-                key={v.version}
-                v={v}
-                divided={i > 0}
-                date={date(v.created_at)}
-                busy={busy}
-                onRevert={() => run(learningApi.revert(v.version))}
-              />
-            ))}
-          </Panel>
-        </Stack>
+        <Collapsible
+          variant="section"
+          headingLevel={3}
+          title={t("learning.versions")}
+          summary={t("learning.version", { n: data.active_version })}
+          sectionId="admin.instructions.versions"
+          bodyStyle={styles.flush}
+          testID="instructions-versions"
+        >
+          {data.versions.map((v, i) => (
+            <VersionRow
+              key={v.version}
+              v={v}
+              divided={i > 0}
+              date={date(v.created_at)}
+              busy={busy}
+              onRevert={() => run(learningApi.revert(v.version))}
+            />
+          ))}
+        </Collapsible>
       ) : null}
     </Stack>
   );
@@ -494,38 +499,38 @@ const REASON_KEYS: Record<string, StringKey> = {
 function Ratings({ summary }: { summary: RatingSummary | null }) {
   const { t } = useI18n();
   if (!summary) return null;
+  const line =
+    summary.total === 0
+      ? t("learning.ratingsNone")
+      : t("learning.ratingsBody", { up: summary.up, down: summary.down, calls: summary.calls });
   return (
-    <Stack gap="sm" testID="ratings-summary">
-      <Text variant="label" weight="semibold" tone="muted" accessibilityRole="header">
-        {t("learning.ratings")}
-      </Text>
-      <Panel>
-        {summary.total === 0 ? (
-          <Text tone="muted">{t("learning.ratingsNone")}</Text>
-        ) : (
-          <Stack gap="sm">
-            <Text weight="medium">
-              {t("learning.ratingsBody", {
-                up: summary.up,
-                down: summary.down,
-                calls: summary.calls,
-              })}
-            </Text>
-            <Text variant="label" tone="muted">
-              {`${t("learning.reasons")}: ${Object.entries(summary.reasons)
-                .filter(([, n]) => n > 0)
-                .map(([r, n]) => `${REASON_KEYS[r] ? t(REASON_KEYS[r]) : r} ${n}`)
-                .join(" · ")}`}
-            </Text>
-            <Text variant="label" tone="muted">
-              {`${t("learning.byPerson")}: ${summary.people
-                .map((p) => `${p.name} ${p.up}/${p.down}`)
-                .join(" · ")}`}
-            </Text>
-          </Stack>
-        )}
-      </Panel>
-    </Stack>
+    <Collapsible
+      variant="section"
+      headingLevel={3}
+      title={t("learning.ratings")}
+      summary={line}
+      sectionId="admin.instructions.ratings"
+      testID="ratings-summary"
+    >
+      {summary.total === 0 ? (
+        <Text tone="muted">{line}</Text>
+      ) : (
+        <Stack gap="sm">
+          <Text weight="medium">{line}</Text>
+          <Text variant="label" tone="muted">
+            {`${t("learning.reasons")}: ${Object.entries(summary.reasons)
+              .filter(([, n]) => n > 0)
+              .map(([r, n]) => `${REASON_KEYS[r] ? t(REASON_KEYS[r]) : r} ${n}`)
+              .join(" · ")}`}
+          </Text>
+          <Text variant="label" tone="muted">
+            {`${t("learning.byPerson")}: ${summary.people
+              .map((p) => `${p.name} ${p.up}/${p.down}`)
+              .join(" · ")}`}
+          </Text>
+        </Stack>
+      )}
+    </Collapsible>
   );
 }
 
@@ -551,6 +556,8 @@ const styles = StyleSheet.create({
   },
   versionText: { flex: 1, minWidth: 200, gap: space.xs },
   diff: { gap: space.xs },
+  // Version rows bring their own padding and dividers.
+  flush: { gap: 0, paddingTop: space.sm, paddingBottom: space.sm },
   diffRow: {
     flexDirection: "row",
     gap: space.sm,

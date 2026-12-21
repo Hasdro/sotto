@@ -5,7 +5,7 @@ import {
   Badge,
   Button,
   ChatBubble,
-  Disclosure,
+  Collapsible,
   EmptyState,
   Icon,
   layout,
@@ -123,11 +123,11 @@ export default function CallDetailScreen() {
                 testID={`history-card-${view.id}`}
               />
               {formatted.why ? (
-                <Disclosure title={ct("card.why")} testID={`history-why-${view.id}`}>
+                <Collapsible title={ct("card.why")} testID={`history-why-${view.id}`}>
                   <Text variant="label" tone="muted" testID={`history-why-body-${view.id}`}>
                     {formatted.why}
                   </Text>
-                </Disclosure>
+                </Collapsible>
               ) : null}
               {/* UX-02h, R11: AI advice cards are rateable here too; playbook and holding never. */}
               {sample ? null : <RatingControls card={view} labelled />}
@@ -186,7 +186,7 @@ export default function CallDetailScreen() {
       ) : null}
       {/* UX2-04: the call's Context chat, read-only (kept on this device with the call). */}
       {chat.length ? (
-        <Disclosure title={t("context.chat.history")} testID="call-detail-chat">
+        <Collapsible title={t("context.chat.history")} testID="call-detail-chat">
           <View style={styles.chat}>
             {chat.map((m) => (
               <ChatBubble key={m.id} role={m.role}>
@@ -194,7 +194,7 @@ export default function CallDetailScreen() {
               </ChatBubble>
             ))}
           </View>
-        </Disclosure>
+        </Collapsible>
       ) : null}
       <View style={[styles.body, wide ? styles.bodyWide : null]}>
         {wide ? transcript : cards}

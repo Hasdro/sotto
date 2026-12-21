@@ -7,7 +7,7 @@
 import {
   Badge,
   Button,
-  Disclosure,
+  Collapsible,
   EmptyState,
   IconButton,
   layout,
@@ -167,7 +167,7 @@ function Answers() {
           ) : null}
         </View>
       </View>
-      {/* INT-15 & D-154: suggestions + bootstrap drafts collapsed in one Disclosure when n > 0. */}
+      {/* INT-15 & D-154: suggestions + bootstrap drafts collapsed in one Collapsible when n > 0. */}
       {canEdit && cloudActive() ? <ManageVerticalsLink /> : null}
       {canEdit && cloudActive() ? (
         <PlaybookSuggestionsGroup onApproved={() => void server.reload()} />
@@ -241,7 +241,7 @@ function Answers() {
   );
 }
 
-/** D-154: collapses Suggestions + Bootstrap drafts into one Disclosure, shown only when n > 0. */
+/** D-154: collapses Suggestions + Bootstrap drafts into one Collapsible, shown only when n > 0. */
 function PlaybookSuggestionsGroup({ onApproved }: { onApproved: () => void }) {
   const { t } = useI18n();
   const bootAvailable = useFeature("playbook_bootstrap").state === "available";
@@ -257,7 +257,7 @@ function PlaybookSuggestionsGroup({ onApproved }: { onApproved: () => void }) {
   };
   return (
     <View style={styles.suggestionsWrap}>
-      <Disclosure
+      <Collapsible
         title={t("playbook.suggestions", { count: total })}
         testID="playbook-suggestions-disclosure"
       >
@@ -267,7 +267,7 @@ function PlaybookSuggestionsGroup({ onApproved }: { onApproved: () => void }) {
             <BootstrapPanel bundle={signedInBundle()} onApproved={onApproved} onChanged={refresh} />
           ) : null}
         </View>
-      </Disclosure>
+      </Collapsible>
     </View>
   );
 }

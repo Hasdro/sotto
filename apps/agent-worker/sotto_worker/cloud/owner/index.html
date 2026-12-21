@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/owner/owner.css">
 <script type="module" src="/owner/shared.js"></script>
 <script src="/owner/format.js" defer></script>
+<script src="/owner/collapsible.js" defer></script>
 <script src="/owner/confirm.js" defer></script>
 <script src="/owner/selector.js" defer></script>
 <script src="/owner/savebar.js" defer></script>
@@ -109,14 +110,14 @@
 
     <section id="v-features" class="view" hidden>
       <header class="page-head"><h1 class="ss-page-title">Features</h1><p class="ss-lead ss-muted">Kill switches and which companies may use each feature.</p></header>
-      <div class="panel">
+      <div id="featuresKillsPanel" class="panel">
         <h2>Kill switch <small>turns a feature off for every company at once; apps follow within 10 minutes</small></h2>
         <div class="table-wrap"><table id="kills" class="kills-table">
           <caption class="sr-only">Feature kill switch</caption>
           <thead><tr><th scope="col">Feature</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
           <tbody></tbody></table></div>
       </div>
-      <div class="panel">
+      <div id="featuresEntitlementsPanel" class="panel">
         <h2>Entitlements <small>pick one company to toggle its features; new companies get every feature</small></h2>
         <p id="entitlementNote" class="note">Changes save automatically: each tick or untick applies to the chosen company straight away.</p>
         <div class="toolbar">
@@ -129,11 +130,11 @@
 
     <section id="v-providers" class="view" hidden>
       <header class="page-head"><h1 class="ss-page-title">Providers and keys</h1><p class="ss-lead ss-muted">AGN's own keys for every company (D-059). Keys are write-only: after saving, only the date and the last test are shown.</p></header>
-      <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
+      <div id="providersKeysPanel" class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Providers table"><table id="providers">
         <thead><tr><th scope="col">Provider</th><th scope="col">Key</th><th scope="col">Last test</th><th scope="col">New key</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
         <tbody></tbody></table></section></div>
-      <div class="panel"><h2>Bring your own <small>companies that may use their own keys, models and prompts (off for new companies; on only where switched on here)</small></h2><div id="byoList"></div></div>
+      <div id="byoPanel" class="panel"><h2>Bring your own <small>companies that may use their own keys, models and prompts (off for new companies; on only where switched on here)</small></h2><div id="byoList"></div></div>
     </section>
 
     <section id="v-routing" class="view" hidden>
@@ -229,7 +230,7 @@
           </div>
         </div>
       </details>
-      <div class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
+      <div id="promptVersionsPanel" class="panel flush"><!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a keyboard user must be able to scroll a wide table (axe scrollable-region-focusable) -->
       <section class="table-wrap" tabindex="0" aria-label="Prompt versions table"><table id="promptVersions">
         <thead><tr><th scope="col">Version</th><th scope="col">Level</th><th scope="col">Status</th><th scope="col">Test (quality · latency)</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
         <tbody></tbody></table></section></div>
@@ -259,7 +260,7 @@
 
     <section id="v-zoho" class="view" hidden>
       <header class="page-head"><h1 class="ss-page-title">Zoho clients</h1><p class="ss-lead ss-muted">One AGN client for every company. Multi-DC means the same client ID works in every Zoho data centre (region), each with its own secret; the server picks the secret by the region Zoho reports for the company.</p></header>
-      <div class="panel"><h2>Main client <small>set in Account</small></h2><p id="zohoMain" class="note">Loading…</p></div>
+      <div id="zohoMainPanel" class="panel"><h2>Main client <small>set in Account</small></h2><p id="zohoMain" class="note">Loading…</p></div>
       <form id="dcForm" class="panel narrow">
         <h2>Data-centre secret</h2>
         <label for="dcDc">Data centre</label>
@@ -269,7 +270,7 @@
         <button type="submit" class="primary">Save</button>
         <p id="dcMsg" class="note" role="status"></p>
       </form>
-      <div class="panel"><h2>Per data centre</h2><div id="dcList"></div></div>
+      <div id="dcListPanel" class="panel"><h2>Per data centre</h2><div id="dcList"></div></div>
       <form id="ovrForm" class="panel narrow">
         <h2>Company override <small>only for a company that must use its own Zoho app</small></h2>
         <label for="ovrCompany">Company</label><div id="ovrCompanyHost"></div>
@@ -280,7 +281,7 @@
         <button type="submit" class="primary">Save override</button>
         <p id="ovrMsg" class="note" role="status"></p>
       </form>
-      <div class="panel"><h2>Overrides</h2><div id="ovrList"></div></div>
+      <div id="ovrListPanel" class="panel"><h2>Overrides</h2><div id="ovrList"></div></div>
     </section>
 
     <section id="v-signups" class="view" hidden>

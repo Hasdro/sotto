@@ -466,6 +466,127 @@ a {
   transform: rotate(-90deg);
 }
 
+/* ---------- Collapsible sections ---------- */
+.ss-collapsible {
+  background: var(--ss-surface);
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-xl);
+  overflow: visible;
+}
+.ss-collapsible--nested {
+  background: var(--ss-surface);
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-lg);
+  margin-block-start: var(--ss-space-md);
+}
+.ss-collapsible__head {
+  margin: 0;
+}
+.ss-collapsible__trigger {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--ss-touch-target);
+  display: flex;
+  align-items: center;
+  gap: var(--ss-space-sm);
+  padding: var(--ss-space-md) var(--ss-space-lg);
+  background: transparent;
+  border: 0;
+  border-radius: var(--ss-radius-xl);
+  color: var(--ss-text);
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
+.ss-collapsible--nested > .ss-collapsible__trigger,
+.ss-collapsible--nested > .ss-collapsible__head > .ss-collapsible__trigger {
+  border-radius: var(--ss-radius-lg);
+}
+.ss-collapsible[data-open="true"] > .ss-collapsible__trigger,
+.ss-collapsible[data-open="true"] > .ss-collapsible__head > .ss-collapsible__trigger {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.ss-collapsible__trigger:hover {
+  background: var(--ss-surface-sunken);
+}
+.ss-collapsible__trigger:focus-visible {
+  outline: 2px solid var(--ss-focus);
+  outline-offset: 2px;
+}
+.ss-collapsible__title {
+  font-size: var(--ss-text-heading);
+  line-height: var(--ss-leading-heading);
+  font-weight: var(--ss-weight-semibold);
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.ss-collapsible--nested > .ss-collapsible__trigger > .ss-collapsible__title,
+.ss-collapsible--nested
+  > .ss-collapsible__head
+  > .ss-collapsible__trigger
+  > .ss-collapsible__title {
+  font-size: var(--ss-text-body);
+  line-height: var(--ss-leading-body);
+}
+.ss-collapsible__summary {
+  font-size: var(--ss-text-label);
+  line-height: var(--ss-leading-label);
+  color: var(--ss-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-inline-size: 50%;
+  flex: 0 1 auto;
+}
+.ss-collapsible[data-open="true"] > .ss-collapsible__trigger > .ss-collapsible__summary,
+.ss-collapsible[data-open="true"]
+  > .ss-collapsible__head
+  > .ss-collapsible__trigger
+  > .ss-collapsible__summary {
+  display: none;
+}
+.ss-collapsible__chevron {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  color: var(--ss-text-muted);
+  transform: rotate(-90deg);
+  transition: transform var(--ss-dur-base) var(--ss-ease-standard);
+}
+[dir="rtl"] .ss-collapsible__chevron {
+  transform: rotate(90deg);
+}
+.ss-collapsible[data-open="true"] > .ss-collapsible__trigger > .ss-collapsible__chevron,
+.ss-collapsible[data-open="true"]
+  > .ss-collapsible__head
+  > .ss-collapsible__trigger
+  > .ss-collapsible__chevron {
+  transform: rotate(0deg);
+}
+.ss-collapsible__chevron svg {
+  inline-size: 16px;
+  block-size: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ss-collapsible__body {
+  padding: var(--ss-space-md) var(--ss-space-lg) var(--ss-space-lg);
+  border-block-start: 1px solid var(--ss-border);
+}
+.ss-collapsible__body[hidden] {
+  display: none;
+}
+.ss-collapsible--flush > .ss-collapsible__body {
+  padding: 0;
+}
+
 /* ---------- Table (dense admin): hairline rules, no zebra ---------- */
 .ss-table {
   inline-size: 100%;
@@ -762,5 +883,9 @@ dialog.ss-sheet::backdrop {
     animation: none !important;
     /* biome-ignore lint/complexity/noImportantStyles: reduced motion must beat every component rule */
     transition-duration: 0ms !important;
+  }
+  .ss-collapsible__chevron,
+  .ss-disclosure > summary::after {
+    transition: none;
   }
 }

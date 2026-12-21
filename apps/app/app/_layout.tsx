@@ -4,11 +4,11 @@ import { IBMPlexSansArabic_600SemiBold } from "@expo-google-fonts/ibm-plex-sans-
 import { Inter_400Regular } from "@expo-google-fonts/inter/400Regular";
 import { Inter_500Medium } from "@expo-google-fonts/inter/500Medium";
 import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
-import { UIProvider, useTheme } from "@sotto/ui";
+import { CollapsibleUserProvider, UIProvider, useTheme } from "@sotto/ui";
 import { useFonts } from "expo-font";
 import { Slot, usePathname, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { AccessGate } from "../components/AccessGate";
 import { AppShell } from "../components/AppShell";
@@ -20,6 +20,7 @@ import { LocaleProvider, useI18n } from "../lib/locale";
 import { usePrefs } from "../lib/prefs";
 import { RoleProvider } from "../lib/role";
 import { isBareRoute } from "../lib/routes";
+import { useCloud } from "../lib/useCloud";
 
 export default function RootLayout() {
   // Font keys must match packages/ui fontFamily + arabicFontFamily (DESIGN-SYSTEM §3.3, D-041).
@@ -48,9 +49,18 @@ function Root() {
   const { theme } = usePrefs();
   return (
     <UIProvider direction={dir} scheme={theme === "system" ? null : theme}>
-      <Themed dir={dir} />
+      <CollapsibleScope>
+        <Themed dir={dir} />
+      </CollapsibleScope>
     </UIProvider>
   );
+}
+
+/** D-163: collapsible sections remember their state per signed-in user ("anon" signed out). */
+function CollapsibleScope({ children }: { children: ReactNode }) {
+  const cloud = useCloud();
+  const userId = cloud.status === "signed_in" ? cloud.me.user.id : null;
+  return <CollapsibleUserProvider userId={userId}>{children}</CollapsibleUserProvider>;
 }
 
 function Themed({ dir }: { dir: "ltr" | "rtl" }) {
