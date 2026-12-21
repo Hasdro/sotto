@@ -685,7 +685,9 @@ function renderFeatures(data) {
   const killedCount = data.features.filter((f) => f.killed_at).length;
   window.Collapsible?.setSummary(
     "features-kills",
-    killedCount ? `${killedCount} killed of ${data.features.length}` : `${data.features.length} live`,
+    killedCount
+      ? `${killedCount} killed of ${data.features.length}`
+      : `${data.features.length} live`,
     "owner",
   );
   window.Collapsible?.setSummary(

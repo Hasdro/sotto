@@ -523,7 +523,10 @@ a {
   min-inline-size: 0;
 }
 .ss-collapsible--nested > .ss-collapsible__trigger > .ss-collapsible__title,
-.ss-collapsible--nested > .ss-collapsible__head > .ss-collapsible__trigger > .ss-collapsible__title {
+.ss-collapsible--nested
+  > .ss-collapsible__head
+  > .ss-collapsible__trigger
+  > .ss-collapsible__title {
   font-size: var(--ss-text-body);
   line-height: var(--ss-leading-body);
 }
