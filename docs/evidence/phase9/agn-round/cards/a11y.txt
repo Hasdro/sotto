@@ -1,0 +1,9 @@
+pnpm a11y (scripts/a11y.mjs, run on port 8832 per worker rules) over the web export of phase9/cards, 2026-12-21
+Screens with the D-165 controls: /gallery (live card with Got it), /admin/settings (card release setting)
+ok    /admin/settings (light, en)
+ok    /gallery (light, en)
+ok    /admin/settings (dark, en)
+ok    /gallery (dark, en)
+ok    /admin/settings (light, ar)
+ok    /gallery (light, ar)
+106 page checks, 0 serious/critical violation(s)
