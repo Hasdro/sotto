@@ -6,7 +6,7 @@ Paths: worktrees `/Users/hasan/Documents/GitHub/sotto-wt/<stream>`, logs `/Users
 | Stream | Status | Branch | agy conversation | Model | Next action |
 |---|---|---|---|---|---|
 | content (A+D) | DONE 01:34 @ `da0b58e`, report committed | `phase9/content` | agy 14609dc8-9bc1-4226-8e17-4c0dde9eb9e8 (stopped) | Claude Code subagent | wait for `reports/content.md` in the worktree |
-| ui (B) | subagent (Claude Code, opus): cut by usage limit ~05:00 at `e4d2ec0`, resumed 05:36 | `phase9/ui` | agy f0a1dd26-2359-4c2a-8789-f1d422f04b6f (stopped) | Claude Code subagent | wait for `reports/ui.md` in the worktree |
+| ui (B) | DONE 05:58 @ `b6c1a1d`, a11y 0 serious, report committed | `phase9/ui` | agy f0a1dd26-2359-4c2a-8789-f1d422f04b6f (stopped) | Claude Code subagent | wait for `reports/ui.md` in the worktree |
 | cards (C) | DONE 05:47 @ `75f3ec7`, replay p95 1115 ms, report committed | `phase9/cards` | agy 030d2953-a379-4d6b-8fd2-e4974d431378 (stopped) | Claude Code subagent | wait for `reports/cards.md`; replay p95 ≤ 1500 ms before merge |
 | release (E) | running 05:47 (agy; merges content + cards first, waits for ui report) | `release/0.9.0` | 415cd715-70de-4696-ad14-d3303ec13b13 | gemini-4-neon-xhigh | start when content, ui and cards reports say done |
 Gemini 5-hour quota is empty until 05:43 +04 (weekly 74% left). If Opus also runs out: continue from the last pushed commit of each branch.
