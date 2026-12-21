@@ -25,6 +25,7 @@ from sotto_worker.company import (
     default_engine_config,
     empty_dna,
     format_company_dna,
+    load_holding_lines,
     normalize_dna,
 )
 from sotto_worker.playbook import PlaybookIndex
@@ -49,6 +50,8 @@ class Seed:
     examples: list[dict[str, Any]] = field(default_factory=list)
     # The neutral practice script every account can run (seed/practice, D-073).
     practice: dict[str, Any] | None = None
+    # D-166: rotating holding lines from seed/cards/holding_lines.yaml.
+    holding_lines: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     @classmethod
     def load(cls, root: Path = SEED) -> Seed:
@@ -92,6 +95,7 @@ class Seed:
             scenarios=scenarios,
             examples=list(yaml.safe_load((root / "company" / "examples.yaml").read_text()) or []),
             practice=practice,
+            holding_lines=load_holding_lines(root),
         )
 
 
@@ -248,6 +252,19 @@ def build_bundle(
             or dna_fields["default_call_goal"]
             or profile.call_goal,
             "holding_line": profile.holding_line,
+            "holding_lines": {
+                k: list(v) for k, v in (seed.holding_lines or load_holding_lines()).items()
+            },
+            "card_release": (
+                settings.get("card_release")
+                if settings.get("card_release") in ("got_it", "timeout")
+                else "got_it"
+            ),
+            "card_release_seconds": (
+                int(settings["card_release_seconds"])
+                if settings.get("card_release_seconds") is not None
+                else 30
+            ),
             "escalation_label": profile.escalation_label,
             "card_language": card_language if card_language in ("en", "ar") else "auto",
             "ai_answers_allowed": settings.get("ai_answers_allowed", profile.ai_answers_allowed),

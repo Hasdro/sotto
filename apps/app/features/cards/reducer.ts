@@ -37,6 +37,8 @@ export type CardView = {
   done: boolean;
   /** The turn this card answers: its turn_id, or `n:<count of turn_end events>` without one. */
   turnKey: string;
+  /** D-165: the customer turn behind this card; null for agent policy-watch warnings. */
+  turnId?: string | null;
   /** Monotonic turn sequence at turn_end so delayed older-turn cards never jump above newer turns. */
   turnSeq?: number;
   /** Client clock (ms) when the first delta arrived. */
@@ -48,6 +50,12 @@ export type CardView = {
   chunks: Readonly<Record<number, string>>;
   /** seq of the message that closed the card. */
   doneSeq: number | null;
+  /** D-165: true while this card is currently held on screen. */
+  held?: boolean;
+  /** D-165: true while held and the customer has spoken more since it appeared. */
+  customerSaidMore?: boolean;
+  /** D-165: true once the agent has ticked "Got it" for this card. */
+  acknowledged?: boolean;
 };
 
 export type CardsState = {
@@ -64,11 +72,19 @@ export type CardsState = {
   turnSeqs: Readonly<Record<string, number>>;
   /** Ids replaced or evicted; late deltas for them are ignored. */
   retired: Readonly<Record<string, true>>;
+  /** D-165: id of the card currently held on screen, if any. */
+  heldCardId: string | null;
+  /** D-165: whether the customer said more while `heldCardId` was held. */
+  customerSaidMore: boolean;
+  /** D-165: card ids the agent has already acknowledged with "Got it". */
+  acknowledgedIds: Readonly<Record<string, true>>;
 };
 
 export type CardsAction =
   | { type: "card"; card: CardMessage; now: number }
   | { type: "turn_end"; now: number; turnId?: string | null }
+  | { type: "card_hold"; cardId: string; held: boolean; customerSaidMore: boolean }
+  | { type: "got_it"; cardId: string }
   | { type: "reset" };
 
 export const initialCardsState: CardsState = {
@@ -79,6 +95,9 @@ export const initialCardsState: CardsState = {
   turnEnds: {},
   turnSeqs: {},
   retired: {},
+  heldCardId: null,
+  customerSaidMore: false,
+  acknowledgedIds: {},
 };
 
 /** turn_end times kept per call; older ones are dropped. */
@@ -114,6 +133,38 @@ export function cardsReducer(state: CardsState, action: CardsAction): CardsState
     }
     case "card":
       return applyCard(state, action.card, action.now);
+    case "card_hold": {
+      if (action.held) {
+        if (state.acknowledgedIds[action.cardId]) return state;
+        if (
+          state.heldCardId === action.cardId &&
+          state.customerSaidMore === action.customerSaidMore
+        ) {
+          return state;
+        }
+        return {
+          ...state,
+          heldCardId: action.cardId,
+          customerSaidMore: action.customerSaidMore,
+        };
+      }
+      if (state.heldCardId !== action.cardId) return state;
+      return { ...state, heldCardId: null, customerSaidMore: false };
+    }
+    case "got_it": {
+      const acknowledgedIds = state.acknowledgedIds[action.cardId]
+        ? state.acknowledgedIds
+        : { ...state.acknowledgedIds, [action.cardId]: true as const };
+      if (state.heldCardId === action.cardId) {
+        return {
+          ...state,
+          acknowledgedIds,
+          heldCardId: null,
+          customerSaidMore: false,
+        };
+      }
+      return acknowledgedIds === state.acknowledgedIds ? state : { ...state, acknowledgedIds };
+    }
   }
 }
 
@@ -169,6 +220,7 @@ function openCard(state: CardsState, msg: CardMessage, now: number): CardsState 
     text: msg.delta,
     done: msg.done,
     turnKey,
+    turnId: msg.turn_id ?? null,
     turnSeq: cardTurnSeq,
     firstSeenAt: now,
     shownAfterMs: shownAfter(state, msg, now),
@@ -196,7 +248,20 @@ function openCard(state: CardsState, msg: CardMessage, now: number): CardsState 
     delete byId[id];
     retired[id] = true;
   }
-  return { ...state, order, byId, retired };
+  let heldCardId = state.heldCardId;
+  let customerSaidMore = state.customerSaidMore;
+  // The engine holds every card of a customer turn (any type); an agent policy-watch warning has
+  // no turn and is never held (R4, D-165). `card_hold` from the engine confirms either way.
+  if (msg.turn_id) {
+    const replacedHeld = state.heldCardId !== null && replaced.has(state.heldCardId);
+    heldCardId = card.id;
+    customerSaidMore = replacedHeld ? state.customerSaidMore : false;
+  }
+  if (heldCardId !== null && (replaced.has(heldCardId) || evicted.includes(heldCardId))) {
+    heldCardId = null;
+    customerSaidMore = false;
+  }
+  return { ...state, order, byId, retired, heldCardId, customerSaidMore };
 }
 
 function updateCard(state: CardsState, card: CardView, msg: CardMessage): CardsState {
@@ -220,5 +285,13 @@ function updateCard(state: CardsState, card: CardView, msg: CardMessage): CardsS
 
 /** Cards newest first. */
 export function selectCards(state: CardsState): CardView[] {
-  return state.order.map((id) => state.byId[id]).filter((c): c is CardView => c !== undefined);
+  return state.order
+    .map((id) => state.byId[id])
+    .filter((c): c is CardView => c !== undefined)
+    .map((c) => ({
+      ...c,
+      held: state.heldCardId === c.id,
+      customerSaidMore: state.heldCardId === c.id && state.customerSaidMore,
+      acknowledged: Boolean(state.acknowledgedIds[c.id]),
+    }));
 }

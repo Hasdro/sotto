@@ -23,6 +23,8 @@ export const DemoClientMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("pace"), step: z.int().min(1).max(5) }),
   /** D-159: a different card for the same customer turn as AI card `card_id`. */
   z.strictObject({ type: z.literal("regenerate"), card_id: z.uuid() }),
+  /** D-165: the agent ticked "Got it" on a held card, releasing it so the next card may generate. */
+  z.strictObject({ type: z.literal("got_it"), card_id: z.uuid() }),
 ]);
 export type DemoClientMessage = z.infer<typeof DemoClientMessage>;
 
@@ -67,6 +69,13 @@ export const DemoServerMessage = z.discriminatedUnion("type", [
     type: z.literal("regenerated"),
     card_id: z.uuid(),
     outcome: z.enum(["done", "skip", "busy", "unknown"]),
+  }),
+  /** D-165: hold state of the current live suggestion card (and whether the customer said more). */
+  z.strictObject({
+    type: z.literal("card_hold"),
+    card_id: z.uuid(),
+    held: z.boolean(),
+    customer_said_more: z.boolean(),
   }),
   z.strictObject({ type: z.literal("error"), message: z.string().min(1) }),
 ]);

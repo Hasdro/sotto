@@ -1,0 +1,10 @@
+pnpm a11y (scripts/a11y.mjs, run on port 8832 per worker rules) over the web export of phase9/cards, 2026-12-21
+D-165 screen checked here: /gallery (live card with its Got it box). The admin card release setting is
+covered by jest (CardReleaseSetting.test.tsx); a web shot of it was not taken (not verified in a browser).
+ok    /admin/settings (light, en)
+ok    /gallery (light, en)
+ok    /admin/settings (dark, en)
+ok    /gallery (dark, en)
+ok    /admin/settings (light, ar)
+ok    /gallery (light, ar)
+106 page checks, 0 serious/critical violation(s)

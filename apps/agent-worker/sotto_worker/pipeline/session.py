@@ -25,7 +25,13 @@ from sotto_worker.company import CompanyProfile
 from sotto_worker.contracts import LLMRequest, Message, TranscriptEvent
 from sotto_worker.pipeline.call_state import CallStateUpdater
 from sotto_worker.pipeline.policy_watch import AgentPolicyWatcher
-from sotto_worker.pipeline.trigger import TurnKind, classify, needs_answer
+from sotto_worker.pipeline.trigger import (
+    TurnKind,
+    classify,
+    is_half_finished_sentence,
+    is_pure_filler,
+    needs_answer,
+)
 from sotto_worker.pipeline.verdict import (
     DEFAULT_BANNED_OPENERS,
     Presentation,
@@ -104,6 +110,13 @@ CARD_FOR: dict[TurnKind, CardType] = {
     "statement": "question",
 }
 
+_TURN_PRIORITY: dict[TurnKind, int] = {
+    "objection": 4,
+    "signal": 3,
+    "question": 2,
+    "statement": 1,
+}
+
 CardSource = Literal["playbook", "ai", "backup", "holding"]
 
 
@@ -169,8 +182,9 @@ class _CardWriter:
 
     async def delta(self, text: str, *, done: bool = False) -> None:
         now = self._s.clock.now_ms()
+        is_first = self._seq == 0
         timing = None
-        if self._seq == 0:
+        if is_first:
             self._first_delta_ms = max(now - self._turn.t0_ms, 0)
             timing = CardTiming(
                 turn_end_ms=0,
@@ -188,8 +202,8 @@ class _CardWriter:
             seq=self._seq,
             type=self._type,
             source=self._source,
-            presentation=self._presentation if self._seq == 0 else None,
-            label=self._label if self._seq == 0 else None,
+            presentation=self._presentation if is_first else None,
+            label=self._label if is_first else None,
             delta=text,
             done=done,
             timing=timing,
@@ -206,6 +220,8 @@ class _CardWriter:
                     self._presentation, single_line, topic_id=self._topic_id
                 )
             self._record(now)
+        if is_first:
+            await self._s._on_card_emitted(self.card_id, self._turn.turn_id)
 
     def _first_token_ms(self, now: int) -> int:
         if self._result is not None and self._result.first_token_at_ms is not None:
@@ -239,6 +255,7 @@ class _CardWriter:
                 cached_tokens=result.cached_tokens,
                 cache_read_input_tokens=result.cache_read_input_tokens,
                 cache_creation_input_tokens=result.cache_creation_input_tokens,
+                hold_wait_ms=self._turn.hold_wait_ms,
             )
         )
 
@@ -246,10 +263,20 @@ class _CardWriter:
 @dataclass
 class _PendingTurnHandle:
     turn_id: str
+    # The turn itself, so a release can still escalate its question (R2 step 4, D-165).
+    turn: _Turn | None = None
     task: asyncio.Task[None] | None = None
     writer: _CardWriter | None = None
     holding_sent: bool = False
     aborted: bool = False
+
+
+@dataclass(frozen=True)
+class _QueuedTurn:
+    event: TranscriptEvent
+    text: str
+    kind: TurnKind | None
+    t0_ms: int
 
 
 @dataclass
@@ -262,6 +289,8 @@ class _Turn:
     stt_final_ms: int
     language: str
     lookup_ms: int = 0
+    lookup_text: str | None = None
+    hold_wait_ms: int = 0
     # The nearest playbook entries (score > 0), best first; the model sees them (T-032).
     nearest: list[PlaybookHit] = field(default_factory=list)
 
@@ -294,6 +323,8 @@ class CallSession:
         vertical: Mapping[str, Any] | None = None,
         call_state_enabled: bool = True,
         on_call_state: Callable[[str], Awaitable[None]] | None = None,
+        card_hold_enabled: bool = False,
+        on_hold_state: Callable[[str, bool, bool], Awaitable[None]] | None = None,
     ) -> None:
         if agent_tone not in TONE_PRESETS:
             raise ValueError(f"invalid tone preset: {agent_tone!r}")
@@ -344,6 +375,20 @@ class CallSession:
         self._base_call_state_enabled = call_state_enabled
         self.verdict_cuts = 0
         self.verdict_strips = 0
+        # D-165: hold/release state (opt-in via card_hold_enabled so legacy callers stay intact).
+        self._card_hold_enabled = card_hold_enabled
+        self._card_release = (
+            company.card_release if company.card_release in ("got_it", "timeout") else "got_it"
+        )
+        self._card_release_seconds = max(10, min(120, int(company.card_release_seconds)))
+        self._on_hold_state = on_hold_state
+        self._pending_fragment = ""
+        self._held_card_id: str | None = None
+        self._held_turn_id: str | None = None
+        self._held_customer_said_more = False
+        self._hold_timeout_task: asyncio.Task[None] | None = None
+        self._queued_turns: list[_QueuedTurn] = []
+        self._holding_line_index = 0
         self._call_state = CallStateUpdater(
             call_id=call_id,
             company_id=company.company_id,
@@ -479,10 +524,47 @@ class CallSession:
                 )
                 self._tasks.add(watch_task)
                 watch_task.add_done_callback(self._tasks.discard)
-            return None  # R4: agent speech never classifies or triggers normal cards
+            return None  # R4: agent speech never classifies, queues, or triggers normal cards
+
+        # D-165: while a customer-speech card is held, queue incoming customer turns for context.
+        if self._card_hold_enabled and self._held_card_id is not None:
+            piece = event.text.strip()
+            if not piece:
+                return None
+            self._queued_turns.append(
+                _QueuedTurn(event=event, text=piece, kind=classify(event), t0_ms=t0_ms)
+            )
+            if not self._held_customer_said_more:
+                self._held_customer_said_more = True
+                await self._notify_hold_state(self._held_card_id, True, True)
+            self._schedule_call_state(event.end_ms)
+            return None
+
+        # Buffer half-finished sentences instead of flashing premature cards.
+        if is_half_finished_sentence(event.text):
+            piece = event.text.strip()
+            self._pending_fragment = (
+                f"{self._pending_fragment} {piece}".strip() if self._pending_fragment else piece
+            )
+            if len(self._pending_fragment) > 600:
+                self._pending_fragment = self._pending_fragment[-600:]
+            return None
+
+        fragment = self._pending_fragment
         kind = classify(event)
+        if kind is None and fragment and not is_pure_filler(event.text):
+            stitched = TranscriptEvent(
+                speaker=event.speaker,
+                text=f"{fragment} {event.text.strip()}".strip(),
+                final=True,
+                start_ms=event.start_ms,
+                end_ms=event.end_ms,
+            )
+            kind = classify(stitched)
         if kind is None:
             return None
+        self._pending_fragment = ""
+
         now_ms = self.clock.now_ms()
         prev = self._active_pending
         if (
@@ -494,39 +576,181 @@ class CallSession:
         ):
             prev.aborted = True
             prev.task.cancel()
-        lead_in = (
-            previous.text.strip()
-            if previous is not None
-            and previous.speaker == "customer"
-            and event.speaker == "customer"
-            and (classify(previous) or "statement") == "statement"
-            and len(previous.text) <= LEAD_IN_MAX_CHARS
-            and event.start_ms - previous.end_ms <= LEAD_IN_GAP_MS
-            else ""
-        )
+        if fragment:
+            prompt_text = f"{fragment} {event.text.strip()}".strip()
+        else:
+            lead_in = (
+                previous.text.strip()
+                if previous is not None
+                and previous.speaker == "customer"
+                and event.speaker == "customer"
+                and (classify(previous) or "statement") == "statement"
+                and len(previous.text) <= LEAD_IN_MAX_CHARS
+                and event.start_ms - previous.end_ms <= LEAD_IN_GAP_MS
+                else ""
+            )
+            prompt_text = f"{lead_in} {event.text.strip()}" if lead_in else event.text
         turn = _Turn(
             turn_id=self.new_id(),
             event=event,
-            prompt_text=(f"{lead_in} {event.text.strip()}" if lead_in else event.text),
+            prompt_text=prompt_text,
             kind=kind,
             t0_ms=t0_ms,
             stt_final_ms=max(now_ms - t0_ms, 0),
             language=self.language_for(event.text),
         )
-        handle = _PendingTurnHandle(turn_id=turn.turn_id)
+        self._start_turn(turn)
+        self._schedule_call_state(event.end_ms)
+        return turn.turn_id
+
+    @property
+    def held_card_id(self) -> str | None:
+        return self._held_card_id
+
+    @property
+    def is_card_held(self) -> bool:
+        return self._held_card_id is not None
+
+    @property
+    def customer_said_more(self) -> bool:
+        return self._held_customer_said_more
+
+    def _start_turn(self, turn: _Turn) -> None:
+        handle = _PendingTurnHandle(turn_id=turn.turn_id, turn=turn)
         task = asyncio.create_task(self._run_turn(turn, handle))
         handle.task = task
         self._active_pending = handle
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    def _schedule_call_state(self, end_ms: int) -> None:
         # C5: async call-state rewrite after each customer turn, never on the 1.5 s card path.
         if self._call_state_enabled and self.company.ai_answers_allowed:
             with contextlib.suppress(KeyError):
                 if self._prompts.get(
                     "call_state", PromptContext(company_id=self.company.company_id)
                 ):
-                    self._call_state.schedule_update(self._context(event.end_ms))
-        return turn.turn_id
+                    self._call_state.schedule_update(self._context(end_ms))
+
+    async def _notify_hold_state(self, card_id: str, held: bool, customer_said_more: bool) -> None:
+        if self._on_hold_state is not None:
+            await self._on_hold_state(card_id, held, customer_said_more)
+
+    def _cancel_hold_timeout(self) -> None:
+        task = self._hold_timeout_task
+        self._hold_timeout_task = None
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    def _arm_hold_timeout(self, card_id: str) -> None:
+        self._cancel_hold_timeout()
+        if self._card_release != "timeout":
+            return
+        timeout_ms = self._card_release_seconds * 1000
+
+        async def _auto_release() -> None:
+            await self.clock.sleep(timeout_ms)
+            if self._held_card_id == card_id:
+                await self.got_it(card_id)
+
+        self._hold_timeout_task = asyncio.create_task(_auto_release())
+
+    async def _on_card_emitted(self, card_id: str, turn_id: str) -> None:
+        if not self._card_hold_enabled:
+            return
+        if self._held_card_id is not None and self._held_turn_id == turn_id:
+            # Late answer replacing a holding card of the same turn preserves queued turns.
+            self._held_card_id = card_id
+            self._arm_hold_timeout(card_id)
+            await self._notify_hold_state(card_id, True, self._held_customer_said_more)
+            return
+        self._held_card_id = card_id
+        self._held_turn_id = turn_id
+        self._held_customer_said_more = False
+        self._arm_hold_timeout(card_id)
+        await self._notify_hold_state(card_id, True, False)
+
+    async def got_it(self, card_id: str | None = None) -> bool:
+        """Release the held card (D-165) and immediately process any queued customer turns."""
+        if not self._card_hold_enabled or self._held_card_id is None:
+            return False
+        if card_id is not None and card_id != self._held_card_id:
+            return False
+        released_id = self._held_card_id
+        released_turn_id = self._held_turn_id
+        self._cancel_hold_timeout()
+        self._held_card_id = None
+        self._held_turn_id = None
+        self._held_customer_said_more = False
+        pending = self._active_pending
+        if (
+            pending is not None
+            and pending.turn_id == released_turn_id
+            and pending.writer is None
+            and not pending.aborted
+            and pending.task is not None
+            and not pending.task.done()
+        ):
+            # The agent moved on from the holding line: a late answer would replace the next
+            # card, so it is dropped, and the question still goes to the manager (R2 step 4).
+            pending.aborted = True
+            pending.task.cancel()
+            if pending.holding_sent and pending.turn is not None:
+                await self._escalate(pending.turn)
+        await self._notify_hold_state(released_id, False, False)
+
+        if not self._queued_turns:
+            return True
+        queued = list(self._queued_turns)
+        self._queued_turns.clear()
+
+        combined = " ".join(q.text for q in queued if q.text).strip()
+        if self._pending_fragment:
+            combined = f"{self._pending_fragment} {combined}".strip()
+            self._pending_fragment = ""
+        if not combined:
+            return True
+        if is_half_finished_sentence(combined):
+            self._pending_fragment = combined
+            return True
+
+        kinds: list[TurnKind] = [q.kind for q in queued if q.kind is not None]
+        kind: TurnKind | None
+        if kinds:
+            best = max(kinds, key=_TURN_PRIORITY.__getitem__)
+            kind = best
+        elif any(not is_pure_filler(q.text) for q in queued):
+            kind = classify(
+                TranscriptEvent(
+                    speaker="customer",
+                    text=combined,
+                    final=True,
+                    start_ms=queued[0].event.start_ms,
+                    end_ms=queued[-1].event.end_ms,
+                )
+            )
+        else:
+            kind = None
+        if kind is None:
+            return True
+
+        release_now = self.clock.now_ms()
+        hold_wait_ms = max(0, release_now - queued[0].t0_ms)
+        last_event = queued[-1].event
+        lookup_text = last_event.text if len(queued) == 1 else combined
+        turn = _Turn(
+            turn_id=self.new_id(),
+            event=last_event,
+            prompt_text=combined,
+            kind=kind,
+            t0_ms=release_now,
+            stt_final_ms=0,
+            language=self.language_for(combined),
+            lookup_text=lookup_text,
+            hold_wait_ms=hold_wait_ms,
+        )
+        self._start_turn(turn)
+        return True
 
     @property
     def call_state(self) -> str:
@@ -534,6 +758,12 @@ class CallSession:
         return self._call_state.current
 
     async def close(self) -> None:
+        hold_task = self._hold_timeout_task
+        self._hold_timeout_task = None
+        if hold_task is not None and not hold_task.done():
+            hold_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await hold_task
         await self._call_state.close()
         for task in list(self._tasks):
             task.cancel()
@@ -557,7 +787,8 @@ class CallSession:
             if self._context_source_enabled("playbook"):
                 # Contextual bypass gate sends only fresh, non-objection FAQs >= 0.72 straight to
                 # the agent when `say` is allowed; everything else passes top NEAR_ENTRIES.
-                top = self._playbook.ranked(turn.event.text, NEAR_ENTRIES)
+                query = turn.lookup_text if turn.lookup_text is not None else turn.event.text
+                top = self._playbook.ranked(query, NEAR_ENTRIES)
                 turn.lookup_ms = self.clock.now_ms() - started
                 turn.nearest = [h for h in top if h.score > 0]
                 recent_topics = {c.topic_id for c in self._recent_cards if c.topic_id}
@@ -732,7 +963,12 @@ class CallSession:
         return task.done()
 
     async def _holding(self, turn: _Turn) -> None:
-        text = self.company.holding_line.get(turn.language) or self.company.holding_line["en"]
+        variants = self.company.holding_lines.get(turn.language)
+        if variants:
+            text = variants[self._holding_line_index % len(variants)]
+            self._holding_line_index += 1
+        else:
+            text = self.company.holding_line.get(turn.language) or self.company.holding_line["en"]
         writer = _CardWriter(self, card_type="holding", source="holding", label=None, turn=turn)
         await writer.delta(text, done=True)
 

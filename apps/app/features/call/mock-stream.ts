@@ -50,7 +50,7 @@ const SCRIPTS: Record<Locale, Script> = {
           {
             type: "holding",
             source: "holding",
-            text: "Good question. Let me confirm that and send it to you today.",
+            text: "I'm not sure. Let me check and tell you.",
           },
         ],
         escalate: "Can I pay the deposit in bitcoin?",
@@ -71,7 +71,7 @@ const SCRIPTS: Record<Locale, Script> = {
           {
             type: "holding",
             source: "holding",
-            text: "Good question. Let me confirm that and send it to you today.",
+            text: "I'm not sure. Let me check and tell you.",
           },
           {
             type: "answer",
@@ -106,7 +106,7 @@ const SCRIPTS: Record<Locale, Script> = {
           {
             type: "holding",
             source: "holding",
-            text: "سؤال ممتاز. خلني أتأكد وأرسل لك الجواب اليوم.",
+            text: "ما أنا متأكد. خلّني أتأكد وأرجع لك.",
           },
         ],
         escalate: "هل أقدر أدفع العربون بالبيتكوين؟",
@@ -127,7 +127,7 @@ const SCRIPTS: Record<Locale, Script> = {
           {
             type: "holding",
             source: "holding",
-            text: "سؤال ممتاز. خلني أتأكد وأرسل لك الجواب اليوم.",
+            text: "ما أنا متأكد. خلّني أتأكد وأرجع لك.",
           },
           {
             type: "answer",
@@ -261,6 +261,19 @@ export function connectMockBridge(
           {
             after: 300,
             data: { type: "regenerated", card_id: msg.card_id, outcome: "unknown" },
+          },
+        ]);
+      }
+      if (msg.type === "got_it") {
+        play([
+          {
+            after: 10,
+            data: {
+              type: "card_hold",
+              card_id: msg.card_id,
+              held: false,
+              customer_said_more: false,
+            },
           },
         ]);
       }

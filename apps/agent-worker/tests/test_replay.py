@@ -867,3 +867,58 @@ def test_engine_config_defaults_carry_the_pace_table() -> None:
     assert pace == DEFAULT_PACE
     assert pace is not DEFAULT_PACE
     assert pace["steps"][pace["default_step"] - 1] == {"multiplier": 1.0, "min_card_ms": 0}
+
+
+# --- D-165 card hold/release replay ------------------------------------------------------------
+
+
+async def test_immediate_tick_hold_replay_keeps_card_count_and_r1_latency() -> None:
+    from replay.synthetic import format_report
+
+    profile = LatencyProfile(seed=7, got_it_delay_ms=0, card_release="got_it")
+    report = await replay_synthetic(load_all(DEMO / "calls"), profile)
+    assert report.passed, report.unmet_expectations
+    assert report.cards >= 10
+    assert report.summary.p95_ms <= 1500
+    assert report.hold_waits == []
+    # Every customer-speech card was held, and the simulated agent ticked each one as it showed.
+    assert report.hold_releases == report.cards
+    assert (
+        f"Card hold (got_it, delay 0 ms): {report.cards} card(s) released by Got it, 0 turns queued"
+    ) in format_report(report, profile)
+
+
+async def test_ten_second_agent_wait_replay_queues_turns_and_meets_r1_from_release() -> None:
+    from replay.synthetic import format_report, replay_hold_wait_drill
+
+    drill = await replay_hold_wait_drill(seed=42)
+    assert drill.passed is True
+    assert drill.cards == 2
+    assert drill.no_replacement_during_hold is True
+    assert drill.queued_combined is True
+    assert drill.hold_wait_ms >= 6500
+    assert drill.card2_first_delta_ms <= 1500
+    assert drill.p95_ms <= 1500
+
+    # Multi-scenario delayed-hold replay (10 s agent wait) records hold_wait_ms and keeps R1/R4.
+    calls = [c for c in load_all(DEMO / "calls") if c.id in ("price-objection", "hard-questions")]
+    delayed = LatencyProfile(seed=42, got_it_delay_ms=10_000, card_release="got_it")
+    report = await replay_synthetic(calls, delayed)
+    assert report.agent_triggered == 0
+    assert report.cards >= 2
+    assert report.hold_waits
+    assert all(w > 0 for w in report.hold_waits)
+    assert report.summary.p95_ms <= 1500
+    rendered = format_report(report, delayed)
+    assert "Card hold (got_it, delay 10000 ms):" in rendered
+    assert "queued turn(s) waited" in rendered
+
+
+def test_cli_runs_and_reports_the_ten_second_hold_wait_drill(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--all", "--calls-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "D-165 10s hold-wait drill:" in out
+    assert "hold_wait_ms" in out
+    assert "queued combined=True: PASS" in out

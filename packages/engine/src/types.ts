@@ -154,16 +154,29 @@ export type EngineConfig = {
 export type EnginePaceStep = { multiplier: number; min_card_ms: number };
 export type EnginePaceConfig = { default_step: number; steps: EnginePaceStep[] };
 
+/** D-165: how a live suggestion card is released so the next card may generate. */
+export type CardReleaseMode = "got_it" | "timeout";
+export const DEFAULT_CARD_RELEASE: CardReleaseMode = "got_it";
+export const DEFAULT_CARD_RELEASE_SECONDS = 30;
+export const MIN_CARD_RELEASE_SECONDS = 10;
+export const MAX_CARD_RELEASE_SECONDS = 120;
+
 export type CompanyProfile = {
   name: string;
   tone: string;
   call_goal: string;
   holding_line: Record<string, string>;
+  /** D-166: rotated natural holding-line variants per language (e.g. `en`, `ar`). */
+  holding_lines?: Record<string, string[]> | undefined;
   escalation_label: Record<string, string>;
   card_language: string;
   ai_answers_allowed: boolean;
   agent_context: boolean;
   backup_disabled: string[];
+  /** D-165: whether cards wait for "Got it" or auto-release after `card_release_seconds`. */
+  card_release?: CardReleaseMode | undefined;
+  /** D-165: seconds before automatic card release in `timeout` mode (10–120, default 30). */
+  card_release_seconds?: number | undefined;
   /** Structured company sales DNA formatted for prompt injection (D-138). */
   dna?: string;
   /** Structured company sales DNA fields (D-138). */

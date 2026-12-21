@@ -10,6 +10,7 @@ import re
 from typing import Literal
 
 from sotto_worker.contracts import TranscriptEvent
+from sotto_worker.playbook.index import strip_ar_tashkeel
 
 # statement: anything else the customer says; signal: buying interest (owner, 21 Oct).
 TurnKind = Literal["question", "objection", "signal", "statement"]
@@ -44,6 +45,148 @@ FILLER = re.compile(
     re.IGNORECASE,
 )
 MIN_STATEMENT_WORDS = 3
+
+_TRAILING_ELLIPSIS = re.compile(r"(?:\.\.\.|…)\s*[?؟]?\s*$")
+_TRAILING_OPEN_PUNCT = re.compile(r"[,،—\u2013:;\-]\s*$")
+_WORD_TOKEN = re.compile(r"[a-z0-9]+(?:[-'][a-z0-9]+)*|[\u0600-\u06ff\u0660-\u0669]+")
+
+_EN_HALF_FINISHED_CONNECTORS = frozenset(
+    {
+        "and",
+        "but",
+        "or",
+        "so",
+        "because",
+        "since",
+        "while",
+        "although",
+        "though",
+        "unless",
+        "until",
+        "if",
+        "when",
+        "where",
+        "whether",
+        "that",
+        "which",
+        "who",
+        "whose",
+        "than",
+        "as",
+        "like",
+        "before",
+        "after",
+        "once",
+        "the",
+        "a",
+        "an",
+        "my",
+        "our",
+        "your",
+        "their",
+        "his",
+        "her",
+        "its",
+        "this",
+        "these",
+        "those",
+        "to",
+        "of",
+        "for",
+        "with",
+        "about",
+        "in",
+        "on",
+        "at",
+        "from",
+        "into",
+        "by",
+        "without",
+        "through",
+        "between",
+        "um",
+        "uh",
+        "uhm",
+        "erm",
+        "hmm",
+    }
+)
+_EN_INCOMPLETE_AUX = frozenset(
+    {
+        "is",
+        "are",
+        "was",
+        "were",
+        "have",
+        "has",
+        "had",
+        "will",
+        "would",
+        "can",
+        "could",
+        "should",
+        "shall",
+        "may",
+        "might",
+        "must",
+        "do",
+        "does",
+        "did",
+    }
+)
+_AR_HALF_FINISHED_CONNECTORS = frozenset(
+    {
+        "و",
+        "أو",
+        "او",
+        "بس",
+        "لكن",
+        "لأن",
+        "لان",
+        "عشان",
+        "عشن",
+        "يعني",
+        "لو",
+        "إذا",
+        "اذا",
+        "حتى",
+        "علاوة",
+        "مع",
+        "عن",
+        "في",
+        "من",
+        "إلى",
+        "الى",
+        "على",
+        "بسبب",
+    }
+)
+
+
+def is_half_finished_sentence(text: str) -> bool:
+    """True when a final transcript ends mid-thought so we buffer instead of flashing a card."""
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if _TRAILING_ELLIPSIS.search(stripped) or _TRAILING_OPEN_PUNCT.search(stripped):
+        return True
+    if stripped.endswith(("?", "؟")):
+        return False
+    words = _WORD_TOKEN.findall(stripped.lower())
+    if not words:
+        return False
+    last = strip_ar_tashkeel(words[-1])
+    return (
+        last in _EN_HALF_FINISHED_CONNECTORS
+        or last in _EN_INCOMPLETE_AUX
+        or last in _AR_HALF_FINISHED_CONNECTORS
+    )
+
+
+def is_pure_filler(text: str) -> bool:
+    """True for bare acknowledgements like 'okay', 'uh huh', or 'تمام'."""
+    words = re.sub(r"[^\w'\s-]", " ", text.strip()).split()
+    return not words or FILLER.match(" ".join(words).lower()) is not None
 
 
 def classify(event: TranscriptEvent) -> TurnKind | None:

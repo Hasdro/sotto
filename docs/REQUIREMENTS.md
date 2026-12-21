@@ -21,13 +21,14 @@ top FAQs from the playbook index, streamed cards.
 - If no suggestion is ready by 1500 ms, the card shows the holding line (R2), never nothing.
 - Exception (D-096): a user who opts in to a slow local model after its benchmark warning still receives the holding line at 1500 ms, replaced when the local card completes with a `"local model – slower"` badge; those calls are measured but excluded from the p95 alarm.
 - Exception (D-159): when the agent slows the in-call pace bar, the extra end-of-turn wait they chose is logged as `pace_wait_ms` and the 1500 ms clock starts after it; regenerated cards are measured but excluded from the p95.
+- Exception (D-165): while the current card waits for the agent's "Got it" (or its company `timeout`), customer turns that end are kept as context; the wait is logged per card as `hold_wait_ms`, the next card's 1500 ms clock starts at the release, and that card counts in the p95.
 
 ## R2 — Never leave the agent empty-handed
 
 **Answer chain, per customer question**
 1. Playbook answer (high-confidence match).
 2. General AI answer, labelled "Not in playbook — check before promising" (company setting can disable).
-3. No safe answer → holding line ("Good question. Let me confirm that and send it to you today.").
+3. No safe answer → a short, natural holding line, rotated from seed variants in English and Arabic (for example "I'm not sure. Let me check and tell you.", D-166).
 4. Escalation email to the company's sales manager within 1 minute: customer, question,
    transcript excerpt, CRM link, agent.
 5. Manager answers in the app; after approval the answer is added to the playbook.

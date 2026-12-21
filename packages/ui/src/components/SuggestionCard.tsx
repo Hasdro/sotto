@@ -14,9 +14,18 @@
  * animation, so the first delta is visible on the very next frame (R1). A caret marks a card
  * that is still streaming; it disappears when `done` is true.
  */
-import { StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { useDirection, useTheme } from "../theme.tsx";
-import { type CardKind, layout, radius, size as sizes, space } from "../tokens.ts";
+import {
+  type CardKind,
+  type Hex,
+  layout,
+  minTouchTarget,
+  radius,
+  size as sizes,
+  space,
+} from "../tokens.ts";
+import { isActivationKey, keyOf, useFocusRing } from "./focus.ts";
 import { Text } from "./Text.tsx";
 
 /** Mirrors the card protocol's `source` (packages/shared card.ts). */
@@ -61,6 +70,16 @@ export type SuggestionCardProps = {
    * From your playbook"). For History (UX-010), where the edge colours have no legend.
    */
   labelled?: boolean;
+  /** Hero only (D-165): live "Got it" card-release checkbox row. */
+  gotIt?:
+    | {
+        label: string;
+        checked: boolean;
+        onToggle: () => void;
+        hint?: string | null | undefined;
+      }
+    | null
+    | undefined;
   testID?: string;
 };
 
@@ -100,6 +119,7 @@ export function SuggestionCard({
   expanded = false,
   quiet = false,
   labelled = false,
+  gotIt = null,
   testID,
 }: SuggestionCardProps) {
   const theme = useTheme();
@@ -195,7 +215,7 @@ export function SuggestionCard({
   return (
     <View
       testID={testID}
-      accessible
+      accessible={!gotIt}
       accessibilityLabel={a11yLabel}
       aria-busy={!done}
       style={[
@@ -249,6 +269,97 @@ export function SuggestionCard({
       {sourceLine ? (
         <Text testID={id("source")} variant="label" weight="medium" color={heroMuted}>
           {sourceLine}
+        </Text>
+      ) : null}
+      {gotIt ? (
+        <GotItRow
+          label={gotIt.label}
+          checked={gotIt.checked}
+          onToggle={gotIt.onToggle}
+          hint={gotIt.hint}
+          heroText={heroText}
+          heroMuted={heroMuted}
+          id={id}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function GotItRow({
+  label,
+  checked,
+  onToggle,
+  hint,
+  heroText,
+  heroMuted,
+  id,
+}: {
+  label: string;
+  checked: boolean;
+  onToggle: () => void;
+  hint?: string | null | undefined;
+  heroText: Hex;
+  heroMuted: Hex;
+  id: (part: string) => string | undefined;
+}) {
+  const theme = useTheme();
+  const focus = useFocusRing();
+  const onKeyDown = (e: unknown) => {
+    // react-native-web toggles a checkbox role on Space itself; other hosts need this.
+    if (Platform.OS !== "web" && isActivationKey(keyOf(e))) onToggle();
+  };
+  return (
+    <View testID={id("got-it-row")} style={styles.gotItWrap}>
+      <Pressable
+        testID={id("got-it")}
+        accessibilityRole="checkbox"
+        accessibilityLabel={label}
+        accessibilityState={{ checked }}
+        aria-checked={checked}
+        onPress={onToggle}
+        onFocus={focus.onFocus}
+        onBlur={focus.onBlur}
+        {...{ onKeyDown }}
+        style={({ pressed }) => [
+          styles.gotItPress,
+          pressed ? styles.gotItPressed : null,
+          focus.ring,
+        ]}
+      >
+        <View
+          testID={id("got-it-box")}
+          style={[
+            styles.gotItBox,
+            checked
+              ? { borderColor: theme.color.primary, backgroundColor: theme.color.primary }
+              : { borderColor: heroMuted, backgroundColor: theme.color.surface },
+          ]}
+        >
+          {checked ? (
+            <Text
+              variant="label"
+              weight="semibold"
+              color={theme.color.onPrimary}
+              style={styles.gotItCheck}
+            >
+              ✓
+            </Text>
+          ) : null}
+        </View>
+        <Text variant="secondary" weight="medium" color={heroText}>
+          {label}
+        </Text>
+      </Pressable>
+      {hint ? (
+        <Text
+          testID={id("more-hint")}
+          variant="label"
+          color={heroMuted}
+          accessibilityLiveRegion="polite"
+          style={styles.gotItHint}
+        >
+          {hint}
         </Text>
       ) : null}
     </View>
@@ -320,4 +431,31 @@ const styles = StyleSheet.create({
   },
   compactBody: { flex: 1, gap: space.xs },
   disc: { borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
+  gotItWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: space.md,
+    rowGap: space.xs,
+  },
+  gotItPress: {
+    minHeight: minTouchTarget,
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: space.sm,
+    paddingEnd: space.sm,
+    borderRadius: radius.md,
+  },
+  gotItPressed: { opacity: 0.8 },
+  gotItBox: {
+    width: sizes.iconSm,
+    height: sizes.iconSm,
+    borderRadius: radius.sm,
+    borderWidth: sizes.stroke,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  gotItCheck: { lineHeight: 16, textAlign: "center" },
+  gotItHint: { flexShrink: 1 },
 });

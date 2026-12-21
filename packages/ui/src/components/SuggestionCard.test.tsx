@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 import { UIProvider } from "../theme.tsx";
 import { themes } from "../tokens.ts";
@@ -87,7 +87,7 @@ describe("SuggestionCard", () => {
       <SuggestionCard
         type="holding"
         source="holding"
-        text="Let me confirm."
+        text="I'm not sure. Let me check and tell you."
         done
         strings={strings}
         testID="c"
@@ -500,7 +500,7 @@ describe("SuggestionCard live minimal mode (Slice 6)", () => {
         presentation="holding"
         type="holding"
         source="holding"
-        text="Let me confirm."
+        text="I'm not sure. Let me check and tell you."
         done
         strings={strings}
         testID="c"
@@ -529,5 +529,192 @@ describe("SuggestionCard live minimal mode (Slice 6)", () => {
     );
     expect(screen.getByText("Clean compact line.")).toBeOnTheScreen();
     expect(screen.queryByText(strings.notInPlaybook)).toBeNull();
+  });
+});
+
+describe("SuggestionCard gotIt checkbox (D-165)", () => {
+  it("renders unchecked, meets touch-target minimum, and calls onToggle on press", async () => {
+    const onToggle = jest.fn();
+    await render(
+      <SuggestionCard
+        live
+        type="answer"
+        source="playbook"
+        text="Offer a site visit this week."
+        done
+        strings={strings}
+        gotIt={{ label: "Got it", checked: false, onToggle }}
+        testID="c"
+      />,
+    );
+    const checkbox = screen.getByRole("checkbox", { name: "Got it" });
+    expect(checkbox).toBe(screen.getByTestId("c-got-it"));
+    expect(checkbox).not.toBeChecked();
+    expect(checkbox).toHaveProp("accessibilityState", { checked: false });
+    expect(screen.getByTestId("c-got-it-box")).toHaveStyle({
+      borderColor: themes.light.card.answer.heroMuted,
+      backgroundColor: themes.light.color.surface,
+    });
+    expect(screen.queryByText("✓")).toBeNull();
+    expect(screen.queryByTestId("c-more-hint")).toBeNull();
+
+    await fireEvent.press(checkbox);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders checked state with primary fill and crisp tick", async () => {
+    await render(
+      <SuggestionCard
+        live
+        type="answer"
+        source="playbook"
+        text="Offer a site visit this week."
+        done
+        strings={strings}
+        gotIt={{ label: "Got it", checked: true, onToggle: () => {} }}
+        testID="c"
+      />,
+    );
+    const checkbox = screen.getByRole("checkbox", { name: "Got it" });
+    expect(checkbox).toBeChecked();
+    expect(checkbox).toHaveProp("accessibilityState", { checked: true });
+    expect(screen.getByTestId("c-got-it-box")).toHaveStyle({
+      borderColor: themes.light.color.primary,
+      backgroundColor: themes.light.color.primary,
+    });
+    expect(screen.getByText("✓")).toHaveStyle({ color: themes.light.color.onPrimary });
+  });
+
+  it("shows and hides the quiet more-speech hint with polite live region", async () => {
+    const hint = "Customer said more. Tick Got it for a new card.";
+    const view = await render(
+      <SuggestionCard
+        live
+        type="answer"
+        source="ai"
+        text="Offer the annual plan."
+        done
+        strings={strings}
+        gotIt={{ label: "Got it", checked: false, onToggle: () => {}, hint }}
+        testID="c"
+      />,
+    );
+    const more = screen.getByTestId("c-more-hint");
+    expect(more).toHaveTextContent(hint);
+    expect(more).toHaveProp("accessibilityLiveRegion", "polite");
+
+    await view.rerender(
+      <SuggestionCard
+        live
+        type="answer"
+        source="ai"
+        text="Offer the annual plan."
+        done
+        strings={strings}
+        gotIt={{ label: "Got it", checked: false, onToggle: () => {}, hint: null }}
+        testID="c"
+      />,
+    );
+    expect(screen.queryByTestId("c-more-hint")).toBeNull();
+  });
+
+  it("renders Arabic label and hint cleanly in RTL", async () => {
+    const arHint = "تحدّث العميل أكثر. ضع علامة «فهمت» لبطاقة جديدة.";
+    await render(
+      <UIProvider direction="rtl">
+        <SuggestionCard
+          live
+          type="answer"
+          source="playbook"
+          text="اعرض معاينة هذا الأسبوع."
+          done
+          strings={strings}
+          gotIt={{ label: "فهمت", checked: false, onToggle: () => {}, hint: arHint }}
+          testID="c"
+        />
+      </UIProvider>,
+    );
+    expect(screen.getByTestId("c-got-it")).toHaveProp("accessibilityLabel", "فهمت");
+    expect(screen.getByText("فهمت")).toBeOnTheScreen();
+    expect(screen.getByTestId("c-more-hint")).toHaveTextContent(arHint);
+  });
+
+  it("uses dark-mode surface, primary, and muted tokens", async () => {
+    const view = await render(
+      <UIProvider scheme="dark">
+        <SuggestionCard
+          live
+          type="objection"
+          source="playbook"
+          text="Ask what their quote includes."
+          done
+          strings={strings}
+          gotIt={{
+            label: "Got it",
+            checked: false,
+            onToggle: () => {},
+            hint: "Customer said more.",
+          }}
+          testID="c"
+        />
+      </UIProvider>,
+    );
+    expect(screen.getByTestId("c-got-it-box")).toHaveStyle({
+      borderColor: themes.dark.card.objection.heroMuted,
+      backgroundColor: themes.dark.color.surface,
+    });
+    expect(screen.getByTestId("c-more-hint")).toHaveStyle({
+      color: themes.dark.card.objection.heroMuted,
+    });
+
+    await view.rerender(
+      <UIProvider scheme="dark">
+        <SuggestionCard
+          live
+          type="objection"
+          source="playbook"
+          text="Ask what their quote includes."
+          done
+          strings={strings}
+          gotIt={{ label: "Got it", checked: true, onToggle: () => {} }}
+          testID="c"
+        />
+      </UIProvider>,
+    );
+    expect(screen.getByTestId("c-got-it-box")).toHaveStyle({
+      borderColor: themes.dark.color.primary,
+      backgroundColor: themes.dark.color.primary,
+    });
+    expect(screen.getByText("✓")).toHaveStyle({ color: themes.dark.color.onPrimary });
+  });
+
+  it("omits the checkbox when gotIt is omitted or on compact cards", async () => {
+    const view = await render(
+      <SuggestionCard
+        live
+        type="answer"
+        source="playbook"
+        text="Plain hero."
+        done
+        strings={strings}
+        testID="c"
+      />,
+    );
+    expect(screen.queryByTestId("c-got-it")).toBeNull();
+
+    await view.rerender(
+      <SuggestionCard
+        live
+        variant="compact"
+        type="answer"
+        source="playbook"
+        text="Compact card."
+        done
+        strings={strings}
+        gotIt={{ label: "Got it", checked: false, onToggle: () => {} }}
+        testID="c"
+      />,
+    );
+    expect(screen.queryByTestId("c-got-it")).toBeNull();
   });
 });

@@ -30,6 +30,7 @@ class CardTimingRecord:
     cached_tokens: int = 0
     cache_read_input_tokens: int = 0
     cache_creation_input_tokens: int = 0
+    hold_wait_ms: int = 0
 
     @property
     def cache_hit_ratio(self) -> float:

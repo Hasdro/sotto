@@ -11,6 +11,7 @@ import { PipelineSupervisor, type PipelineSupervisorState } from "../../lib/pipe
 import { prefs, setPrefs, usePrefs } from "../../lib/prefs";
 import { saveRecording, setCallBusy } from "../../lib/recordings";
 import { useCloud } from "../../lib/useCloud";
+import { registerCardRelease } from "../cards/releaseChannel";
 import { stateOf } from "../flags/catalog";
 import {
   type Bridge,
@@ -59,6 +60,8 @@ export type CallSession = {
   setPace?: (step: number) => void;
   /** D-159: asks for a different card for the same customer turn; false while one runs. */
   regenerate?: (cardId: string) => boolean;
+  /** D-165: acknowledges the live hero card ("Got it"), releasing it so the next card may show. */
+  gotIt?: (cardId: string) => boolean;
 };
 
 /** D-159: an unanswered Regenerate releases its button after this long. */
@@ -177,6 +180,21 @@ export function useCallSession(opts: {
   }, [state.connection]);
 
   const send = useCallback((msg: DemoClientMessage) => bridge.current?.send(msg) ?? false, []);
+
+  // ---- D-165: live card release ("Got it") ----
+  const gotIt = useCallback(
+    (cardId: string) => {
+      const sent = send({ type: "got_it", card_id: cardId });
+      dispatch({ type: "got_it", cardId });
+      return sent;
+    },
+    [send],
+  );
+  useEffect(() => {
+    if (state.phase !== "live" || !state.callId) return;
+    return registerCardRelease(state.callId, gotIt);
+  }, [state.phase, state.callId, gotIt]);
+  // ---- end D-165 ----
 
   // ---- D-159 / M-006: pace bar and Regenerate ----
   const paceOn =
@@ -349,5 +367,6 @@ export function useCallSession(opts: {
     pace,
     setPace,
     regenerate,
+    gotIt,
   };
 }

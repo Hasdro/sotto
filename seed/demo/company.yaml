@@ -7,8 +7,8 @@ ai_answers_allowed: true
 agent_context: true
 backup_disabled: []
 holding_line:
-  en: Good question. Let me confirm that and send it to you today.
-  ar: سؤال ممتاز. خلّيني أتأكد وأرسل لك الجواب اليوم.
+  en: "I'm not sure. Let me check and tell you."
+  ar: "ما أنا متأكد. خلّني أتأكد وأرجع لك."
 escalation_label:
   en: Not in playbook — check before promising
   ar: غير موجود في الدليل — تأكد قبل أن تعد

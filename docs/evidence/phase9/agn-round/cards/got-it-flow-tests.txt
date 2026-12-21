@@ -1,0 +1,52 @@
+D-165 "Got it" checkbox flow: jest + React Native Testing Library (rendered components, no live call)
+Branch phase9/cards, run 2026-12-21 in /Users/hasan/Documents/GitHub/sotto-wt/cards
+Commands: (cd apps/app && npx jest __tests__/card-stack.test.tsx features/cards features/call/useCallSession.test.tsx features/call/session.test.ts)
+          (cd packages/ui && npx jest src/components/SuggestionCard.test.tsx)
+Listed: the tests of those suites about the hold, Got it and the release setting.
+
+apps/app/__tests__/card-stack.test.tsx
+  PASS  live Got it release control (D-165) › shows the Got it checkbox on live playbook hero cards and invokes onToggle
+  PASS  live Got it release control (D-165) › shows the Got it checkbox on live ai hero cards and invokes onToggle
+  PASS  live Got it release control (D-165) › shows the Got it checkbox on live holding hero cards and invokes onToggle
+  PASS  live Got it release control (D-165) › omits Got it on a lone policy-watch warning and after the call ends (R11 ratings remain)
+  PASS  live Got it release control (D-165) › shows the quiet more-speech hint when customerSaidMore is true and hides it once ticked
+  PASS  live Got it release control (D-165) › shows Got it on a warning card that answers a customer turn (the engine holds it)
+  PASS  live Got it release control (D-165) › keeps Got it for the held card when a policy-watch warning lands on top of it
+  PASS  live Got it release control (D-165) › falls back to releaseChannel when no explicit gotIt prop is passed
+  PASS  live Got it release control (D-165) › renders Arabic label and more-speech hint in Arabic RTL
+
+apps/app/features/call/session.test.ts
+  PASS  card hold and Got it (D-165) › routes card_hold and got_it through the card reducer while live, ignoring when idle/ended
+
+apps/app/features/call/useCallSession.test.tsx
+  PASS  useCallSession gotIt and releaseChannel (D-165) › sends got_it over the bridge, updates card state, and registers/cleans up releaseChannel
+
+apps/app/features/cards/CardReleaseSetting.test.tsx
+  PASS  parseCardReleaseSeconds › accepts whole integers from 10 to 120 and rejects out-of-range or non-integers
+  PASS  CardReleaseSetting › defaults to Wait for Got it and hides the seconds field
+  PASS  CardReleaseSetting › loads existing timeout settings from the server
+  PASS  CardReleaseSetting › switches to timeout immediately, validates seconds (<10, >120, non-integers), and saves valid seconds
+  PASS  CardReleaseSetting › shows a save error if PUT fails
+  PASS  CardReleaseSetting › falls back cleanly to local state when offline / no server
+  PASS  CardReleaseSetting › renders cleanly in Arabic RTL and accepts Arabic digits
+
+apps/app/features/cards/reducer.test.ts
+  PASS  cardsReducer › card hold and Got it release (D-165) › holds a newly opened non-warning card and updates customerSaidMore on card_hold
+  PASS  cardsReducer › card hold and Got it release (D-165) › got_it acknowledges the card, clears hold/hint, and ignores late card_hold for it
+  PASS  cardsReducer › card hold and Got it release (D-165) › late answer replacing a held holding card of the same turn transfers hold and customerSaidMore
+  PASS  cardsReducer › card hold and Got it release (D-165) › a new non-warning card on the next turn takes hold with customerSaidMore reset
+  PASS  cardsReducer › card hold and Got it release (D-165) › policy-watch warnings (no turn) never steal hold or clear customerSaidMore
+  PASS  cardsReducer › card hold and Got it release (D-165) › a warning card answering a customer turn is held like any suggestion card
+  PASS  cardsReducer › card hold and Got it release (D-165) › reset clears hold, customerSaidMore, and acknowledgedIds
+
+packages/ui/src/components/SuggestionCard.test.tsx
+  PASS  SuggestionCard gotIt checkbox (D-165) › renders unchecked, meets touch-target minimum, and calls onToggle on press
+  PASS  SuggestionCard gotIt checkbox (D-165) › renders checked state with primary fill and crisp tick
+  PASS  SuggestionCard gotIt checkbox (D-165) › shows and hides the quiet more-speech hint with polite live region
+  PASS  SuggestionCard gotIt checkbox (D-165) › renders Arabic label and hint cleanly in RTL
+  PASS  SuggestionCard gotIt checkbox (D-165) › uses dark-mode surface, primary, and muted tokens
+  PASS  SuggestionCard gotIt checkbox (D-165) › omits the checkbox when gotIt is omitted or on compact cards
+
+Totals (all tests in the suites run):
+  apps/app: 104 passed, 0 failed, 104 total
+  packages/ui: 39 passed, 0 failed, 39 total

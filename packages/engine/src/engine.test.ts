@@ -353,6 +353,7 @@ describe("cross-engine parity with the Python worker (RED-01)", () => {
       ][]) {
         session.onTranscript({ speaker, text, final: true, start_ms, end_ms }, end_ms);
         await session.drain();
+        session.gotIt();
       }
       expect(seen.map(turnOf)).toEqual(c.turns);
       expect(seen.map(turnOf)).toEqual(c.expect_turns);
@@ -531,16 +532,23 @@ describe("local call (demo protocol, offline model)", () => {
         summary = s;
       },
     });
+    const latestCardId = () =>
+      (sent as { type: string; card?: { card_id: string; seq: number } }[])
+        .filter((m) => m.type === "card" && m.card?.seq === 0)
+        .at(-1)?.card?.card_id ?? "";
     bridge.handle({ type: "say", speaker: "customer", text: "What's the payment plan?" });
     await pass(200);
+    bridge.handle({ type: "got_it", card_id: latestCardId() });
     bridge.handle({ type: "say", speaker: "customer", text: "Do you allow pets?" });
     await pass(2200);
+    bridge.handle({ type: "got_it", card_id: latestCardId() });
     bridge.handle({
       type: "say",
       speaker: "customer",
       text: "Honestly the location is out of our budget.",
     });
     await pass(2200);
+    bridge.handle({ type: "got_it", card_id: latestCardId() });
     bridge.handle({ type: "say", speaker: "agent", text: "What's the payment plan?" });
     await pass(2200);
     bridge.handle({ type: "end" });
@@ -648,6 +656,7 @@ describe("local call (demo protocol, offline model)", () => {
 
     // 2. Non-playbook question within 4000 ms: model prompt receives the stitched lead-in.
     seen.length = 0;
+    session.gotIt();
     session.onTranscript(
       {
         speaker: "customer",
@@ -659,6 +668,7 @@ describe("local call (demo protocol, offline model)", () => {
       11_000,
     );
     await session.drain();
+    session.gotIt();
     session.onTranscript(
       {
         speaker: "customer",
@@ -1337,6 +1347,7 @@ describe("Learned instructions (R11, D-034)", () => {
         i * 1000 + 500,
       );
       await s.drain();
+      s.gotIt();
     }
 
     expect(cards.filter((c) => c.seq === 0).map((c) => c.presentation)).toEqual([
@@ -1470,6 +1481,10 @@ describe("Learned instructions (R11, D-034)", () => {
     await pass(6000);
     await s2.drain();
     expect(esc2.map((e) => e.question)).toEqual(["Do you allow pets?"]);
+    // Turn 2 waited behind Turn 1's held holding card and generates immediately on Got it
+    s2.gotIt();
+    await pass(200);
+    await s2.drain();
     expect(cards2.some((c) => c.delta.includes("School is five minutes away."))).toBe(true);
 
     // Case 3: Turn 1 already streaming (writer !== null) -> NOT aborted, finishes naturally
@@ -1522,6 +1537,10 @@ describe("Learned instructions (R11, D-034)", () => {
       realClock.now(),
     );
     await pass(1000);
+    await s3.drain();
+    // Turn 1 finished streaming without being aborted; Turn 2 waited behind it and releases on Got it
+    s3.gotIt();
+    await pass(200);
     await s3.drain();
     expect(cards3.filter((c) => c.done)).toHaveLength(2);
     const byCard = [...new Set(cards3.map((c) => c.card_id))].map((id) =>
@@ -1606,6 +1625,7 @@ describe("Learned instructions (R11, D-034)", () => {
     expect(seen).toHaveLength(0);
 
     // 2. Repeat of same FAQ -> blocked by recent_cards, routed to contextual suggest; seq > 0 has presentation: null & label: null
+    s.gotIt();
     s.onTranscript(
       {
         speaker: "customer",
@@ -1627,6 +1647,7 @@ describe("Learned instructions (R11, D-034)", () => {
 
     // 3. Objection turn matching a >= 0.72 FAQ -> MUST NOT bypass to playbook; routes to suggest & emits WARNING presentation on seq 0
     replyMode = "warning";
+    s.gotIt();
     s.onTranscript(
       {
         speaker: "customer",

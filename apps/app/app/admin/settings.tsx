@@ -28,6 +28,7 @@ import { FeatureGate } from "../../components/FeatureGate";
 import { ConsentPanel } from "../../features/admin/Consent";
 import { type RecordCalls, useCompanyDefaults } from "../../features/admin/defaults";
 import { type CardLanguage, useCompanySettings } from "../../features/admin/settings";
+import { CardReleaseSetting } from "../../features/cards/CardReleaseSetting";
 import type { Locale, StringKey } from "../../lib/i18n";
 import { useI18n } from "../../lib/locale";
 
@@ -101,6 +102,7 @@ export default function SettingsScreen() {
           onValueChange={(v) => change({ ai_answers_allowed: v })}
           testID="toggle-ai"
         />
+        <CardReleaseSetting />
       </Section>
       <Section icon="mail" title={t("admin.defaults.manager")}>
         <View style={styles.field}>

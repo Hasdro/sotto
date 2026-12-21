@@ -3,6 +3,7 @@
  * verdict.py (Slice 4). R4: only final customer turns can trigger a card.
  */
 import type { CardPresentation } from "@sotto/shared";
+import { stripArTashkeel } from "./playbook.ts";
 import { renderPrompt } from "./prompts.ts";
 import type { TranscriptEvent } from "./types.ts";
 
@@ -37,6 +38,158 @@ const FILLER =
   /^(ok(ay)?|yes|yeah|yep|no|right|sure|uh+ ?huh|mm+-?hmm+|hmm+|i see|got it|thanks?|thank you|تمام|طيب|اي|ايوه|نعم|لا|اوكي|ماشي)$/i;
 const MIN_STATEMENT_WORDS = 3;
 
+const TRAILING_OPEN_PUNCT_RE = /(?:\.{2,}|[,،؛—–:;\-…])\s*$/;
+const QUESTION_OR_EXCL_END_RE = /[?!؟]\s*$/;
+
+const EN_CONTINUATION_WORDS = new Set([
+  "and",
+  "but",
+  "or",
+  "so",
+  "because",
+  "since",
+  "while",
+  "although",
+  "though",
+  "unless",
+  "until",
+  "if",
+  "when",
+  "where",
+  "whether",
+  "that",
+  "which",
+  "who",
+  "whose",
+  "than",
+  "as",
+  "like",
+  "before",
+  "after",
+  "once",
+  "the",
+  "a",
+  "an",
+  "my",
+  "our",
+  "your",
+  "their",
+  "his",
+  "her",
+  "its",
+  "this",
+  "these",
+  "those",
+  "to",
+  "of",
+  "for",
+  "with",
+  "about",
+  "in",
+  "on",
+  "at",
+  "from",
+  "into",
+  "by",
+  "without",
+  "through",
+  "between",
+  "um",
+  "uh",
+  "uhm",
+  "erm",
+  "hmm",
+]);
+
+const EN_TRAILING_AUX_MODALS = new Set([
+  "is",
+  "are",
+  "was",
+  "were",
+  "have",
+  "has",
+  "had",
+  "will",
+  "would",
+  "can",
+  "could",
+  "should",
+  "shall",
+  "may",
+  "might",
+  "must",
+  "do",
+  "does",
+  "did",
+]);
+
+const AR_CONTINUATION_WORDS = new Set([
+  "و",
+  "أو",
+  "او",
+  "بس",
+  "لكن",
+  "لأن",
+  "لان",
+  "عشان",
+  "عشن",
+  "يعني",
+  "لو",
+  "إذا",
+  "اذا",
+  "حتى",
+  "علاوة",
+  "مع",
+  "عن",
+  "في",
+  "من",
+  "إلى",
+  "الى",
+  "على",
+  "بسبب",
+]);
+
+const AR_TRAILING_PHRASES = new Set(["لو ممكن", "إذا ممكن", "اذا ممكن"]);
+
+/**
+ * D-165: true when a turn ends mid-clause or mid-thought (trailing ellipsis, open punctuation,
+ * EN/AR connector, preposition, determiner, filler, or incomplete conditional/modal/auxiliary
+ * without `?`/`؟`), so the engine waits for the real end of turn instead of answering a fragment.
+ */
+export function isHalfFinishedSentence(text: string): boolean {
+  const stripped = text.trim();
+  if (!stripped) return false;
+  if (TRAILING_OPEN_PUNCT_RE.test(stripped)) return true;
+  if (QUESTION_OR_EXCL_END_RE.test(stripped)) return false;
+  const words = stripped.toLowerCase().match(/[a-z0-9']+|[\u0600-\u06ff]+|[\u0660-\u0669]+/g) ?? [];
+  const rawLast = words.at(-1);
+  if (!rawLast) return false;
+  const last = stripArTashkeel(rawLast);
+  if (
+    EN_CONTINUATION_WORDS.has(last) ||
+    EN_TRAILING_AUX_MODALS.has(last) ||
+    AR_CONTINUATION_WORDS.has(last)
+  ) {
+    return true;
+  }
+  if (words.length >= 2) {
+    const prev = stripArTashkeel(words.at(-2) ?? "");
+    if (AR_TRAILING_PHRASES.has(`${prev} ${last}`)) return true;
+  }
+  return false;
+}
+
+/** True when the utterance is purely a short acknowledgement with no substantive content. */
+export function isPureFiller(text: string): boolean {
+  const words = text
+    .replace(/[^\p{L}\p{N}'\s-]/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!words.length) return true;
+  return FILLER.test(words.join(" ").toLowerCase());
+}
+
 export function classify(event: TranscriptEvent): TurnKind | null {
   if (event.speaker !== "customer" || !event.final) return null;
   const text = event.text.trim();
@@ -69,13 +222,22 @@ export const DEFAULT_BANNED_OPENERS: readonly string[] = [
   "I hear you",
   "I understand your concern",
   "Great question",
+  "Good question",
   "That's a great question",
   "I completely understand",
+  "As an AI",
+  "I hope this helps",
+  "Certainly",
+  "Kindly",
+  "I appreciate",
   "أفهمك تماماً",
   "أتفهم قلقك",
   "سؤال رائع",
+  "سؤال ممتاز",
   "هذا سؤال رائع",
   "أفهم قلقك",
+  "بصفتي ذكاءً اصطناعياً",
+  "بكل تأكيد",
 ];
 
 const SENTENCE_END = /[.!?؟](?:["'”’)]*)$/;
