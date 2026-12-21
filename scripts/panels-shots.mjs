@@ -68,7 +68,7 @@ const co = (id, name, status, extra = {}) => ({
   ...extra,
 });
 const COMPANIES = [
-  co("c1", "Zylker Trading", "trial", {
+  co("c1", "AGN IT Services", "trial", {
     seats: 3,
     seats_used: 2,
     minutes_month: 300,
@@ -127,7 +127,7 @@ const API = {
     items: [
       {
         at: NOW - 60_000,
-        company: "Zylker Trading",
+        company: "AGN IT Services",
         actor: "owner@agn.example",
         action: "owner.trial.extend",
         detail: "+7 days",
@@ -230,14 +230,14 @@ for (const m of MODES) {
             users: [
               {
                 name: "Sam Admin",
-                email: "admin@zylker.example",
+                email: "admin@agnit.example",
                 role: "admin",
                 active: true,
                 last_seen_at: NOW - 600_000,
               },
               {
                 name: "Ana Agent",
-                email: "ana@zylker.example",
+                email: "ana@agnit.example",
                 role: "agent",
                 active: true,
                 last_seen_at: NOW - 7_200_000,
@@ -246,7 +246,7 @@ for (const m of MODES) {
             devices: [
               {
                 label: "Ana's MacBook",
-                user: "ana@zylker.example",
+                user: "ana@agnit.example",
                 platform: "mac",
                 app_version: "0.4.3",
                 last_seen: NOW - 7_200_000,

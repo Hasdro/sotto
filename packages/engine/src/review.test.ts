@@ -77,7 +77,7 @@ describe("call review", () => {
     variables: [],
     body: "{{company.name}} {{company.call_goal}}\n{{call.transcript}}",
   };
-  const company = { name: "Zylker", call_goal: "book a demo" } as Parameters<
+  const company = { name: "AGN IT Services", call_goal: "book a demo" } as Parameters<
     typeof reviewCall
   >[0]["company"];
   const lines = [{ speaker: "customer" as const, text: "Do you deliver?" }];

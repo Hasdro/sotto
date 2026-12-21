@@ -21,7 +21,7 @@ facts = (
 pages = {
     "connect": _page(
         "Connect Zoho",
-        "This connects your Zoho account to AGN Sales Shield for agent@zylker.example. "
+        "This connects your Zoho account to AGN Sales Shield for agent@agnit.example. "
         "Continue only if that is you.",
         link=("#", "Continue to Zoho"),
         extra=facts,
