@@ -29,7 +29,10 @@ def test_a_new_company_starts_with_the_examples(
 
 def test_examples_are_added_to_an_existing_company_once(store: CloudStore, seed: Seed) -> None:
     company_id, _ = store.signup(
-        company="Zylker", name="Z", email="z@zylker.test", password=PASSWORD
+        company="AGN IT Services",
+        name="Admin",
+        email="admin@agnitservices.test",
+        password=PASSWORD,
     )
     for e in store.playbook(company_id):
         store._q("DELETE FROM playbook WHERE id = ?", (e["id"],))
@@ -47,9 +50,14 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_cli_adds_examples_by_company_name(env: Path, capsys: pytest.CaptureFixture[str]) -> None:
     store = cli.open_store(__import__("os").environ)
-    store.signup(company="Zylker", name="Z", email="z@zylker.test", password=PASSWORD)
-    assert cli.main(["add-examples", "--company", "zylker"]) == 0
+    store.signup(
+        company="AGN IT Services",
+        name="Admin",
+        email="admin@agnitservices.test",
+        password=PASSWORD,
+    )
+    assert cli.main(["add-examples", "--company", "agn it services"]) == 0
     assert "2 example" in capsys.readouterr().out  # a company made before examples existed
-    assert cli.main(["add-examples", "--company", "Zylker"]) == 0
+    assert cli.main(["add-examples", "--company", "AGN IT Services"]) == 0
     assert "0 example" in capsys.readouterr().out
     assert cli.main(["add-examples", "--company", "Nobody"]) == 1

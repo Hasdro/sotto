@@ -548,6 +548,9 @@ class CloudStore:
     def add_examples(self, company_id: str, examples: list[dict[str, Any]]) -> int:
         return self.repos.playbook.add_examples(company_id, examples)
 
+    def upsert_seed(self, company_id: str, items: Any) -> dict[str, int]:
+        return self.repos.playbook.upsert_seed(company_id, items)
+
     def company_by_name(self, name: str) -> str | None:
         return self.repos.companies.company_by_name(name)
 
