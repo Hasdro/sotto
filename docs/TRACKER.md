@@ -306,7 +306,7 @@ Wave 4
 ### AGN IT Services round (21 Dec 2026, version 0.9.0, D-160–D-168)
 - [x] G-1 `content`: Claude Lab vertical + playbook from Mahsa's playbook (D-161), rename Zylker → "AGN IT Services" (D-162); `phase9/content` @ `da0b58e`: vertical text without prices/dates, 26 playbook entries (price, date, venue, seats, funnel), idempotent `add-verticals` (add/update, no deletes) + new `rename-company`; evidence `docs/evidence/phase9/agn-round/content/`. Source gaps: no payment link, street address or year; funnel numbers are estimates; one AED 199 vs AED 99 typo; two unfinished objection rows
 - [ ] G-2 `ui`: shared Collapsible in app + owner console (D-163), Call page "Listening to" popover and layout fixes (D-164); `phase9/ui`
-- [ ] G-3 `cards`: "Got it" card hold + `card_release` company setting (D-165), plain short card language + new holding lines (D-166); `phase9/cards`; replay p95 ≤ 1500 ms gate
+- [x] G-3 `cards`: "Got it" card hold + `card_release` company setting (D-165), plain short card language + new holding lines (D-166); `phase9/cards` @ `75f3ec7`. Replay (synthetic) 28 cards p50 717 / p95 1115 ms before and after (all released by Got it); R2 outage drill p95 1205 → 1260 ms PASS; 10 s wait run p95 1115 ms from release, `hold_wait_ms` outside R1, R4 0. pytest 1556 passed, a11y 0 serious; evidence `docs/evidence/phase9/agn-round/cards/`. Not verified: live call with real STT/LLM, Arabic wording by a native speaker
 - [ ] G-4 `release`: merge G-1–G-3, CI green, 0.9.0 DMG + Windows, deploy us3 + data steps, GitHub Release, install on the Mac; `release/0.9.0`
 
 ## Waiting on owner
