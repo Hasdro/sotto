@@ -1,5 +1,6 @@
 pnpm a11y (scripts/a11y.mjs, run on port 8832 per worker rules) over the web export of phase9/cards, 2026-12-21
-Screens with the D-165 controls: /gallery (live card with Got it), /admin/settings (card release setting)
+D-165 screen checked here: /gallery (live card with its Got it box). The admin card release setting is
+covered by jest (CardReleaseSetting.test.tsx); a web shot of it was not taken (not verified in a browser).
 ok    /admin/settings (light, en)
 ok    /gallery (light, en)
 ok    /admin/settings (dark, en)
