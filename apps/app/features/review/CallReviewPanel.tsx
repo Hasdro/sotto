@@ -13,7 +13,7 @@ import {
   Badge,
   type BadgeTone,
   Button,
-  Disclosure,
+  Collapsible,
   type Hex,
   Mascot,
   moodFor,
@@ -263,7 +263,7 @@ function Review({
         </View>
       </View>
 
-      <Disclosure
+      <Collapsible
         title={rt("rv.details")}
         summary={rt("rv.detailsSummary")}
         testID="review-details"
@@ -349,7 +349,7 @@ function Review({
             </View>
           ) : null}
         </View>
-      </Disclosure>
+      </Collapsible>
     </View>
   );
 }

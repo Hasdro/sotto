@@ -9,6 +9,7 @@ import { CallStateUpdater } from "./call_state.ts";
 import { type ContextEnvelope, formatCompanyDna, isContextSourceEnabled } from "./context.ts";
 import { EchoGate } from "./echo_gate.ts";
 import {
+  CONFIDENT,
   canBypassToPlaybook,
   matchText,
   NEAR_ENTRIES,
@@ -21,6 +22,8 @@ import type { ModelRouter, RouteResult } from "./router.ts";
 import { languageFor, StickyLanguageDetector } from "./spoken.ts";
 import {
   classify,
+  isHalfFinishedSentence,
+  isPureFiller,
   type Presentation,
   presentationForKind,
   questionHash,
@@ -29,10 +32,15 @@ import {
   VerdictParser,
 } from "./turns.ts";
 import {
+  type CardReleaseMode,
   type Clock,
   type CompanyProfile,
+  DEFAULT_CARD_RELEASE,
+  DEFAULT_CARD_RELEASE_SECONDS,
   type EngineConfig,
   type LLMRequest,
+  MAX_CARD_RELEASE_SECONDS,
+  MIN_CARD_RELEASE_SECONDS,
   newId,
   type PromptRecord,
   type TranscriptEvent,
@@ -67,7 +75,35 @@ export const SUGGEST_VERDICT_KEYS = ["skip", "say", "tip", "warning", "no_safe_a
  * while the playbook matches the current sentence alone (RED-01, D-148). */
 const LEAD_IN_GAP_MS = 4000;
 const LEAD_IN_MAX_CHARS = 300;
+/** D-165: half-finished fragments older than this are dropped rather than stitched to a new topic. */
+const FRAGMENT_MAX_GAP_MS = 15_000;
 const LANGUAGE_NAME: Record<string, string> = { en: "English", ar: "Arabic" };
+
+const KIND_PRIORITY: Record<TurnKind, number> = {
+  objection: 4,
+  signal: 3,
+  question: 2,
+  statement: 1,
+};
+
+function higherKind(a: TurnKind | null, b: TurnKind | null): TurnKind | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return KIND_PRIORITY[a] >= KIND_PRIORITY[b] ? a : b;
+}
+
+/** D-166: built-in natural holding lines used only if the bundle carries no variants or single line. */
+const DEFAULT_HOLDING_LINES: Record<string, readonly string[]> = {
+  en: ["I'm not sure. Let me check and tell you."],
+  ar: ["ما أنا متأكد. خلّني أتأكد وأرجع لك."],
+};
+
+/** D-165: hold status of the current live suggestion card. */
+export type CardHoldState = {
+  cardId: string;
+  held: boolean;
+  customerSaidMore: boolean;
+};
 
 type CardType = CardMessage["type"];
 type CardSource = CardMessage["source"];
@@ -102,6 +138,8 @@ export type CardTimingRecord = {
   paceStep?: number | undefined;
   /** The extra end-of-turn wait the agent chose; the R1 clock starts after it. */
   paceWaitMs?: number | undefined;
+  /** D-165: how long customer turns waited behind a held card before release; R1 starts at release. */
+  holdWaitMs?: number | undefined;
   /** How long the card waited behind the shown one before it reached the screen. */
   dwellMs?: number | undefined;
   /** Replaced by a newer waiting card before it was ever shown. */
@@ -129,6 +167,40 @@ type Turn = {
   lookupMs: number;
   /** The nearest playbook entries (score > 0), best first; the model sees them (T-032). */
   nearest: PlaybookHit[];
+  /** D-165: milliseconds waited behind a held card (0 when triggered immediately). */
+  holdWaitMs: number;
+  /** Optional pace notes propagated from spoken/queued turns. */
+  paceStep?: number | undefined;
+  paceWaitMs?: number | undefined;
+};
+
+type QueuedTurn = {
+  event: TranscriptEvent;
+  text: string;
+  kind: TurnKind | null;
+  t0: number;
+  paceStep?: number | undefined;
+  paceWaitMs?: number | undefined;
+};
+
+type HeldCard = {
+  cardId: string;
+  turnId: string;
+  shownAt: number;
+  customerSaidMore: boolean;
+  timeoutCtrl: AbortController | null;
+};
+
+type PendingFragment = {
+  text: string;
+  lastEndMs: number;
+  paceStep?: number | undefined;
+  paceWaitMs?: number | undefined;
+};
+
+export type TranscriptPace = {
+  paceStep?: number | undefined;
+  paceWaitMs?: number | undefined;
 };
 
 export type SessionDeps = {
@@ -183,10 +255,16 @@ export type SessionDeps = {
   localBadge?: string | undefined;
   /** D-158: the selling vertical picked for this call; a getter so a switch counts next turn. */
   vertical?: VerticalContext | (() => VerticalContext | null | undefined) | null | undefined;
+  /** D-165: notified whenever a suggestion card enters, updates, or leaves hold state. */
+  onHoldState?: ((state: CardHoldState) => void) | undefined;
+  /** D-165: current minimum card dwell from the pace bar (used by timeout release mode). */
+  minDwellMs?: (() => number) | undefined;
 };
 
 type PendingTurnHandle = {
   turnId: string;
+  /** The turn itself, so a release can still escalate its question (R2 step 4, D-165). */
+  turn: Turn;
   ctrl: AbortController;
   writer: CardWriter | null;
   holdingSent: boolean;
@@ -269,9 +347,11 @@ class CardWriter {
       done,
       timing,
     };
+    const isFirst = this.seq === 0;
     this.seq += 1;
     this.closed = done;
     this.s.deps.onCard(card);
+    if (isFirst) this.s.onCardShown(this.cardId, this.turn.turnId, this.regenerated);
     if (done) {
       this.finalText = this.chunks.join("").trim();
       const fullText = this.chunks.join("").trim();
@@ -287,6 +367,9 @@ class CardWriter {
         firstDeltaMs: Math.round(this.firstDelta ?? 0),
         totalMs: Math.round(Math.max(now - this.turn.t0, 0)),
         turnId: this.turn.turnId,
+        holdWaitMs: this.turn.holdWaitMs,
+        ...(this.turn.paceStep !== undefined ? { paceStep: this.turn.paceStep } : {}),
+        ...(this.turn.paceWaitMs !== undefined ? { paceWaitMs: this.turn.paceWaitMs } : {}),
         ...(this.regenerated ? { regenerated: true } : {}),
         provider: this.result?.provider,
         model: this.result?.model,
@@ -327,7 +410,13 @@ export class CallSession {
   private readonly callStateUpdater: CallStateUpdater;
   private readonly policyWatch: AgentPolicyWatcher;
   private readonly baseCallStateEnabled: boolean;
+  private readonly releaseMode: CardReleaseMode;
+  private readonly releaseTimeoutMs: number;
   private activePending: PendingTurnHandle | null = null;
+  private heldCard: HeldCard | null = null;
+  private queuedTurns: QueuedTurn[] = [];
+  private pendingFragment: PendingFragment | null = null;
+  private holdingIndex = 0;
   holdingAt = HOLDING_AT_MS;
   lateAnswerUntilMs = LATE_ANSWER_UNTIL_MS;
   answerHardLimitMs = ANSWER_HARD_LIMIT_MS;
@@ -341,6 +430,17 @@ export class CallSession {
     this.callId = deps.callId;
     this.clock = deps.clock;
     this.baseCallStateEnabled = deps.callStateEnabled ?? true;
+    this.releaseMode = deps.company.card_release === "timeout" ? "timeout" : DEFAULT_CARD_RELEASE;
+    const rawSec = deps.company.card_release_seconds;
+    const parsedSec =
+      typeof rawSec === "number" && Number.isFinite(rawSec)
+        ? Math.round(rawSec)
+        : DEFAULT_CARD_RELEASE_SECONDS;
+    const clampedSec = Math.min(
+      MAX_CARD_RELEASE_SECONDS,
+      Math.max(MIN_CARD_RELEASE_SECONDS, parsedSec),
+    );
+    this.releaseTimeoutMs = clampedSec * 1000;
     const timing = this.engineConfig()?.timing;
     if (deps.holdingAtMs !== undefined) this.holdingAt = deps.holdingAtMs;
     else if (timing?.holding_at_ms !== undefined) this.holdingAt = timing.holding_at_ms;
@@ -422,9 +522,167 @@ export class CallSession {
     return this.deps.router.warm("suggest");
   }
 
+  /** D-165: id of the card currently held on screen, or null when free. */
+  get heldCardId(): string | null {
+    return this.heldCard?.cardId ?? null;
+  }
+
+  /** D-165: called by CardWriter when a customer-speech suggestion card opens (`seq === 0`). */
+  onCardShown(cardId: string, turnId: string, isRegenerated = false): void {
+    if (this.heldCard !== null && (this.heldCard.turnId === turnId || isRegenerated)) {
+      this.heldCard.cardId = cardId;
+      this.heldCard.turnId = turnId;
+      this.deps.onHoldState?.({
+        cardId,
+        held: true,
+        customerSaidMore: this.heldCard.customerSaidMore,
+      });
+      return;
+    }
+    if (this.heldCard?.timeoutCtrl) {
+      this.heldCard.timeoutCtrl.abort();
+      this.aborts.delete(this.heldCard.timeoutCtrl);
+    }
+    const held: HeldCard = {
+      cardId,
+      turnId,
+      shownAt: this.clock.now(),
+      customerSaidMore: false,
+      timeoutCtrl: null,
+    };
+    this.heldCard = held;
+    this.deps.onHoldState?.({ cardId, held: true, customerSaidMore: false });
+    if (this.releaseMode === "timeout") {
+      const waitMs = Math.max(this.releaseTimeoutMs, this.deps.minDwellMs?.() ?? 0);
+      this.scheduleReleaseTimeout(held, waitMs);
+    }
+  }
+
+  private scheduleReleaseTimeout(held: HeldCard, delayMs: number): void {
+    if (held.timeoutCtrl) {
+      held.timeoutCtrl.abort();
+      this.aborts.delete(held.timeoutCtrl);
+    }
+    const ctrl = new AbortController();
+    held.timeoutCtrl = ctrl;
+    this.aborts.add(ctrl);
+    void this.clock.sleep(Math.max(0, delayMs), ctrl.signal).then(() => {
+      this.aborts.delete(ctrl);
+      if (ctrl.signal.aborted || this.heldCard !== held || held.timeoutCtrl !== ctrl) return;
+      held.timeoutCtrl = null;
+      const extra = (this.deps.minDwellMs?.() ?? 0) - (this.clock.now() - held.shownAt);
+      if (extra > 0) {
+        this.scheduleReleaseTimeout(held, extra);
+        return;
+      }
+      this.releaseHeld();
+    });
+  }
+
+  /** D-165: agent ticked "Got it" on the held card; returns true when a held card was released. */
+  gotIt(cardId?: string): boolean {
+    return this.releaseHeld(cardId);
+  }
+
+  private releaseHeld(expectedCardId?: string): boolean {
+    const held = this.heldCard;
+    if (held === null) return false;
+    if (expectedCardId !== undefined && expectedCardId !== held.cardId) return false;
+    if (held.timeoutCtrl) {
+      held.timeoutCtrl.abort();
+      this.aborts.delete(held.timeoutCtrl);
+      held.timeoutCtrl = null;
+    }
+    const releaseTime = this.clock.now();
+    const prevCardId = held.cardId;
+    const prevTurnId = held.turnId;
+    this.heldCard = null;
+    this.regenerateCtrl?.abort();
+    const pending = this.activePending;
+    if (pending && pending.turnId === prevTurnId && pending.writer === null && !pending.aborted) {
+      // The agent moved on from the holding line: a late answer would replace the next card, so
+      // it is dropped, and the question still goes to the manager (R2 step 4), exactly once.
+      pending.aborted = true;
+      pending.ctrl.abort();
+      if (pending.holdingSent) this.escalate(pending.turn);
+    }
+    this.deps.onHoldState?.({ cardId: prevCardId, held: false, customerSaidMore: false });
+    const queued = this.queuedTurns;
+    this.queuedTurns = [];
+    if (!queued.length) return true;
+    const allText = queued
+      .map((q) => q.text.trim())
+      .filter(Boolean)
+      .join(" ");
+    if (!allText) return true;
+    const first = queued[0] as QueuedTurn;
+    const last = queued.at(-1) as QueuedTurn;
+    const hasPace = queued.some((q) => q.paceStep !== undefined || q.paceWaitMs !== undefined);
+    const queuedPaceStep = [...queued].reverse().find((q) => q.paceStep !== undefined)?.paceStep;
+    const queuedPaceWaitMs = hasPace
+      ? queued.reduce((m, q) => Math.max(m, q.paceWaitMs ?? 0), 0)
+      : undefined;
+    if (isHalfFinishedSentence(allText)) {
+      this.pendingFragment = {
+        text: allText,
+        lastEndMs: last.event.end_ms,
+        ...(queuedPaceStep !== undefined ? { paceStep: queuedPaceStep } : {}),
+        ...(queuedPaceWaitMs !== undefined ? { paceWaitMs: queuedPaceWaitMs } : {}),
+      };
+      return true;
+    }
+    let kind: TurnKind | null = classify({ ...last.event, text: allText });
+    for (const q of queued) {
+      kind = higherKind(kind, q.kind);
+    }
+    if (kind === null) return true;
+    const holdWaitMs = Math.max(0, Math.round(releaseTime - first.t0));
+    const turn: Turn = {
+      turnId: newId(),
+      event: last.event,
+      promptText: allText,
+      kind,
+      t0: releaseTime,
+      sttFinalMs: 0,
+      language: this.languageFor(allText),
+      lookupMs: 0,
+      nearest: [],
+      holdWaitMs,
+      ...(queuedPaceStep !== undefined ? { paceStep: queuedPaceStep } : {}),
+      ...(queuedPaceWaitMs !== undefined ? { paceWaitMs: queuedPaceWaitMs } : {}),
+    };
+    this.startTurn(turn);
+    return true;
+  }
+
+  private startTurn(turn: Turn): string {
+    const handle: PendingTurnHandle = {
+      turnId: turn.turnId,
+      turn,
+      ctrl: new AbortController(),
+      writer: null,
+      holdingSent: false,
+      aborted: false,
+    };
+    this.activePending = handle;
+    const task = this.runTurn(turn, handle).catch((err) =>
+      console.warn("[engine] turn failed", err),
+    );
+    this.running.add(task);
+    void task.finally(() => this.running.delete(task));
+    if (
+      this.isCallStateEnabled() &&
+      this.deps.company.ai_answers_allowed &&
+      this.deps.callStatePrompt
+    ) {
+      this.callStateUpdater.scheduleUpdate(this.context(turn.event.end_ms));
+    }
+    return turn.turnId;
+  }
+
   /** Feed a transcript event; `t0` is when the speaker stopped (the R1 clock start). Returns the
    * turn id when the event starts a turn that will produce a card. */
-  onTranscript(event: TranscriptEvent, t0: number): string | null {
+  onTranscript(event: TranscriptEvent, t0: number, pace?: TranscriptPace): string | null {
     if (!event.final) return null;
     if (
       event.speaker === "customer" &&
@@ -480,15 +738,89 @@ export class CallSession {
       }
       return null; // R4: agent speech never classifies or triggers normal cards
     }
-    const kind = classify(event);
+    if (
+      this.pendingFragment !== null &&
+      event.start_ms - this.pendingFragment.lastEndMs > FRAGMENT_MAX_GAP_MS
+    ) {
+      this.pendingFragment = null;
+    }
+    if (this.heldCard !== null) {
+      const piece = event.text.trim();
+      const carried = this.pendingFragment;
+      this.pendingFragment = null;
+      const text = carried ? `${carried.text} ${piece}`.trim() : piece;
+      if (!text) return null;
+      if (!this.queuedTurns.length && isPureFiller(text) && !isHalfFinishedSentence(text)) {
+        return null;
+      }
+      const kind = classify({ ...event, text });
+      const mergedPaceStep = pace?.paceStep ?? carried?.paceStep;
+      const hasPace =
+        pace?.paceWaitMs !== undefined ||
+        carried?.paceWaitMs !== undefined ||
+        mergedPaceStep !== undefined;
+      const mergedPaceWaitMs = hasPace
+        ? Math.max(pace?.paceWaitMs ?? 0, carried?.paceWaitMs ?? 0)
+        : undefined;
+      this.queuedTurns.push({
+        event,
+        text,
+        kind,
+        t0,
+        ...(mergedPaceStep !== undefined ? { paceStep: mergedPaceStep } : {}),
+        ...(mergedPaceWaitMs !== undefined ? { paceWaitMs: mergedPaceWaitMs } : {}),
+      });
+      if (!this.heldCard.customerSaidMore) {
+        const combinedQueued = this.queuedTurns
+          .map((q) => q.text.trim())
+          .filter(Boolean)
+          .join(" ");
+        if (kind !== null || classify({ ...event, text: combinedQueued }) !== null) {
+          this.heldCard.customerSaidMore = true;
+          this.deps.onHoldState?.({
+            cardId: this.heldCard.cardId,
+            held: true,
+            customerSaidMore: true,
+          });
+        }
+      }
+      return null;
+    }
+    if (isHalfFinishedSentence(event.text)) {
+      const piece = event.text.trim();
+      const prevFrag = this.pendingFragment;
+      const mergedPaceStep = pace?.paceStep ?? prevFrag?.paceStep;
+      const hasPace =
+        pace?.paceWaitMs !== undefined ||
+        prevFrag?.paceWaitMs !== undefined ||
+        mergedPaceStep !== undefined;
+      const mergedPaceWaitMs = hasPace
+        ? Math.max(pace?.paceWaitMs ?? 0, prevFrag?.paceWaitMs ?? 0)
+        : undefined;
+      this.pendingFragment = {
+        text: prevFrag ? `${prevFrag.text} ${piece}` : piece,
+        lastEndMs: event.end_ms,
+        ...(mergedPaceStep !== undefined ? { paceStep: mergedPaceStep } : {}),
+        ...(mergedPaceWaitMs !== undefined ? { paceWaitMs: mergedPaceWaitMs } : {}),
+      };
+      return null;
+    }
+    const fragment = this.pendingFragment;
+    this.pendingFragment = null;
+    const combinedText = fragment ? `${fragment.text} ${event.text.trim()}` : event.text;
+    const kind = higherKind(
+      classify(event),
+      fragment ? classify({ ...event, text: combinedText }) : null,
+    );
     if (kind === null) return null;
-    this.regenerateCtrl?.abort(); // D-159: a new customer turn ends a Regenerate still running
+    this.regenerateCtrl?.abort(); // D-159: a new customer turn ends an unheld Regenerate still running
     const prev = this.activePending;
     if (prev && !prev.aborted && prev.writer === null && !prev.holdingSent) {
       prev.aborted = true;
       prev.ctrl.abort();
     }
     const leadIn =
+      !fragment &&
       previous !== undefined &&
       previous.speaker === "customer" &&
       event.speaker === "customer" &&
@@ -497,38 +829,34 @@ export class CallSession {
       event.start_ms - previous.end_ms <= LEAD_IN_GAP_MS
         ? previous.text.trim()
         : "";
+    const promptText = fragment
+      ? combinedText
+      : leadIn
+        ? `${leadIn} ${event.text.trim()}`
+        : event.text;
+    const turnPaceStep = pace?.paceStep ?? fragment?.paceStep;
+    const hasPace =
+      pace?.paceWaitMs !== undefined ||
+      fragment?.paceWaitMs !== undefined ||
+      turnPaceStep !== undefined;
+    const turnPaceWaitMs = hasPace
+      ? Math.max(pace?.paceWaitMs ?? 0, fragment?.paceWaitMs ?? 0)
+      : undefined;
     const turn: Turn = {
       turnId: newId(),
       event,
-      promptText: leadIn ? `${leadIn} ${event.text.trim()}` : event.text,
+      promptText,
       kind,
       t0,
       sttFinalMs: Math.max(this.clock.now() - t0, 0),
-      language: this.languageFor(event.text),
+      language: this.languageFor(promptText),
       lookupMs: 0,
       nearest: [],
+      holdWaitMs: 0,
+      ...(turnPaceStep !== undefined ? { paceStep: turnPaceStep } : {}),
+      ...(turnPaceWaitMs !== undefined ? { paceWaitMs: turnPaceWaitMs } : {}),
     };
-    const handle: PendingTurnHandle = {
-      turnId: turn.turnId,
-      ctrl: new AbortController(),
-      writer: null,
-      holdingSent: false,
-      aborted: false,
-    };
-    this.activePending = handle;
-    const task = this.runTurn(turn, handle).catch((err) =>
-      console.warn("[engine] turn failed", err),
-    );
-    this.running.add(task);
-    void task.finally(() => this.running.delete(task));
-    if (
-      this.isCallStateEnabled() &&
-      this.deps.company.ai_answers_allowed &&
-      this.deps.callStatePrompt
-    ) {
-      this.callStateUpdater.scheduleUpdate(this.context(event.end_ms));
-    }
-    return turn.turnId;
+    return this.startTurn(turn);
   }
 
   async drain(): Promise<void> {
@@ -538,6 +866,13 @@ export class CallSession {
 
   close(): void {
     this.callStateUpdater.close();
+    if (this.heldCard?.timeoutCtrl) {
+      this.heldCard.timeoutCtrl.abort();
+      this.aborts.delete(this.heldCard.timeoutCtrl);
+    }
+    this.heldCard = null;
+    this.queuedTurns = [];
+    this.pendingFragment = null;
     for (const c of this.aborts) c.abort();
   }
 
@@ -551,7 +886,14 @@ export class CallSession {
         const started = this.clock.now();
         // Contextual Bypass Gate sends only fresh, non-objection FAQs >= 0.72 straight to the
         // agent when `say` is allowed; everything else passes top NEAR_ENTRIES to suggest.
-        const top = this.deps.playbook.ranked(turn.event.text, NEAR_ENTRIES);
+        // D-148: match the current sentence alone first; only fall back to combined text when needed.
+        let top = this.deps.playbook.ranked(turn.event.text, NEAR_ENTRIES);
+        if (turn.promptText !== turn.event.text && (top[0]?.score ?? 0) < CONFIDENT) {
+          const combinedTop = this.deps.playbook.ranked(turn.promptText, NEAR_ENTRIES);
+          if ((combinedTop[0]?.score ?? 0) > (top[0]?.score ?? 0)) {
+            top = combinedTop;
+          }
+        }
         turn.lookupMs = this.clock.now() - started;
         turn.nearest = top.filter((h) => h.score > 0);
         const recentTopics = new Set(
@@ -649,7 +991,13 @@ export class CallSession {
     if (shown && !this.recentCards.some((c) => c.text === shown)) {
       this.recordRecentCard("say", shown);
     }
-    const turn: Turn = { ...known.turn, t0: this.clock.now(), sttFinalMs: 0, lookupMs: 0 };
+    const turn: Turn = {
+      ...known.turn,
+      t0: this.clock.now(),
+      sttFinalMs: 0,
+      lookupMs: 0,
+      holdWaitMs: 0,
+    };
     const ctrl = new AbortController();
     const limit = new AbortController();
     this.regenerateCtrl = ctrl;
@@ -811,9 +1159,26 @@ export class CallSession {
     }
   }
 
+  private holdingLinesFor(lang: string): readonly string[] {
+    const configured = this.deps.company.holding_lines?.[lang]
+      ?.map((s) => s.trim())
+      .filter(Boolean);
+    if (configured && configured.length > 0) return configured;
+    const single = this.deps.company.holding_line[lang]?.trim();
+    if (single) return [single];
+    const builtIn = DEFAULT_HOLDING_LINES[lang];
+    if (builtIn) return builtIn;
+    const enConfigured = this.deps.company.holding_lines?.en?.map((s) => s.trim()).filter(Boolean);
+    if (enConfigured && enConfigured.length > 0) return enConfigured;
+    const enSingle = this.deps.company.holding_line.en?.trim();
+    if (enSingle) return [enSingle];
+    return DEFAULT_HOLDING_LINES.en as readonly string[];
+  }
+
   private holding(turn: Turn): void {
-    const lines = this.deps.company.holding_line;
-    const text = lines[turn.language] ?? lines.en ?? "Let me confirm that and get back to you.";
+    const list = this.holdingLinesFor(turn.language);
+    const text = list[this.holdingIndex % list.length] as string;
+    this.holdingIndex += 1;
     new CardWriter(this, "holding", "holding", null, turn, null, "holding").delta(text, true);
   }
 

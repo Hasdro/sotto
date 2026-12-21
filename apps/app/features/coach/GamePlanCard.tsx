@@ -2,7 +2,7 @@
  * Read-only Game Plan card shown in the context rail during a live call (B2).
  */
 
-import { Disclosure, Panel, Stack, Text } from "@sotto/ui";
+import { Collapsible, Panel, Stack, Text } from "@sotto/ui";
 import type { GamePlan } from "./api";
 import { useCoachText } from "./strings";
 
@@ -26,7 +26,7 @@ export function GamePlanCard({ plan }: { plan: GamePlan | null }) {
     plan.avoid.length > 0;
   if (!hasAny) return null;
   return (
-    <Disclosure title={tc("plan.title")} testID="live-game-plan">
+    <Collapsible title={tc("plan.title")} testID="live-game-plan">
       <Panel sunken>
         <Stack gap="sm">
           {plan.goals.length > 0 ? (
@@ -81,6 +81,6 @@ export function GamePlanCard({ plan }: { plan: GamePlan | null }) {
           ) : null}
         </Stack>
       </Panel>
-    </Disclosure>
+    </Collapsible>
   );
 }

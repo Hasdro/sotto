@@ -2,12 +2,14 @@
  * Verticals (D-158): company admins and sales managers add, edit and archive the selling verticals
  * agents pick at call start. Every field shows a live character count against the server limit
  * (VERTICAL_LIMITS, shared with the server). Saving refreshes the call bundle so the picker shows
- * the change at once.
+ * the change at once. The long parts (the AI notes, the steering prompt, the archived list) fold
+ * into remembered Collapsibles with a one-line summary (D-163).
  */
 import { VERTICAL_LIMITS, type Vertical } from "@sotto/shared";
 import {
   Badge,
   Button,
+  Collapsible,
   EmptyState,
   IconButton,
   layout,
@@ -45,7 +47,6 @@ export function VerticalsAdmin() {
   const [items, setItems] = useState<Vertical[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState<"new" | string | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -140,27 +141,24 @@ export function VerticalsAdmin() {
           ),
         )}
         {archived.length > 0 ? (
-          <Button
-            variant="ghost"
-            label={
-              showArchived
-                ? tv("admin.hideArchived")
-                : tv("admin.showArchived", { n: String(archived.length) })
-            }
-            onPress={() => setShowArchived((s) => !s)}
-            testID="vertical-toggle-archived"
-          />
+          <Collapsible
+            title={tv("admin.archived")}
+            summary={tv("admin.archivedCount", { n: String(archived.length) })}
+            sectionId="verticals.archived"
+            testID="vertical-archived"
+          >
+            <Stack gap="lg">
+              {archived.map((v) => (
+                <VerticalRow
+                  key={v.id}
+                  vertical={v}
+                  busy={editing !== null}
+                  onRestore={() => void after(verticalsApi.update(v.id, { archived: false }))}
+                />
+              ))}
+            </Stack>
+          </Collapsible>
         ) : null}
-        {showArchived
-          ? archived.map((v) => (
-              <VerticalRow
-                key={v.id}
-                vertical={v}
-                busy={editing !== null}
-                onRestore={() => void after(verticalsApi.update(v.id, { archived: false }))}
-              />
-            ))
-          : null}
       </Stack>
     </Screen>
   );
@@ -297,68 +295,81 @@ export function VerticalForm({
           />
           <Counter n={form.description.length} max={L.description} />
         </View>
-        <Stack gap="sm">
-          <Text variant="label" weight="medium" tone="muted">
-            {tv("admin.metadata")}
-          </Text>
-          <Text variant="label" tone="muted">
-            {tv("admin.metadataHelp")}
-          </Text>
-          {form.metadata.map((m, i) => (
-            <View key={m.id} style={styles.line} testID={`vertical-line-${i}`}>
-              <View style={styles.key}>
-                <TextField
-                  accessibilityLabel={`${tv("admin.key")} ${i + 1}`}
-                  placeholder={tv("admin.key")}
-                  value={m.key}
-                  maxLength={L.metadataKey}
-                  onChangeText={(key) => setLine(i, { key })}
+        <Collapsible
+          title={tv("admin.metadata")}
+          summary={tv("admin.lines", { n: String(form.metadata.length) })}
+          defaultOpen
+          sectionId="verticals.form.notes"
+          testID="vertical-notes"
+        >
+          <Stack gap="sm">
+            <Text variant="label" tone="muted">
+              {tv("admin.metadataHelp")}
+            </Text>
+            {form.metadata.map((m, i) => (
+              <View key={m.id} style={styles.line} testID={`vertical-line-${i}`}>
+                <View style={styles.key}>
+                  <TextField
+                    accessibilityLabel={`${tv("admin.key")} ${i + 1}`}
+                    placeholder={tv("admin.key")}
+                    value={m.key}
+                    maxLength={L.metadataKey}
+                    onChangeText={(key) => setLine(i, { key })}
+                  />
+                </View>
+                <View style={styles.grow}>
+                  <TextField
+                    accessibilityLabel={`${tv("admin.value")} ${i + 1}`}
+                    placeholder={tv("admin.value")}
+                    value={m.value}
+                    maxLength={L.metadataValue}
+                    onChangeText={(value) => setLine(i, { value })}
+                  />
+                </View>
+                <IconButton
+                  icon="close"
+                  label={tv("admin.removeLine", { n: String(i + 1) })}
+                  onPress={() => set({ metadata: form.metadata.filter((_, j) => j !== i) })}
                 />
               </View>
-              <View style={styles.grow}>
-                <TextField
-                  accessibilityLabel={`${tv("admin.value")} ${i + 1}`}
-                  placeholder={tv("admin.value")}
-                  value={m.value}
-                  maxLength={L.metadataValue}
-                  onChangeText={(value) => setLine(i, { value })}
-                />
-              </View>
-              <IconButton
-                icon="close"
-                label={tv("admin.removeLine", { n: String(i + 1) })}
-                onPress={() => set({ metadata: form.metadata.filter((_, j) => j !== i) })}
+            ))}
+            <View style={styles.actions}>
+              <Button
+                variant="ghost"
+                label={tv("admin.addLine")}
+                disabled={form.metadata.length >= L.metadataPairs}
+                onPress={() =>
+                  set({ metadata: [...form.metadata, { id: nextLineId(), key: "", value: "" }] })
+                }
+                testID="vertical-add-line"
               />
+              <Counter n={form.metadata.length} max={L.metadataPairs} />
             </View>
-          ))}
-          <View style={styles.actions}>
-            <Button
-              variant="ghost"
-              label={tv("admin.addLine")}
-              disabled={form.metadata.length >= L.metadataPairs}
-              onPress={() =>
-                set({ metadata: [...form.metadata, { id: nextLineId(), key: "", value: "" }] })
-              }
-              testID="vertical-add-line"
+          </Stack>
+        </Collapsible>
+        <Collapsible
+          title={tv("admin.prompt")}
+          summary={tv("admin.count", { n: String(form.prompt.length), max: String(L.prompt) })}
+          defaultOpen
+          sectionId="verticals.form.prompt"
+          testID="vertical-steer"
+        >
+          <View style={styles.field}>
+            <TextField
+              accessibilityLabel={tv("admin.prompt")}
+              value={form.prompt}
+              maxLength={L.prompt}
+              multiline
+              height={180}
+              onChangeText={(prompt) => set({ prompt })}
+              testID="vertical-prompt"
             />
-            <Counter n={form.metadata.length} max={L.metadataPairs} />
+            <Text variant="label" tone="muted">
+              {tv("admin.promptHelp")}
+            </Text>
+            <Counter n={form.prompt.length} max={L.prompt} testID="vertical-prompt-count" />
           </View>
-        </Stack>
-        <View style={styles.field}>
-          <TextField
-            label={tv("admin.prompt")}
-            value={form.prompt}
-            maxLength={L.prompt}
-            multiline
-            height={180}
-            onChangeText={(prompt) => set({ prompt })}
-            testID="vertical-prompt"
-          />
-          <Text variant="label" tone="muted">
-            {tv("admin.promptHelp")}
-          </Text>
-          <Counter n={form.prompt.length} max={L.prompt} testID="vertical-prompt-count" />
-        </View>
+        </Collapsible>
         {error ? (
           <Text variant="label" tone="notice" accessibilityLiveRegion="polite">
             {error}

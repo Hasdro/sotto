@@ -73,7 +73,7 @@ export function platformStubs(NOW, DAY) {
         },
       ],
     },
-    "/api/owner/byo": { companies: [{ id: "c1", name: "Zylker Trading", byo: false }] },
+    "/api/owner/byo": { companies: [{ id: "c1", name: "AGN IT Services", byo: false }] },
     "/api/owner/prompts": {
       platform_variables: [
         "company.dna",
@@ -152,7 +152,7 @@ export function platformStubs(NOW, DAY) {
       overrides: [
         {
           company_id: "c1",
-          company: "Zylker Trading",
+          company: "AGN IT Services",
           dc: "in",
           client_id_ends: "0042",
           updated_at: NOW,

@@ -317,6 +317,9 @@ export class LocalCallBridge {
         if (this.call) void this.call.regenerate(msg.card_id);
         else this.deps.send({ type: "regenerated", card_id: msg.card_id, outcome: "unknown" });
         return;
+      case "got_it":
+        this.call?.gotIt(msg.card_id);
+        return;
     }
   }
 
@@ -418,6 +421,14 @@ export class LocalCall {
       onTiming: (t) => {
         if (t.turnKind !== "agent_policy_watch") this.timings.push(this.withPace(t));
       },
+      onHoldState: (s) =>
+        deps.send({
+          type: "card_hold",
+          card_id: s.cardId,
+          held: s.held,
+          customer_said_more: s.customerSaidMore,
+        }),
+      minDwellMs: () => minCardMs(this.paceStep, this.pace),
       crmBrief: deps.crmBrief,
       contextEnvelope: this.contextEnvelope,
       contextBrief: deps.contextBrief,
@@ -455,6 +466,12 @@ export class LocalCall {
   async regenerate(cardId: string): Promise<void> {
     const outcome = this.ended ? "unknown" : await this.session.regenerate(cardId);
     this.deps.send({ type: "regenerated", card_id: cardId, outcome });
+  }
+
+  /** D-165: agent ticked "Got it" on the held card, releasing hold & passive dwell at once. */
+  gotIt(cardId: string): void {
+    if (this.ended) return;
+    if (this.session.gotIt(cardId)) this.dwell.release();
   }
 
   private withPace(t: CardTimingRecord): CardTimingRecord {
@@ -535,12 +552,14 @@ export class LocalCall {
     }
     const at = this.at(end);
     this.deps.send({ type: "transcript", speaker, text: line, at_ms: at });
+    const pace = opts?.pace ?? { paceStep: this.paceStep, paceWaitMs: 0 };
     const turnId = this.session.onTranscript(
       { speaker, text: line, final: true, start_ms: start, end_ms: end },
       t0,
+      speaker === "customer" ? pace : undefined,
     );
     if (speaker === "customer" && turnId) {
-      this.turnPace.set(turnId, opts?.pace ?? { paceStep: this.paceStep, paceWaitMs: 0 });
+      this.turnPace.set(turnId, pace);
       trimOldest(this.turnPace);
     }
     if (speaker === "customer") this.deps.send({ type: "turn_end", at_ms: at, turn_id: turnId });

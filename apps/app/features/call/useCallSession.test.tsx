@@ -1,4 +1,6 @@
 import { act, renderHook } from "@testing-library/react-native";
+import { selectCards } from "../cards/reducer";
+import { triggerCardRelease } from "../cards/releaseChannel";
 import type { SocketFactory } from "./bridge";
 import { demoEnabled } from "./devGate";
 import { RETRY_MS, useCallSession } from "./useCallSession";
@@ -145,6 +147,84 @@ describe("useCallSession end (UX-007)", () => {
     jest.setSystemTime(31_000);
     await act(async () => say({ type: "call_ended", call_id: CALL }));
     expect(result.current.state.endedAt).toBe(23_000);
+  });
+});
+
+describe("useCallSession gotIt and releaseChannel (D-165)", () => {
+  it("sends got_it over the bridge, updates card state, and registers/cleans up releaseChannel", async () => {
+    const sent: object[] = [];
+    let sock: {
+      readyState: number;
+      onopen: null;
+      onclose: null;
+      onerror: null;
+      onmessage: ((ev: { data: unknown }) => void) | null;
+      send: (d: string | ArrayBuffer) => void;
+      close: () => void;
+    } | null = null;
+    const factory: SocketFactory = () => {
+      sock = {
+        readyState: 1,
+        onopen: null,
+        onclose: null,
+        onerror: null,
+        onmessage: null,
+        send: (d) => {
+          if (typeof d === "string") sent.push(JSON.parse(d));
+        },
+        close: () => {},
+      };
+      return sock;
+    };
+    const emit = (msg: object) => sock?.onmessage?.({ data: JSON.stringify(msg) });
+    const CALL = "0b8f3c1e-7a2d-4e6f-8c9b-1d2e3f4a5b6c";
+    const CARD = "6f1c2a52-3b7e-4d0a-9a51-0c3f8e2b7d11";
+    const { result, unmount } = await renderHook(() =>
+      useCallSession({ mock: false, locale: "en", socketFactory: factory }),
+    );
+    await act(async () => {
+      emit({ type: "hello", v: 1, company_name: "Demo", mode: "fake", scenarios: [] });
+      emit({ type: "call_started", call_id: CALL });
+      emit({
+        type: "card",
+        card: {
+          v: 1,
+          card_id: CARD,
+          call_id: CALL,
+          seq: 0,
+          type: "answer",
+          source: "playbook",
+          delta: "Offer a viewing.",
+          done: true,
+        },
+      });
+      emit({ type: "card_hold", card_id: CARD, held: true, customer_said_more: true });
+    });
+    expect(selectCards(result.current.state.cards)[0]).toMatchObject({
+      id: CARD,
+      held: true,
+      customerSaidMore: true,
+      acknowledged: false,
+    });
+
+    let triggered = false;
+    await act(async () => {
+      triggered = triggerCardRelease(CALL, CARD);
+    });
+    expect(triggered).toBe(true);
+    expect(sent).toContainEqual({ type: "got_it", card_id: CARD });
+    expect(selectCards(result.current.state.cards)[0]).toMatchObject({
+      id: CARD,
+      held: false,
+      customerSaidMore: false,
+      acknowledged: true,
+    });
+
+    await act(async () => {
+      emit({ type: "call_ended", call_id: CALL });
+    });
+    expect(triggerCardRelease(CALL, CARD)).toBe(false);
+    await unmount();
   });
 });
 

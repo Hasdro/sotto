@@ -1,6 +1,6 @@
 /** UX2-14: the call start screen has one primary action; the source is a chip with a Dropdown,
  * Test audio and practice are a quieter row, and every string comes from i18n. */
-import { themes, UIProvider } from "@sotto/ui";
+import { buttonInset, themes, UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen, within } from "@testing-library/react-native";
 import * as ReactNative from "react-native";
 import { ListenStart } from "../features/call/components/ListenStart";
@@ -49,6 +49,9 @@ describe("call start screen (UX2-14, D-154)", () => {
     expect(within(tools).getByText("Context")).toBeOnTheScreen();
     await fireEvent.press(screen.getByTestId("idle-context-open"));
     expect(onOpenContext).toHaveBeenCalledTimes(1);
+    // D-164: the ghost links pull back by their own padding, so "Practice call" starts on the
+    // card's content edge, in line with "Start call" and "Who is this call with?".
+    expect(ReactNative.StyleSheet.flatten(tools.props.style).marginStart).toBe(-buttonInset.md);
   });
 
   it("the source chip names the call app and opens a list to change it", async () => {
@@ -56,7 +59,9 @@ describe("call start screen (UX2-14, D-154)", () => {
     await wrap(<ListenStart computer callApp="com.microsoft.teams2" onStart={onStart} />);
     const chip = screen.getByTestId("start-source-trigger");
     expect(chip).toHaveTextContent(/^Listening to: /);
-    expect(chip).toHaveProp("accessibilityLabel", "Change what Sales Shield listens to");
+    // WCAG 2.5.3 (D-164): the name holds the visible text; the purpose is the hint.
+    expect(chip).toHaveProp("accessibilityLabel", "Listening to: Microsoft Teams");
+    expect(chip).toHaveProp("accessibilityHint", "Change what Sales Shield listens to");
     await fireEvent.press(chip);
     expect(screen.getByTestId("start-source-mic")).toBeOnTheScreen();
     await fireEvent.press(screen.getByTestId("start-source-mic"));

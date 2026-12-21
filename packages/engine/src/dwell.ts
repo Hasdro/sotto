@@ -73,6 +73,12 @@ export class CardDwell {
     this.schedule((shown as { at: number }).at + min - now);
   }
 
+  /** D-165: the agent dismissed the shown card ("Got it"), so dwell must not delay the next card. */
+  release(): void {
+    this.cancelTimer();
+    this.shown = null;
+  }
+
   /** Shows the waiting card now (the call is ending: nothing stays hidden). */
   flush(): void {
     this.cancelTimer();

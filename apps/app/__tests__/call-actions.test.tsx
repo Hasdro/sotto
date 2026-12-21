@@ -22,7 +22,7 @@ const MAIN = "Ask what they compare it with";
 const hello: DemoServerMessage = {
   type: "hello",
   v: 1,
-  company_name: "Zylker",
+  company_name: "AGN IT Services",
   mode: "live",
   scenarios: [],
 };

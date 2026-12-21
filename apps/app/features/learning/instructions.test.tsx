@@ -1,6 +1,6 @@
 /** T-060: the instruction editor: edit, reorder, disable, delete, add, versions, revert, review
  * switch, approve, badge. And D-038: desktop hides the model screens behind a web-panel link. */
-import { UIProvider } from "@sotto/ui";
+import { resetCollapsibleStorage, UIProvider } from "@sotto/ui";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 
@@ -109,6 +109,7 @@ const wrap = (ui: React.ReactElement) =>
 
 describe("instruction editor", () => {
   beforeEach(() => {
+    resetCollapsibleStorage(); // each test starts with every section at its default
     mockApi.mockReset();
     mockDesktop = null;
   });
@@ -215,6 +216,8 @@ describe("instruction editor", () => {
       method: "POST",
       body: {},
     });
+    // D-163: the version history is a remembered Collapsible, closed by default.
+    await fireEvent.press(await screen.findByTestId("instructions-versions-toggle"));
     await waitFor(() => expect(screen.getByTestId("revert-1")).toBeOnTheScreen());
     expect(screen.queryByTestId("revert-2")).toBeNull(); // the active version
     await fireEvent.press(screen.getByTestId("revert-1"));
@@ -263,6 +266,7 @@ describe("instruction editor", () => {
       }),
     );
     await wrap(<InstructionsRoute />);
+    await fireEvent.press(await screen.findByTestId("instructions-versions-toggle"));
     expect(await screen.findByText("Promoted")).toBeOnTheScreen();
     expect(screen.getByText("Migrated")).toBeOnTheScreen();
   });

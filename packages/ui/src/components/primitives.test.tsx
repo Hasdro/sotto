@@ -6,7 +6,7 @@ import { type Direction, UIProvider } from "../theme.tsx";
 import { layout, minTouchTarget, size, type ThemeName, themes } from "../tokens.ts";
 import { Button } from "./Button.tsx";
 import { ChecklistRow } from "./ChecklistRow.tsx";
-import { Disclosure } from "./Disclosure.tsx";
+import { Collapsible } from "./Collapsible.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { LRI, LtrRun, PDI } from "./LtrRun.tsx";
 import { Sheet } from "./Sheet.tsx";
@@ -72,12 +72,12 @@ describe("Button helper text (UX-44a)", () => {
   });
 });
 
-describe("Disclosure", () => {
+describe("Collapsible", () => {
   it("renders closed, opens on press, and reports expanded", async () => {
     await ui(
-      <Disclosure title="Details" testID="d">
+      <Collapsible title="Details" testID="d">
         <Text>Inside</Text>
-      </Disclosure>,
+      </Collapsible>,
     );
     const head = screen.getByRole("button", { name: "Details" });
     expect(head).not.toBeExpanded();
@@ -89,9 +89,9 @@ describe("Disclosure", () => {
 
   it("keyboard: Enter and Space toggle (web keydown), Escape closes", async () => {
     await ui(
-      <Disclosure title="Details" testID="d">
+      <Collapsible title="Details" testID="d">
         <Text>Inside</Text>
-      </Disclosure>,
+      </Collapsible>,
     );
     const head = screen.getByTestId("d-toggle");
     await fireEvent(head, "keyDown", key("Enter"));
@@ -105,9 +105,9 @@ describe("Disclosure", () => {
   it("controlled: follows `open` and calls onToggle", async () => {
     const onToggle = jest.fn();
     await ui(
-      <Disclosure title="Details" open onToggle={onToggle}>
+      <Collapsible title="Details" open onToggle={onToggle}>
         <Text>Inside</Text>
-      </Disclosure>,
+      </Collapsible>,
     );
     expect(screen.getByText("Inside")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Details" }));
@@ -116,9 +116,9 @@ describe("Disclosure", () => {
   });
 
   it("RTL: the chevron points the other way", async () => {
-    await ui(<Disclosure title="تفاصيل" testID="d" />, { direction: "rtl" });
+    await ui(<Collapsible title="تفاصيل" testID="d" />, { direction: "rtl" });
     const rtl = StyleSheet.flatten(screen.getByTestId("d-chevron").props.style);
-    await ui(<Disclosure title="Details" testID="e" />);
+    await ui(<Collapsible title="Details" testID="e" />);
     const ltr = StyleSheet.flatten(screen.getByTestId("e-chevron").props.style);
     expect(rtl.transform).not.toEqual(ltr.transform);
   });
@@ -302,8 +302,8 @@ describe("LtrRun", () => {
 });
 
 describe("keyboard focus ring under act", () => {
-  it("Disclosure header shows the ring on focus", async () => {
-    await ui(<Disclosure title="Details" testID="d" />);
+  it("Collapsible header shows the ring on focus", async () => {
+    await ui(<Collapsible title="Details" testID="d" />);
     await act(async () => {
       fireEvent(screen.getByTestId("d-toggle"), "focus");
     });

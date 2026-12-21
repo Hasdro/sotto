@@ -74,8 +74,8 @@ const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 10, 13, 9, 0, 0);
 const OWNER_COMPANY = {
   id: "c1",
-  name: "Zylker Trading",
-  admin_email: "admin@zylker.example",
+  name: "AGN IT Services",
+  admin_email: "admin@agnit.example",
   status: "trial",
   plan: "trial",
   days_left: 12,
@@ -112,7 +112,7 @@ const OWNER_API = {
     companies: [
       {
         id: "c1",
-        name: "Zylker Trading",
+        name: "AGN IT Services",
         entitled: { call_review: true, zoho: true, whatsapp: false },
       },
     ],
@@ -121,7 +121,7 @@ const OWNER_API = {
     items: [
       {
         at: NOW,
-        company: "Zylker Trading",
+        company: "AGN IT Services",
         actor: "owner",
         action: "owner.features.kill",
         detail: "zoho",
@@ -147,14 +147,14 @@ const OWNER_API = {
   "/api/owner/logs": {
     repo: "Hasdro/sales-shield-logs",
     configured: true,
-    companies: [{ id: "c1", name: "Zylker Trading", enabled: false }],
+    companies: [{ id: "c1", name: "AGN IT Services", enabled: false }],
     user_overrides: [],
   },
   "/api/owner/local-models": {
     companies: [
       {
         id: "c1",
-        name: "Zylker Trading",
+        name: "AGN IT Services",
         text_enabled: false,
         voice_enabled: false,
         allow_cloud_backup: true,
@@ -166,7 +166,7 @@ const OWNER_API = {
     companies: [
       {
         id: "c1",
-        name: "Zylker Trading",
+        name: "AGN IT Services",
         company_rules: [{ text: "Keep answers crisp.", enabled: true }],
         agents: [],
       },
@@ -176,7 +176,7 @@ const OWNER_API = {
     companies: [
       {
         id: "c1",
-        name: "Zylker Trading",
+        name: "AGN IT Services",
         available: false,
         enabled: false,
         stages_configured: false,

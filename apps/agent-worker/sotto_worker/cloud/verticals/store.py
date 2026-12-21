@@ -230,20 +230,20 @@ class VerticalsStore:
     # --- seed (CLI, D-158: data only, never for a company that did not ask) -----------------------
     def upsert_seed(self, company_id: str, items: Iterable[Mapping[str, Any]]) -> dict[str, int]:
         """Adds or updates the seed verticals by name for one company; never duplicates.
-        A re-run updates the text of a same-named vertical and un-archives it."""
+        Unchanged active rows are left untouched; changed or archived rows update in place."""
         cleaned = [clean_vertical(i) for i in items]
         t = now_ms()
         added = updated = 0
         with self.s._tx() as db:
             for f in cleaned:
                 have = db.execute(
-                    "SELECT id, archived FROM verticals WHERE company_id = ? AND name = ?"
+                    "SELECT id, description, metadata_json, prompt, archived"
+                    " FROM verticals WHERE company_id = ? AND name = ?"
                     " ORDER BY created_at, rowid LIMIT 1",
                     (company_id, f["name"]),
                 ).fetchone()
-                if have is None or have["archived"]:
-                    self._require_room(db, company_id)
                 if have is None:
+                    self._require_room(db, company_id)
                     db.execute(
                         "INSERT INTO verticals(id, company_id, name, description, metadata_json,"
                         " prompt, created_at, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -260,21 +260,30 @@ class VerticalsStore:
                         ),
                     )
                     added += 1
-                else:
-                    db.execute(
-                        "UPDATE verticals SET description = ?, metadata_json = ?, prompt = ?,"
-                        " archived = 0, updated_at = ?, updated_by = 'seed'"
-                        " WHERE id = ? AND company_id = ?",
-                        (
-                            f["description"],
-                            json.dumps(f["metadata"]),
-                            f["prompt"],
-                            t,
-                            have["id"],
-                            company_id,
-                        ),
-                    )
-                    updated += 1
+                    continue
+                if (
+                    int(have["archived"]) == 0
+                    and str(have["description"]) == f["description"]
+                    and json.loads(have["metadata_json"]) == f["metadata"]
+                    and str(have["prompt"]) == f["prompt"]
+                ):
+                    continue
+                if have["archived"]:
+                    self._require_room(db, company_id)
+                db.execute(
+                    "UPDATE verticals SET description = ?, metadata_json = ?, prompt = ?,"
+                    " archived = 0, updated_at = ?, updated_by = 'seed'"
+                    " WHERE id = ? AND company_id = ?",
+                    (
+                        f["description"],
+                        json.dumps(f["metadata"]),
+                        f["prompt"],
+                        t,
+                        have["id"],
+                        company_id,
+                    ),
+                )
+                updated += 1
             if added or updated:
                 self.s.audit(
                     db,

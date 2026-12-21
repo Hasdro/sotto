@@ -35,7 +35,12 @@ describe("dev-only mock stream", () => {
     expect(state.phase).toBe("live");
     expect(cards.map((c) => c.type)).toEqual(["answer", "objection", "holding", "answer"]);
     expect(cards[0]).toMatchObject({ source: "ai", done: true });
+    expect(cards[2]?.text).toBe("I'm not sure. Let me check and tell you.");
     expect(state.escalations).toHaveLength(1);
+    const heroId = cards[0]?.id as string;
+    bridge.send({ type: "got_it", card_id: heroId });
+    jest.runAllTimers();
+    expect(selectCards(state.cards)[0]?.held).toBe(false);
     bridge.send({ type: "end" });
     jest.runAllTimers();
     expect(state.phase).toBe("ended");

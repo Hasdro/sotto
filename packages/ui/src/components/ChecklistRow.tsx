@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { useTheme } from "../theme.tsx";
 import { minTouchTarget, radius, size, space } from "../tokens.ts";
-import { Disclosure } from "./Disclosure.tsx";
+import { Collapsible } from "./Collapsible.tsx";
 import { isActivationKey, keyOf, useFocusRing } from "./focus.ts";
 import { Icon } from "./Icon.tsx";
 import { Text } from "./Text.tsx";
@@ -76,9 +76,9 @@ export function ChecklistRow({
       </View>
       {editLabel && children ? (
         <View style={styles.edit}>
-          <Disclosure title={editLabel} testID={testID ? `${testID}-edit` : undefined}>
+          <Collapsible title={editLabel} testID={testID ? `${testID}-edit` : undefined}>
             {children}
-          </Disclosure>
+          </Collapsible>
         </View>
       ) : null}
     </View>

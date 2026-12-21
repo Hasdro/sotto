@@ -9,7 +9,7 @@
 import {
   BrandSymbol,
   Button,
-  Disclosure,
+  Collapsible,
   Icon,
   type IconName,
   layout,
@@ -300,7 +300,7 @@ function SettingsPage() {
         nativeID="advanced"
         style={[styles.group, { backgroundColor: color.surface, borderColor: color.border }]}
       >
-        <Disclosure title={t("settings.advanced")} testID="settings-advanced-toggle">
+        <Collapsible title={t("settings.advanced")} testID="settings-advanced-toggle">
           <View style={styles.stack}>
             <ToggleRow
               label={t("settings.sounds")}
@@ -373,7 +373,7 @@ function SettingsPage() {
               </Row>
             ) : null}
           </View>
-        </Disclosure>
+        </Collapsible>
       </View>
 
       <LocalModelsGroup />
@@ -384,6 +384,8 @@ function SettingsPage() {
           title={t("settings.health")}
           testID="settings-health"
           nativeID="health"
+          sectionId="settings.health"
+          summary={t("settings.health.body")}
         >
           <Health />
         </Group>
@@ -533,7 +535,12 @@ function LocalModelsPanel({ showText, showVoice }: { showText: boolean; showVoic
   };
 
   return (
-    <Group icon="spark" title={t("settings.localModels")} testID="settings-local-models">
+    <Group
+      icon="spark"
+      title={t("settings.localModels")}
+      testID="settings-local-models"
+      sectionId="settings.localModels"
+    >
       {showText ? renderEndpoint("text", "http://127.0.0.1:11434/v1") : null}
       {showVoice ? renderEndpoint("stt", "http://127.0.0.1:8000") : null}
       {showVoice ? renderEndpoint("tts", "http://127.0.0.1:8001") : null}
@@ -559,14 +566,36 @@ function Group({
   children,
   testID,
   nativeID,
+  sectionId,
+  summary,
 }: {
   title: string;
   icon?: IconName;
   children: ReactNode;
   testID?: string;
   nativeID?: string;
+  /** Folds the group into a remembered section (D-163), open by default. */
+  sectionId?: string;
+  /** One line shown while a folded group is closed. */
+  summary?: string;
 }) {
   const { color } = useTheme();
+  if (sectionId) {
+    return (
+      <Collapsible
+        variant="section"
+        title={title}
+        icon={icon}
+        summary={summary}
+        defaultOpen
+        sectionId={sectionId}
+        nativeID={nativeID}
+        testID={testID}
+      >
+        {children}
+      </Collapsible>
+    );
+  }
   return (
     <View
       testID={testID}

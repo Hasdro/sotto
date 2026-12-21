@@ -158,8 +158,8 @@ Floating chrome: glass on web (opaque `toastFill` on native), radius 22 (HTML: p
 ### 4.6 Sheet / dialog (`Sheet`, `.ss-sheet`)
 Bottom sheet below 768 px (top radius 24), centred dialog from 768 px (radius 24, max 560). Glass + elevated shadow on web, `surfaceRaised` on native. Scrim at 24 %. Fade/slide in 200 ms. Escape/back/scrim/close button close it; focus trapped.
 
-### 4.7 Disclosure (`Disclosure`, `.ss-disclosure`)
-Row with chevron (muted), 16 w500 label, optional muted summary, 44 px, 12 px radius; no borders between rows. Chevron points inline-end when closed (mirrors in RTL), down when open.
+### 4.7 Collapsible (`Collapsible`, `.ss-collapsible`; D-163)
+One primitive, two looks. **plain:** row with chevron (muted), 16 w500 label, optional muted one-line summary, 44 px, 12 px radius; no borders between rows. **section:** an outlined card (22 px radius, hairline) whose header (20 px icon, 18 heading, muted summary while closed) is a button inside a heading; the open body sits under a hairline. Chevron points inline-end when closed (mirrors in RTL), down when open; it turns only when motion is allowed. Header = `aria-expanded` + `aria-controls`, Enter/Space toggle, Escape closes. With a section id the open/closed state is remembered per user (`sotto.collapsible.v1:<user>:<section>`; console `sotto.owner.collapsible.v1:<owner hash>:<page>:<section>`, `owner/collapsible.js`).
 
 ### 4.8 Table (`Table`, `.ss-table`)
 Dense admin data: hairline-framed (radius 22) with hairline row rules, **no filled header and no zebra**; header 13 w500 muted, cells 14–16; hover row `surfaceSunken`; numbers right-aligned (inline-end) with tabular figures. Phone width: `stacked` label/value blocks.
@@ -243,7 +243,7 @@ Canvas page, max 1180, sticky glass top bar (`.ss-topbar.ss-glass`) with wordmar
 | Home | `app/home.tsx`, `features/home/*` | §5.1 + list | `PageHeader`, `ListRow` checklist, one primary "Start call" |
 | Live call | `app/call.tsx`, `features/call/components/*` (CallHeader, CardStack, Composer, TranscriptPane, CrmRail, ListenBar, ConfirmEnd, EndedView, ScenarioPicker, AudioCheck) | §5.2/5.3 | `SuggestionCard`, status text + `signal` dot, rail `IconButton`, composer `GlassSurface shape="composer"`, `TranscriptLine`, End call `danger`. Replay p95 after any change to card rendering |
 | Mini window | `app/mini.tsx` | §5.3 | hero card only, glass header pill |
-| Call review / follow-up | `features/review/*`, `features/actions/*`, `features/email/*`, `features/whatsapp/*` | §5.4 detail | `Panel`, `Disclosure`, `Badge`, mascot moods, one primary per action card |
+| Call review / follow-up | `features/review/*`, `features/actions/*`, `features/email/*`, `features/whatsapp/*` | §5.4 detail | `Panel`, `Collapsible`, `Badge`, mascot moods, one primary per action card |
 | History | `app/history/index.tsx`, `[id].tsx` | §5.4 | `Table` / `ListRow`, detail page |
 | Inbox (escalations) | `app/inbox.tsx`, `features/escalations/*` | §5.4 | status badges with dots, `Sheet` for the answer |
 | Playbook | `app/playbook.tsx`, `features/playbook/*` | §5.4 | search pill, `ListRow`, `Sheet` editor |

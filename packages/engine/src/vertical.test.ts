@@ -124,6 +124,7 @@ describe("{{call.vertical}} in the suggest prompt (D-158)", () => {
     const s = session(() => current, seen);
     turn(s, 1000);
     await s.drain();
+    s.gotIt();
     current = { name: "Gallabox", description: "", metadata: [], prompt: "" };
     turn(s, 9000, "Does it work with WhatsApp?");
     await s.drain();

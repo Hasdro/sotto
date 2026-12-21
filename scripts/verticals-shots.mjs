@@ -5,7 +5,7 @@
 //   EXPO_PUBLIC_SOTTO_SERVER=http://127.0.0.1:8789 pnpm --filter @sotto/app export:web
 //   (cd apps/agent-worker && SOTTO_DATA_DIR=<tmp> uv run python -m sotto_worker.cloud serve \
 //      --port 8789 --static ../app/dist)
-//   sign up a test company "Zylker", then `python -m sotto_worker.cloud add-verticals --company Zylker`
+//   sign up a test company "AGN IT Services", then `python -m sotto_worker.cloud add-verticals --company "AGN IT Services"`
 //   node scripts/verticals-shots.mjs http://127.0.0.1:8789 <admin email> <password file> [outDir]
 // Never point it at production: it signs in with a test admin of a local company.
 import { mkdirSync, readFileSync } from "node:fs";

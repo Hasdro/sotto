@@ -28,7 +28,7 @@ const CALL = "0b8f3c1e-7a2d-4e6f-8c9b-1d2e3f4a5b6c";
 const hello: DemoServerMessage = {
   type: "hello",
   v: 1,
-  company_name: "Zylker",
+  company_name: "AGN IT Services",
   mode: "live",
   scenarios: [],
 };

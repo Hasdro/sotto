@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -168,6 +169,37 @@ def default_engine_config() -> dict[str, Any]:
     }
 
 
+DEFAULT_HOLDING_LINES: dict[str, tuple[str, ...]] = {
+    "en": ("I'm not sure. Let me check and tell you.",),
+    "ar": ("ما أنا متأكد. خلّني أتأكد وأرجع لك.",),
+}
+
+
+@functools.lru_cache(maxsize=8)
+def _load_holding_lines_cached(path: Path) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    if not path.is_file():
+        return tuple(DEFAULT_HOLDING_LINES.items())
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    variants = raw.get("variants") if isinstance(raw, Mapping) else None
+    if not isinstance(variants, Mapping):
+        return tuple(DEFAULT_HOLDING_LINES.items())
+    out: dict[str, tuple[str, ...]] = {}
+    for lang, items in variants.items():
+        if isinstance(items, list):
+            cleaned = tuple(str(item).strip() for item in items if str(item).strip())
+            if cleaned:
+                out[str(lang)] = cleaned
+    for lang, fallback in DEFAULT_HOLDING_LINES.items():
+        out.setdefault(lang, fallback)
+    return tuple(out.items())
+
+
+def load_holding_lines(seed_root: Path | None = None) -> dict[str, tuple[str, ...]]:
+    """Load natural rotating holding lines from `seed/cards/holding_lines.yaml` (D-166)."""
+    root = seed_root if seed_root is not None else Path(__file__).resolve().parents[3] / "seed"
+    return dict(_load_holding_lines_cached((root / "cards" / "holding_lines.yaml").resolve()))
+
+
 @dataclass(frozen=True)
 class CompanyProfile:
     company_id: str
@@ -190,6 +222,11 @@ class CompanyProfile:
     dna_fields: dict[str, str] = field(default_factory=empty_dna)
     engine_config: dict[str, Any] = field(default_factory=default_engine_config)
     company_addendum: dict[str, str] = field(default_factory=dict)
+    # D-165: hold shown card until the agent taps "Got it" (default) or after N seconds.
+    card_release: str = "got_it"
+    card_release_seconds: int = 30
+    # D-166: rotating plain-language holding lines per language.
+    holding_lines: dict[str, tuple[str, ...]] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -200,6 +237,23 @@ class CompanyProfile:
         data["backup_disabled"] = tuple(raw.get("backup_disabled") or ())
         if "dna_fields" in data:
             data["dna_fields"] = normalize_dna(data["dna_fields"])
+        if "holding_lines" in data and isinstance(data["holding_lines"], Mapping):
+            data["holding_lines"] = {
+                str(lang): tuple(str(item).strip() for item in items if str(item).strip())
+                for lang, items in data["holding_lines"].items()
+                if isinstance(items, (list, tuple))
+            }
+        elif "holding_lines" not in data:
+            # No line, or the seed's own default (one of the variants): rotate the seed
+            # variants (D-166). A company's own holding line is kept as it is.
+            loaded = load_holding_lines()
+            hl = data.get("holding_line")
+            if (
+                not isinstance(hl, Mapping)
+                or not hl
+                or all(str(val).strip() in loaded.get(str(lang), ()) for lang, val in hl.items())
+            ):
+                data["holding_lines"] = loaded
         data["extra"] = {k: v for k, v in raw.items() if k not in known}
         return cls(**data)
 

@@ -49,10 +49,12 @@ describe("formatCardContent (C1 / Slice 6)", () => {
     };
     const view = await render(wrap(<CardStack cards={[hero]} wide={false} listening />));
     expect(screen.getByTestId("hero-card")).toHaveTextContent(/Offer the 14-day pilot first\./);
+    expect(screen.getByTestId("hero-card-got-it")).toBeOnTheScreen();
     expect(screen.queryByTestId("hero-why-toggle-c1")).toBeNull();
     expect(screen.queryByTestId("hero-why-body-c1")).toBeNull();
 
     await view.rerender(wrap(<CardStack cards={[hero]} wide={false} listening={false} />));
+    expect(screen.queryByTestId("hero-card-got-it")).toBeNull();
     expect(screen.queryByTestId("hero-why-body-c1")).toBeNull();
     await fireEvent.press(screen.getByTestId("hero-why-toggle-c1"));
     expect(screen.getByTestId("hero-why-body-c1")).toHaveTextContent(/Lowers buyer friction\./);

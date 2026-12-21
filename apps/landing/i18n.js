@@ -142,7 +142,7 @@ window.I18N = {
     "gap.k1": "Not in playbook · check before promising",
     "gap.t1": "A discount for paying yearly may be possible.",
     "gap.k2": "Holding line",
-    "gap.t2": "Good question. Let me confirm that and send it to you today.",
+    "gap.t2": "I'm not sure. Let me check and tell you.",
     "gap.mail": "Question emailed to your sales manager",
     "no.p":
       "You stay in charge of the call and of your CRM. These are rules in the product, not settings someone can forget.",
@@ -287,7 +287,7 @@ window.I18N = {
     "gap.k1": "ليست في الدليل · تحقق قبل أن تعد",
     "gap.t1": "قد يكون الخصم ممكنًا عند الدفع السنوي.",
     "gap.k2": "عبارة انتظار",
-    "gap.t2": "سؤال جيد. دعني أتأكد من ذلك وأرسله إليك اليوم.",
+    "gap.t2": "ما أنا متأكد. خلّني أتأكد وأرجع لك.",
     "gap.mail": "أُرسل السؤال إلى مدير المبيعات بالبريد",
     "no.p":
       "تبقى أنت المتحكم في المكالمة وفي نظام CRM. هذه قواعد داخل المنتج، لا إعدادات قد ينساها أحد.",

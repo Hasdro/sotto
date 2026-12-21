@@ -1,0 +1,91 @@
+pnpm replay --all on phase9/cards, 2026-12-21
+
+> sotto@ replay /Users/hasan/Documents/GitHub/sotto-wt/cards
+> cd apps/agent-worker && uv run --frozen python -m replay --all
+
+{"call_id":"25534a55-35dc-5cbe-8c96-6840fc88864d","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203322}
+{"call_id":"25534a55-35dc-5cbe-8c96-6840fc88864d","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203327}
+{"call_id":"25534a55-35dc-5cbe-8c96-6840fc88864d","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203331}
+{"call_id":"25534a55-35dc-5cbe-8c96-6840fc88864d","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203336}
+{"call_id":"25534a55-35dc-5cbe-8c96-6840fc88864d","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203340}
+{"call_id":"ce8d4a4b-2f09-5a87-a94b-7de00a1d2b59","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203366}
+{"call_id":"ce8d4a4b-2f09-5a87-a94b-7de00a1d2b59","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203370}
+{"call_id":"ce8d4a4b-2f09-5a87-a94b-7de00a1d2b59","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203375}
+{"call_id":"ce8d4a4b-2f09-5a87-a94b-7de00a1d2b59","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203377}
+{"call_id":"910b37d1-1628-5f73-be3d-489bbd4e7588","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203410}
+{"call_id":"910b37d1-1628-5f73-be3d-489bbd4e7588","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203421}
+{"call_id":"910b37d1-1628-5f73-be3d-489bbd4e7588","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203434}
+{"call_id":"910b37d1-1628-5f73-be3d-489bbd4e7588","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203440}
+{"call_id":"95f27a47-3e70-5804-8489-b4984af0e48c","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203472}
+{"call_id":"95f27a47-3e70-5804-8489-b4984af0e48c","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203479}
+{"call_id":"95f27a47-3e70-5804-8489-b4984af0e48c","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203486}
+{"call_id":"95f27a47-3e70-5804-8489-b4984af0e48c","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203492}
+{"call_id":"95f27a47-3e70-5804-8489-b4984af0e48c","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203503}
+{"call_id":"95f27a47-3e70-5804-8489-b4984af0e48c","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203509}
+{"call_id":"aef4245c-e358-5bb2-a168-53df55757a7f","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203551}
+{"call_id":"aef4245c-e358-5bb2-a168-53df55757a7f","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203565}
+{"call_id":"aef4245c-e358-5bb2-a168-53df55757a7f","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203575}
+{"call_id":"aef4245c-e358-5bb2-a168-53df55757a7f","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203578}
+{"call_id":"f8801877-940b-5732-ae51-a9e80759c057","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203616}
+{"call_id":"f8801877-940b-5732-ae51-a9e80759c057","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203624}
+{"call_id":"f8801877-940b-5732-ae51-a9e80759c057","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203629}
+{"call_id":"f8801877-940b-5732-ae51-a9e80759c057","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203638}
+{"call_id":"f8801877-940b-5732-ae51-a9e80759c057","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203646}
+{"call_id":"f8801877-940b-5732-ae51-a9e80759c057","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203653}
+{"call_id":"f8801877-940b-5732-ae51-a9e80759c057","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203661}
+{"call_id":"f8801877-940b-5732-ae51-a9e80759c057","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203669}
+{"call_id":"b914bc1e-e31c-5810-9758-6c1281234853","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203693}
+{"call_id":"b914bc1e-e31c-5810-9758-6c1281234853","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203697}
+{"call_id":"b914bc1e-e31c-5810-9758-6c1281234853","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203699}
+{"call_id":"b914bc1e-e31c-5810-9758-6c1281234853","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203702}
+{"call_id":"b914bc1e-e31c-5810-9758-6c1281234853","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203705}
+{"call_id":"233635b1-6d2a-581e-82e4-320082242a37","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203727}
+{"call_id":"89c3f82b-7e9c-43ef-a6bb-2c0c3ef5815b","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203774}
+{"call_id":"8824ca9d-fc8b-47cf-bf30-33235021f3d6","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203811}
+{"call_id":"5664ae7e-f541-489b-bfcd-2ff2a206c3bc","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203853}
+{"call_id":"901c6d26-a50e-441d-a1f8-4474b38482c9","duration_ms":null,"event":"update_failed","level":"warn","meta":{},"stage":"call_state","ts_ms":1797817203893}
+replay: no golden calls yet (P0.5); running the synthetic replay only.
+
+SYNTHETIC replay (scripted text calls, fake models with seeded latency, simulated end-of-turn + STT 350 ms). Not the golden-call R1 gate.
+
+call                             cards   p50 ms   p95 ms   max ms
+price-objection                      5      740     1150     1150
+hard-questions                       4      576     1093     1093
+arabic-first-call                    4      649      756      756
+mid-thought-continuity               3      781      973      973
+long-call-state-and-no-repeat        6      619      966      966
+arabic-mixed-tech                    5      751     1115     1115
+policy-guard-and-no-safe-answer      1      603      603      603
+ALL                                 28      717     1115     1150
+
+per stage (ms after t0)   p50      p95
+  final transcript         350      350
+  playbook lookup            0        0
+  model first token        756     1125
+  first word shown         717     1115
+cards by source: playbook 6, ai 14, backup 2, holding 6
+holding rate 21% · backup/fallback rate 43%
+backup started on 12 of 28 turns · backup won 2
+playbook cards 21% · holding 21% · mean top-1 score 0.40 · turns below 0.72: 21 of 28 (75%)
+SKIP accuracy: 100.0% (12/12) · skip escalations: 0 · Duplicate suppressions: 1 (0 duplicates)
+Prefix cache (turns 2..N): 59.9% (9,304/15,538 tok)
+CallState updates: 37 · Policy watch WARNINGs: verified 1, fail-safe 1
+Estimated token cost: $0.008343/call
+
+R1 p95 ≤ 1500 ms: PASS (synthetic — not the R1 gate)
+  The R1 gate needs real recorded calls (test-calls/, P2.8); this run does not count.
+R4 agent-triggered cards: 0 (PASS)
+Expectations: PASS
+Escalations: 6
+Pace step 3: pace_wait_ms 0 (outside R1, D-159) · end-of-turn + STT inside R1 350 ms · dwell 0 ms: no card waited
+Card hold (got_it, delay 0 ms): 28 card(s) released by Got it, 0 turns queued
+Quality judge (stub): 16 cards · length+banned pass 100.0% (min 95%) · coherence 4.69/5 (min 4.0) · PASS
+
+R2 drill, all providers down: 24 cards, p95 1260 ms, holding 18: PASS
+
+D-096 local stub drill: fast local: sources=['ai'] first_delta=270ms; slow opt-in: sources=['holding', 'ai'] badges=['local model – slower']; mid-call backup: sources=['backup']; mid-call holding: sources=['holding'] esc=1: PASS
+
+D-165 10s hold-wait drill: 2 cards, hold_wait_ms 7000 ms, p95 from release 596 ms, queued combined=True: PASS
+
+D-165 agent waits 10 s before each Got it: 24 cards, p50 528 / p95 1115 ms from release, R4 agent-triggered 0; Card hold (got_it, delay 10000 ms): 19 card(s) released by Got it, 15 queued turn(s) waited (hold_wait_ms p50 6841 / p95 10256 ms, outside R1): PASS
+exit 0

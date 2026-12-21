@@ -89,7 +89,7 @@ describe("in-call screen", () => {
 
   it("a real account starts by listening, never with scripts or typed lines (D-024)", async () => {
     jest.replaceProperty(RN.Platform, "OS", "web"); // web and desktop hear calls today
-    const real: DemoServerMessage = { ...hello, company_name: "Zylker", scenarios: [] };
+    const real: DemoServerMessage = { ...hello, company_name: "AGN IT Services", scenarios: [] };
     const s = session(stateFrom([real]));
     await render(<CallView session={s} mock={false} />);
     expect(screen.queryByTestId("scenario-picker")).toBeNull();
@@ -103,7 +103,7 @@ describe("in-call screen", () => {
     "on %s, says plainly that live calls come with phone calling (T-036)",
     async (os) => {
       jest.replaceProperty(RN.Platform, "OS", os);
-      const real: DemoServerMessage = { ...hello, company_name: "Zylker", scenarios: [] };
+      const real: DemoServerMessage = { ...hello, company_name: "AGN IT Services", scenarios: [] };
       const s = session(stateFrom([real]));
       await render(<CallView session={s} mock={false} />);
       expect(screen.getByTestId("phone-calls-later")).toBeOnTheScreen();
@@ -115,7 +115,7 @@ describe("in-call screen", () => {
   it("a real call shows what Sotto hears and a pause button, with no typing", async () => {
     const real: DemoServerMessage = {
       ...hello,
-      company_name: "Zylker",
+      company_name: "AGN IT Services",
       scenarios: [],
       stt_vendor: "assemblyai",
     };
@@ -220,7 +220,7 @@ describe("in-call screen", () => {
   });
 
   it("header: a real call shows no mode label; the mode is in the live dot's tooltip (UX-06a)", async () => {
-    const real: DemoServerMessage = { ...hello, company_name: "Zylker", scenarios: [] };
+    const real: DemoServerMessage = { ...hello, company_name: "AGN IT Services", scenarios: [] };
     await render(
       <CallView
         session={session(stateFrom([real, { type: "call_started", call_id: CALL }]))}
@@ -250,11 +250,11 @@ describe("in-call screen", () => {
   });
 
   it("header: the title names the call, with the company quiet beside the status (UI-005)", async () => {
-    const real: DemoServerMessage = { ...hello, company_name: "Zylker", scenarios: [] };
+    const real: DemoServerMessage = { ...hello, company_name: "AGN IT Services", scenarios: [] };
     const st = stateFrom([real, { type: "call_started", call_id: CALL }]);
     await render(<CallView session={session(st)} mock={false} />);
     expect(screen.getByTestId("call-title")).toHaveTextContent(/^Call$/);
-    expect(screen.getByTestId("call-company")).toHaveTextContent("Zylker");
+    expect(screen.getByTestId("call-company")).toHaveTextContent("AGN IT Services");
     await act(async () => attachBrief((await mockLookup.meetingBrief("m")).brief));
     expect(screen.getByTestId("call-title")).toHaveTextContent("Acme renewal call");
     await act(async () =>
@@ -265,7 +265,7 @@ describe("in-call screen", () => {
   });
 
   it("after a Home pick, an ended call's header never names the next meeting (review)", async () => {
-    const real: DemoServerMessage = { ...hello, company_name: "Zylker", scenarios: [] };
+    const real: DemoServerMessage = { ...hello, company_name: "AGN IT Services", scenarios: [] };
     const started = stateFrom([real, { type: "call_started", call_id: CALL }]);
     const view = await render(<CallView session={session(started)} mock={false} />);
     await act(async () =>
@@ -504,7 +504,7 @@ describe("in-call screen", () => {
   });
 
   describe("context rail (UX-01, T-075)", () => {
-    const real: DemoServerMessage = { ...hello, company_name: "Zylker", scenarios: [] };
+    const real: DemoServerMessage = { ...hello, company_name: "AGN IT Services", scenarios: [] };
     const inputs = () =>
       (screen.root?.queryAll((n) => n.type === "TextInput") ?? []) as {
         props: { testID?: string };

@@ -11,7 +11,7 @@ import {
   Badge,
   Button,
   ChecklistRow,
-  Disclosure,
+  Collapsible,
   EmptyState,
   GlassSurface,
   IconButton,
@@ -242,11 +242,11 @@ function Variant({ scheme, locale }: { scheme: ThemeName; locale: Locale }) {
             />
             <Button label={ct("ui.sample.save")} disabled helper={ct("ui.sample.helper")} />
           </Stack>
-          <Disclosure testID={id("disclosure")} title={t("call.rail.title")}>
+          <Collapsible testID={id("disclosure")} title={t("call.rail.title")}>
             <Text variant="body" tone="muted">
               {t("call.listeningBody")}
             </Text>
-          </Disclosure>
+          </Collapsible>
           <ChecklistRow
             testID={id("checklist")}
             checked={done}

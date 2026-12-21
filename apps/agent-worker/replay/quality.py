@@ -1,9 +1,10 @@
-"""Card quality judge pass for replay (C7, CONSTRAINTS.md).
+"""Card quality judge pass for replay (C7, CONSTRAINTS.md, D-166).
 
 Evaluates every AI-generated card on:
 - word_count <= 18 (excluding optional WHY: line)
-- banned_hit == False (EN + AR banned openers)
+- banned_hit == False (EN + AR seed banned phrases and banned jargon words)
 - formal == False (stub heuristic offline; LLM judge in live mode)
+- readability_ok (short sentences and plain everyday words via `replay.readability`)
 - coherence (1-5) against earlier conversation turns
 
 Thresholds (CONSTRAINTS.md):
@@ -17,11 +18,8 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
-from sotto_worker.pipeline.verdict import (
-    DEFAULT_BANNED_OPENERS,
-    MAX_CARD_WORDS,
-    split_why,
-)
+from replay.readability import check_reading_level, find_banned_hits
+from sotto_worker.pipeline.verdict import MAX_CARD_WORDS, split_why
 
 QUALITY_PASS_RATE_MIN = 0.95
 QUALITY_COHERENCE_MIN = 4.0
@@ -47,6 +45,7 @@ class CardQualityScore:
     formal: bool
     coherence: float
     reason: str = ""
+    readability_ok: bool = True
 
     @property
     def passed_hard_checks(self) -> bool:
@@ -67,6 +66,12 @@ class QualityReport:
         if not self.scores:
             return 1.0
         return sum(1 for s in self.scores if s.passed_hard_checks) / len(self.scores)
+
+    @property
+    def readability_pass_rate(self) -> float:
+        if not self.scores:
+            return 1.0
+        return sum(1 for s in self.scores if s.readability_ok) / len(self.scores)
 
     @property
     def mean_coherence(self) -> float:
@@ -119,22 +124,30 @@ def judge_card_stub(
     card_text: str,
     turn_text: str,
     history: Sequence[str] = (),
-    banned: Iterable[str] = DEFAULT_BANNED_OPENERS,
+    banned: Iterable[str] | None = None,
 ) -> CardQualityScore:
-    """Evaluate one card offline using deterministic hard checks + stub coherence/formality."""
+    """Evaluate one card offline using seed banned-language + readability + stub coherence."""
     main, _why = split_why(card_text)
     wc = len([w for w in main.split() if w])
     length_ok = wc <= MAX_CARD_WORDS
-    banned_hit = _contains_banned(main, banned)
+    if banned is None:
+        banned_hits = find_banned_hits(main)
+        banned_hit = bool(banned_hits)
+    else:
+        banned_hits = []
+        banned_hit = _contains_banned(main, banned)
     formal = any(m in main.casefold() for m in _FORMAL_MARKERS)
+    readability = check_reading_level(main, max_words=MAX_CARD_WORDS)
     coherence = _stub_coherence(main, history, turn_text)
     reasons: list[str] = []
     if not length_ok:
         reasons.append(f"{wc} words > {MAX_CARD_WORDS}")
     if banned_hit:
-        reasons.append("banned phrase")
+        reasons.append(f"banned: {', '.join(banned_hits)}" if banned_hits else "banned phrase")
     if formal:
         reasons.append("formal phrasing")
+    if not readability.passed:
+        reasons.extend(readability.issues)
     return CardQualityScore(
         card_id=card_id,
         word_count=wc,
@@ -143,6 +156,7 @@ def judge_card_stub(
         formal=formal,
         coherence=coherence,
         reason=", ".join(reasons) or "ok",
+        readability_ok=readability.passed,
     )
 
 

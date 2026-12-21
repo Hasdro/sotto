@@ -66,7 +66,7 @@ def test_signup_webhook_refused_counter_and_test_signup(
 def test_stage_key_source_and_test_stage_endpoint(
     tested_owner: TestClient, sign_up: SignUp
 ) -> None:
-    s = sign_up("Zylker", "admin@z.test")
+    s = sign_up("AGN IT Services", "admin@agnitservices.test")
     cid = s["company"]["id"]
 
     # Initially no keys saved: live stages report key_source == "missing".

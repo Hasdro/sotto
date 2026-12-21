@@ -5,7 +5,7 @@
 import type { SttRoute, SttStream, TokenSource } from "./adapters/stt.ts";
 import { openStt, type SocketFactory } from "./adapters/stt.ts";
 import { DEFAULT_PACE_STEP, pacedThresholds, paceFromEngineConfig, paceWaitMs } from "./pace.ts";
-import { stripArTashkeel } from "./playbook.ts";
+import { isHalfFinishedSentence } from "./turns.ts";
 import type {
   Clock,
   CompanyProfile,
@@ -33,30 +33,7 @@ const MAX_UNSENT_FRAMES = 500; // 10 s
 
 /** Matches single sentence-ending period (not ellipsis .. / ...) or ? / ! / ؟. */
 export const SENTENCE_END = /(?:^|[^.])\.\s*$|[?!؟]\s*$/;
-export const TRAILING_OPEN_PUNCT = /(?:\.\.\.|[,،—–:;\-…])\s*$/;
-
-const CONTINUATION_WORDS = new Set(
-  (
-    "and but or so because the a an to of for with my our your their is are was if that which " +
-    "about in on at from than like um uh"
-  ).split(" "),
-);
-const AR_CONTINUATION_WORDS = new Set([
-  "يعني",
-  "بس",
-  "عشان",
-  "عشن",
-  "و",
-  "أو",
-  "او",
-  "لأن",
-  "لان",
-  "لو",
-  "حتى",
-  "إذا",
-  "اذا",
-  "علاوة",
-]);
+export const TRAILING_OPEN_PUNCT = /(?:\.{2,}|[,،؛—–:;\-…])\s*$/;
 
 const URL_RE = /https?:\/\/\S+/gi;
 const TECH_LOANWORDS = new Set([
@@ -129,17 +106,7 @@ export function rms(frame: Int16Array): number {
 
 /** True when the utterance ends mid-clause (open punctuation, ellipsis, or EN/AR connector). */
 export function midThought(text: string): boolean {
-  const stripped = text.trim();
-  if (!stripped) return false;
-  if (TRAILING_OPEN_PUNCT.test(stripped)) return true;
-  if (/[?!؟]\s*$/.test(stripped)) return false;
-  const words = stripped.toLowerCase().match(/[a-z']+|[\u0600-\u06ff]+/g) ?? [];
-  const rawLast = words.at(-1);
-  if (!rawLast) return false;
-  const last = stripArTashkeel(rawLast);
-  if (CONTINUATION_WORDS.has(last) || AR_CONTINUATION_WORDS.has(last)) return true;
-  if (SENTENCE_END.test(stripped)) return false;
-  return false;
+  return isHalfFinishedSentence(text);
 }
 
 /** Joins finals; a piece cut after a dangling word loses its "." and the next piece goes on. */
@@ -148,7 +115,7 @@ function joinFinals(texts: string[]): string {
   for (const raw of texts) {
     const text = raw.trim();
     if (!text) continue;
-    if (out && midThought(out) && /\.\s*$/.test(out)) {
+    if (out && midThought(out) && /(?:^|[^.])\.\s*$/.test(out)) {
       out = `${out.replace(/\.\s*$/, "")} ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
     } else {
       out = out ? `${out} ${text}` : text;

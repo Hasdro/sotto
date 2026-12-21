@@ -1,0 +1,570 @@
+# Company playbook entries for AGN IT Services — Claude Lab.
+# Distilled from internal Claude Lab sales playbooks into plain everyday English.
+# All live prices, dates, venue details, seat caps, funnel targets and unconfirmed flags live here.
+- question: What is Claude Lab?
+  answer: >-
+    It is a two-hour hands-on workshop where business owners build a working Claude AI assistant on
+    their laptop for one weekly task.
+  details: >-
+    Event name: Claude Lab For Business Owners: Your First AI Assistant in 2 Hours, led live by
+    Saeeda at AGN IT Services. Format: 2 hours in person; owners bring their laptop and one real
+    weekly task, build a working Claude assistant beside Saeeda, and leave with it working (not
+    notes). Keep the spoken explanation under 20 seconds and always end by asking which task they
+    want to build first. Language rules: say "hands-on session for business owners", use their
+    exact task, and stress "you leave with it working". Never call it "a training", never say
+    "some of your tasks", and never offer to send a booklet to confirm later. Gaps to confirm
+    with Saeeda: Claude account requirements (free vs paid), Wi-Fi/prep needs, and the Agenda PDF.
+  follow_up: Which weekly task eats most of your time that you want to build first?
+  tags:
+    - claude lab
+    - workshop
+    - overview
+    - hands-on
+    - ai assistant
+    - business owners
+  kind: product
+
+- question: How much does Claude Lab cost?
+  answer: >-
+    A seat is AED 99, capped at 15 business owners so everyone gets hands-on help in the room.
+  details: >-
+    Main playbook price: AED 99 per paid seat; room cap is 15 seats; never discount. Exact Ask:
+    "It's AED 99. 15 seats, Tuesday 24 November, 10 to 12 at DIFC AI Campus. Shall I send you the
+    link now?" Send the payment link on WhatsApp before hanging up. Conflicts and [CONFIRM] flags
+    to check with Saeeda before quoting special cases: (1) one objection row in the main playbook
+    says AED 199 instead of AED 99; (2) Bring-a-Friend script flags friend price as [CONFIRM: AED
+    199 or a bring-a-friend price?]; (3) Existing-Prospect script flags price as [CONFIRM: AED
+    199 or complimentary?]; (4) payment link URL, VAT treatment, and refund/reschedule policy are
+    missing from the source document.
+  follow_up: Shall I send you the payment link on WhatsApp now to hold your seat?
+  tags:
+    - claude lab
+    - price
+    - cost
+    - aed 99
+    - seats
+    - payment
+  kind: faq
+
+- question: When and where is Claude Lab?
+  answer: >-
+    It runs Tuesday 24 November from 10:00 to 12:00 at DIFC AI Campus. Just bring your laptop and
+    one task.
+  details: >-
+    Date and time: Tuesday 24 November 2026, 10:00-12:00 (2 hours). Venue: DIFC AI Campus, Dubai
+    (in person only; 15 paid seats max). Attendee prep: bring your own laptop and one real weekly
+    task you want off your plate. Post-payment reminders: 24 hours before (Monday 23 November)
+    and 2 hours before (Tuesday 24 November at 8:00). Unconfirmed logistics to get from Saeeda
+    before sending confirmations: exact building/room address, parking instructions, WhatsApp
+    location pin, and re-confirming start time/venue marked [ADD]/[CONFIRM] in the 19 Nov
+    Bring-a-Friend and Existing-Prospect scripts.
+  follow_up: Does Tuesday morning 10:00 to 12:00 work for you?
+  tags:
+    - claude lab
+    - date
+    - time
+    - venue
+    - difc
+    - location
+    - laptop
+  kind: faq
+
+- question: Who is Claude Lab for?
+  answer: >-
+    It is for business owners and MDs only. For managers or staff, Saeeda runs separate team
+    sessions.
+  details: >-
+    Qualification rule: check owner or MD status in the first 30 seconds of the call before
+    running CLOSER. Why owners only: the session tackles workflow decisions only business owners
+    make, in a small 15-seat room. If the caller is not an owner or MD, say this cohort is
+    owners only, offer to note them for a team session, and log a corporate training lead in Zoho
+    CRM. Gap: team session pricing, format, and dates are not in the source document — never
+    guess; ask Saeeda if asked.
+  follow_up: Are you the owner or managing director, or would a separate team session fit better?
+  tags:
+    - claude lab
+    - audience
+    - owners
+    - managing director
+    - qualify
+    - team sessions
+  kind: faq
+
+- question: What happens after the Lab? Can we get deeper help or a roadmap?
+  answer: Saeeda covers that at the end of the Lab — come and see it.
+  details: >-
+    STRICT MUST-NOT-SELL RULE: Never pitch or sell the AED 1,499 follow-on roadmap on the call.
+    Saeeda handles that in person at the end of the Lab. Always use the exact redirect above when
+    asked about deeper AI help or next steps. Capture each buyer's exact task and call notes in
+    Zoho after payment so Saeeda can personalise the session and open relevant AED 1,499 roadmap
+    conversations later. For existing open deals only, Saeeda decides case by case whether to
+    offer an optional 20-minute post-Lab sit-down on their open project.
+  follow_up: Would you like to join Tuesday so you build your first assistant and see it live?
+  tags:
+    - claude lab
+    - roadmap
+    - after
+    - deeper help
+    - follow-on
+    - policy
+  kind: faq
+
+- question: What are the Claude Lab seat goal and funnel numbers?
+  answer: >-
+    Fill 15 paid seats by Friday 20 November. Aim for 17 personal WhatsApp messages, 4 calls, and
+    2 to 3 seats daily.
+  details: >-
+    Goal: 15 paid seats (real room limit) by Fri 20 Nov 2026 (working Sun 15 to Fri 20 Nov).
+    Assumed funnel (update with real rates after day 2; increase daily messages immediately if
+    replies lag): 100 personal WhatsApp messages -> 40 replies (40%) -> 25 ten-minute calls (60%
+    of replies) -> 15 paid seats (60% of calls). Daily schedule: 9:30-10:30 send 17 personal WA
+    openers; 10:30-11:00 follow up all yesterday's no-replies; 11:00-13:00 run 4 ten-minute
+    calls; 15:00-15:30 send payment links and confirmations for every yes; 17:30 update tracker
+    and Zoho and send Saeeda 1 daily summary (messages, replies, calls, seats paid, lowest CLOSER
+    step scored 1-10). Practice plan: Sat 14 Nov read script aloud 3x; Sun 15 Nov morning 5
+    role-plays with Saeeda (target two calls in a row scoring 7+ on every step), afternoon first
+    5 real calls; nightly 10-min recording review with Saeeda to fix one step next day. Flags:
+    live remaining seats is [ADD REAL NUMBER] (never fake scarcity); Existing-Prospect script
+    runs calls through Mon 23 Nov, extending past the Fri 20 Nov deadline.
+  follow_up: Check today's real remaining seat count with Saeeda before quoting availability.
+  tags:
+    - claude lab
+    - goal
+    - funnel
+    - targets
+    - daily routine
+    - seats
+    - tracker
+  kind: product
+
+- question: How should I run the 10-minute Claude Lab call and make the Ask?
+  answer: >-
+    Qualify owner first, let them talk most through CLOSER, state AED 99 and Tuesday details,
+    then wait five quiet seconds.
+  details: >-
+    Talk ratio: owner talks 70%, agent under 30%. Write down their exact words. Six CLOSER steps
+    (10 min total): Opening (30s) confirm 10 min and owner/MD role; C — Clarify (2m) why they
+    replied, why AI now, and what weekly task eats their time; L — Label (1m) reflect hours lost
+    on their task and get "yes, exactly"; O — Overview past pain (2m) ask about ChatGPT/Claude
+    tries ("so you have the tool, it just never worked for your business"); S — Sell the vacation
+    (1m) picture walking out of DIFC at 12:00 on Tue 24 Nov with their assistant doing their task
+    on their laptop beside Saeeda, then pause; Ask (30s) "It's AED 99. 15 seats, Tuesday 24
+    November, 10 to 12 at DIFC AI Campus. Shall I send you the link now?" then count silently to
+    five; E — Explain concerns (max 1 exchange; 3 objections = move on politely); R — Reinforce
+    (1m) send payment link on WhatsApp while still on the call and remind them to bring laptop
+    and that task. Avoid 3 mistakes: explaining Claude for 5 minutes, offering details before
+    asking, or ending without a link sent or fixed callback booked. If no: ask "Is it the timing
+    or the topic?" and log in Zoho (timing -> put first for next Lab).
+  follow_up: Shall I send you the payment link on WhatsApp now while we are on the line?
+  tags:
+    - claude lab
+    - closer
+    - call script
+    - ask
+    - closing
+    - qualification
+  kind: product
+
+- question: What is the Claude Lab contact order and WhatsApp outreach sequence?
+  answer: >-
+    Message warmest contacts first on personal WhatsApp, never cold-call or broadcast. Send at
+    most three short notes, then stop.
+  details: >-
+    Contact order (warmest first): (1) BNI chapter members (from Saeeda's list), (2) PBC members,
+    (3) past enquiries and open deals in Zoho CRM, (4) Gulf News AI readiness quiz leads, (5)
+    owners Saeeda picks from her WhatsApp contacts. Sequence: personal WA opener -> reply ->
+    agree call time on WA -> 10-min CLOSER call -> payment link on WA before hanging up ->
+    after-they-pay checklist. Warm BNI exception: members who know you well may get a direct
+    call, but still send a quick WA first asking for 5 minutes about Saeeda's 24 Nov Lab.
+    Template 1 (Opener): Mahsa from AGN introducing Saeeda's small hands-on Claude Lab for owners
+    on Tue 24 Nov at DIFC (2 hours, build an AI assistant on your laptop for a weekly task, 15
+    seats), plus one specific personal reason (their business, a BNI talk, or a problem they
+    mentioned), asking for a 10-min call today or tomorrow. Template 2 (24h no-reply): ask if AI
+    is on their list this quarter or not a priority right now; either answer is fine. Template 3
+    (48h final note): last note, 24 Nov seats are filling, reply "seat" for details; only quote
+    "[X] seats left" if verified true that day; stop after 3 messages.
+  follow_up: Would a quick 10-minute call today or tomorrow work to see if it fits?
+  tags:
+    - claude lab
+    - whatsapp
+    - outreach
+    - messages
+    - contact order
+    - follow-up
+  kind: product
+
+- question: What do we do right after someone pays for Claude Lab?
+  answer: >-
+    Within one hour, confirm their seat, ask their first task, log details in Zoho, and add them
+    to Saeeda's sheet.
+  details: >-
+    Complete all 5 items within 1 hour of payment: (1) Send WhatsApp confirmation with Tue 24
+    Nov, 10:00-12:00, DIFC AI Campus address, parking note, and "bring your laptop" (flag: exact
+    room/building address, parking instructions, and map pin are not in the source doc — confirm
+    with Saeeda first); (2) Ask: "What's the one task you want AI to take off your plate first?";
+    (3) Log in Zoho CRM: Source (BNI / PBC / Zoho / Quiz / Saeeda contact), Stage = Lab Paid,
+    their task in their exact words, and business notes from the call; (4) Add attendee to
+    Saeeda's room sheet (flag: sheet link missing); (5) Schedule reminders 24 hours before (Mon
+    23 Nov) and 2 hours before (Tue 24 Nov at 8:00). Exact notes matter because Saeeda uses them
+    to personalise the room and open AED 1,499 roadmap conversations afterward.
+  follow_up: What is the one task you want AI to take off your plate first?
+  tags:
+    - claude lab
+    - onboarding
+    - after payment
+    - checklist
+    - zoho
+    - reminders
+  kind: product
+
+- question: How do we run the Claude Lab Bring-a-Friend call with new buyers?
+  answer: >-
+    Call buyers 12 to 48 hours after paying to thank them, confirm their task, and invite one
+    busy owner friend.
+  details: >-
+    3-minute call 12-48h after payment while excitement is high. Priority rule: if the buyer has
+    doubts about their own booking, stop asking for a friend, ask what is on their mind, reassure
+    them around their task, and alert Saeeda the same day. Flow: (1) thank and confirm Tue 24 Nov
+    at DIFC (30s); (2) ask their first task for Claude and log in Zoho (30s); (3) bridge that
+    owners enjoy coming with a friend (10s); (4) if hesitant, describe a busy owner with 5+ staff
+    (BNI, supplier, or partner) and pause 5 seconds (20s); (5) get friend's business and ask if
+    buyer will forward a WA message or let Mahsa call using their name (30s); (6) thank and send
+    WA text + location pin (15s). Hesitations: "let me think" -> ask busiest owner they know,
+    follow up tomorrow with real seat count only; "don't know anyone" -> BNI/client/supplier;
+    "don't share number" -> forwardable WA text; "not into tech" -> no tech skills needed, built
+    in room; "busy Tuesday" -> note for next Lab only if real date exists; gives 1 name -> ask
+    once if anyone else, then stop. WA texts: buyer-to-friend forward note (needs [time] and
+    [Mahsa's number]), Mahsa intro to friend (with buyer permission), thank-you once friend
+    books. Log in Zoho: buyer task, friend name/business/contact, permission to use buyer's name,
+    next step. Unconfirmed flags: [ADD] start time, [CONFIRM] venue + pin, [CONFIRM] friend price
+    (AED 99 vs AED 199 vs special rate), [ADD REAL NUMBER] seats, [ADD] Mahsa's phone, [ADD] next
+    Lab date.
+  follow_up: Would you prefer to forward a short WhatsApp note, or should I call mentioning your name?
+  tags:
+    - claude lab
+    - bring a friend
+    - referral
+    - new buyers
+    - whatsapp
+    - script
+  kind: product
+
+- question: How do we invite existing Zoho prospects and open deals to Claude Lab?
+  answer: >-
+    Prep their Zoho card, run a short CLOSER call tied to one painful task, and book a seat or
+    callback.
+  details: >-
+    3-5 minute selling call (not a reminder) to existing prospects/open deals (e.g. Sharon) for
+    Tue 24 Nov. Goal: booked seat + one task + deal next step. Never end with "let me know" —
+    lock a seat or fixed callback time (e.g., tomorrow at 11 for a yes or no). 2-minute CRM prep:
+    business/team size, last discussion/proposal stage, main discovery pain, guess why deal
+    stalled, one task Claude can take off them (quote drafts, follow-ups, weekly report). 4-min
+    CLOSER call: brief 15s opener referencing Saeeda's prior chat -> Clarify one task they do
+    personally (45s) -> Label lost hours and get "yes, exactly" (15s) -> Overview past tries
+    (30s) -> Sell working assistant leaving the room with them (45s) -> Explain real worry under
+    polite cover via "If [obstacle] wasn't an issue, would you come?" (60s) -> Reinforce Tuesday
+    seat, first task, WA pin, Monday reminder (30s). Optional deal bridge (only when Saeeda
+    approves): 20-min sit-down with Saeeda on their open project after the Lab. WA notes:
+    immediate confirmation (Tue 24 Nov, time, venue + pin, first task, bring laptop) and Monday
+    reminder ("Reply 1 to confirm"). Log in Zoho: booked (yes/no/callback), task, real objection,
+    deal next step. Unconfirmed flags: [ADD] start time, [CONFIRM] venue/pin, [CONFIRM] price
+    (AED 99 vs AED 199 vs complimentary), [ADD REAL NUMBER] seats, [ADD REAL CASE] past attendee
+    result, [CONFIRM] partner second seat, [ADD] Agenda PDF, and 23 Nov target vs 20 Nov deadline.
+  follow_up: Can I put you down for Tuesday to build that assistant, or call you tomorrow at 11?
+  tags:
+    - claude lab
+    - existing prospects
+    - open deals
+    - zoho
+    - invite script
+    - closer
+  kind: product
+
+- question: What if a prospect asks something not in the Claude Lab playbook?
+  answer: Let me check with Saeeda and get back to you today.
+  details: >-
+    Never guess or invent unconfirmed details: friend or existing-prospect pricing, AED 99 vs AED
+    199 conflicts, exact room address, parking note, location pin, payment link, live seat count,
+    VAT, refund rules, Claude subscription requirements, second-seat policy, past attendee proof,
+    or future Lab dates. Promise a specific time today, verify with Saeeda, and reply on time.
+  follow_up: What time today works best for me to message you the exact answer?
+  tags:
+    - claude lab
+    - fallback
+    - unknown
+    - verify
+    - saeeda
+    - policy
+  kind: faq
+
+- question: Why pay for Claude Lab when I can just watch YouTube?
+  answer: >-
+    You could, though how long have you meant to? Two hours with someone beside you beats months
+    of putting it off.
+  details: >-
+    Main playbook objection. Do not argue; answer with a short question so they confront the
+    delay themselves. Contrast watching generic videos with leaving DIFC after 2 hours with a
+    working assistant built on their own laptop for their real weekly task. Max 1 objection
+    exchange; 3 objections overall means move on politely.
+  follow_up: Would solving one weekly task in two hours Tuesday beat another few months of putting it off?
+  tags:
+    - claude lab
+    - youtube
+    - diy
+    - self-study
+    - objection
+  kind: objection
+
+- question: I already use ChatGPT or Zoho — why do I need Claude Lab?
+  answer: >-
+    Is it doing a real daily task in your own voice? If not, we build that working assistant in
+    the room.
+  details: >-
+    Covers both "I already use ChatGPT" (main playbook) and "We already have Zoho / ChatGPT"
+    (existing-prospect script). Most owners got generic chat answers and gave up. Distinguish
+    casual prompting from building a working assistant that executes their recurring business
+    task in their style. Safe proof: live example Saeeda shows in the room.
+  follow_up: What are you using it for today, and which weekly task still lands on your desk?
+  tags:
+    - claude lab
+    - chatgpt
+    - zoho
+    - already using
+    - tools
+    - objection
+  kind: objection
+
+- question: Can I send my manager instead of attending myself?
+  answer: >-
+    This Lab is for owners only. Saeeda runs separate team sessions — want me to note you for
+    one?
+  details: >-
+    Strict rule: the 15-seat Claude Lab is strictly for business owners and MDs. For managers or
+    staff, offer Saeeda's separate corporate team sessions and log a corporate training lead in
+    Zoho CRM. Do not invent team session dates or pricing (absent from source doc; check with
+    Saeeda if asked).
+  follow_up: Shall I note you for a separate team session, or can you join Tuesday yourself?
+  tags:
+    - claude lab
+    - manager
+    - delegate
+    - team
+    - owners only
+    - objection
+  kind: objection
+
+- question: Tuesday morning is hard — I am too busy to come.
+  answer: >-
+    Is it the day, or two hours away from work? If Tuesday cannot work, I can put you first next
+    time.
+  details: >-
+    Covers "Tuesday morning is hard", "I'm too busy on Tuesday", and "I am busy" across scripts.
+    On existing-prospect calls, tie back to the weekly hours their task already costs them: if
+    Tuesday were free, would they come, and could they move one item for two hours? If they say
+    they are busy right now on the phone, never hang up without booking an exact callback day and
+    time. If Tuesday truly cannot work, log timing in Zoho and offer first spot on the next Lab
+    without inventing an unconfirmed date.
+  follow_up: If Tuesday were free, would you come — or what exact time works for a quick callback?
+  tags:
+    - claude lab
+    - busy
+    - tuesday
+    - schedule
+    - timing
+    - callback
+    - objection
+  kind: objection
+
+- question: Just send me the details on WhatsApp.
+  answer: Sure. Before I send them, what would you need to see to say yes?
+  details: >-
+    Usually polite cover for an unvoiced doubt. Never offer to send details before making the
+    Ask. Main playbook line surfaces what they need to see to say yes. Existing-prospect angle:
+    "Just so I put the right example in, what task would you want to build first?" Then aim to
+    book the seat on the call; send the Agenda PDF after booking. Flag: Agenda PDF is referenced
+    in the source doc but not attached — confirm with Saeeda first.
+  follow_up: Which task would you want to build first so I send the right details?
+  tags:
+    - claude lab
+    - send details
+    - whatsapp
+    - brochure
+    - stall
+    - objection
+  kind: objection
+
+- question: Will you try to sell me something after the Lab?
+  answer: >-
+    Saeeda shares a next step at the end, with no pressure. Most value is what you build in the
+    room.
+  details: >-
+    Answers "What happens after? Will you sell me something?" from the main playbook. Reassure
+    them there is no pressure and the real value is the working assistant built in the 2-hour
+    session. Strict rule: never pitch or quote the AED 1,499 roadmap on the call; if pressed for
+    details on deeper help, say: "Saeeda covers that at the end of the Lab — come and see it."
+  follow_up: Does building one working assistant with zero obligation afterward sound fair?
+  tags:
+    - claude lab
+    - sales pitch
+    - upsell
+    - pressure
+    - after
+    - roadmap
+    - objection
+  kind: objection
+
+- question: Can I join Claude Lab online instead of coming in person?
+  answer: >-
+    Right now it is in person only. People need hands-on setup help, and our team fixes issues
+    right beside you.
+  details: >-
+    Offered on-premise only at DIFC AI Campus (Tue 24 Nov, 10:00-12:00). Attendees frequently
+    need real-time setup troubleshooting, and having Saeeda and the AGN team right beside them
+    ensures everyone leaves with a working assistant. Do not promise a remote or online session
+    (none confirmed in the playbook).
+  follow_up: Could you spare two hours at DIFC on Tuesday morning so we build it beside you?
+  tags:
+    - claude lab
+    - online
+    - remote
+    - zoom
+    - in person
+    - difc
+    - objection
+  kind: objection
+
+- question: Is Claude Lab paid? It sounds too expensive.
+  answer: >-
+    Compare it to the hours that task takes every week. If your assistant saves even one
+    afternoon, it pays for itself.
+  details: >-
+    Never discount. Anchor the seat cost against the owner's own weekly hours spent on their
+    painful task ("Compare to what?"). Main playbook price is AED 99 (15 seats). Flags to confirm
+    with Saeeda: Existing-Prospect script marks price as [CONFIRM: AED 199 or complimentary?],
+    main playbook has an AED 199 conflict in another objection row, and [ADD REAL CASE: past
+    attendee result] is unfilled — never invent ROI numbers or case studies.
+  follow_up: How many hours a week is that task costing you right now?
+  tags:
+    - claude lab
+    - expensive
+    - price
+    - cost
+    - value
+    - roi
+    - objection
+  kind: objection
+
+- question: The price is so low — what is the catch?
+  answer: >-
+    No catch at all. We keep it small so owners see real results before spending larger money
+    with anyone.
+  details: >-
+    Reassures sceptical owners that the low ticket is simply a low-risk way to experience a real
+    working assistant in a small 15-seat room before spending bigger budgets anywhere. Source
+    conflict flag: this objection row in the source playbook writes "It's only AED 199 — what's
+    the catch?" while the main offer and Ask state AED 99 — confirm the official price with
+    Saeeda before calls.
+  follow_up: Would testing it on your own laptop first make Tuesday morning an easy decision?
+  tags:
+    - claude lab
+    - catch
+    - cheap
+    - low price
+    - trust
+    - objection
+  kind: objection
+
+- question: I am not technical — can AI really handle my work?
+  answer: >-
+    No tech skills needed. We build it step by step beside you, and you see it working before you
+    leave.
+  details: >-
+    Covers "I'm not technical", "Can AI really do this?" (existing prospects), and "They're not
+    into tech" (Bring-a-Friend calls). Safe proof: designed for non-technical business owners,
+    built live in the room on their laptop, guided by Saeeda with 18+ years in software.
+  follow_up: Which weekly task would convince you most if you saw it working before noon?
+  tags:
+    - claude lab
+    - not technical
+    - non-tech
+    - sceptic
+    - proof
+    - objection
+  kind: objection
+
+- question: I need to think about it or check with my business partner.
+  answer: >-
+    What part feels unsure — the time, the cost, or fit? Would your partner want to see it too?
+  details: >-
+    Handles two related stalls: (1) "I need to think about it" -> diagnose time vs cost vs fit,
+    then address that exact worry; never end with "let me know", book a fixed callback time (e.g.
+    tomorrow at 11); (2) "I need to ask my partner" -> ask if their partner wants to join too so
+    both see it firsthand. Flag: offering a second seat for a partner is marked [CONFIRM if
+    allowed] in the source doc — verify second-seat rules and pricing with Saeeda before
+    promising.
+  follow_up: Would your partner want to come too, or can I call you tomorrow at 11 once you check?
+  tags:
+    - claude lab
+    - think about it
+    - partner
+    - stall
+    - callback
+    - objection
+  kind: objection
+
+- question: My team will not use a new AI tool.
+  answer: >-
+    This session is for you first, building your own assistant. Once you see it work, you decide
+    if the team needs it.
+  details: >-
+    Addresses past frustration with staff ignoring new tools. Remove team-adoption risk: the Lab
+    focuses strictly on building one personal assistant for the owner first. Only after seeing it
+    work do they decide whether separate team sessions make sense later.
+  follow_up: What is one recurring task that still lands only on your own desk each week?
+  tags:
+    - claude lab
+    - team adoption
+    - staff
+    - resistance
+    - owners only
+    - objection
+  kind: objection
+
+- question: We had a bad experience with an IT vendor before.
+  answer: >-
+    That is why the Lab is hands-on. You build something real in the room before committing to
+    anything bigger.
+  details: >-
+    Addresses trust concerns after bad IT vendor experiences. Safe proof: AGN IT Services'
+    Microsoft, AWS, and Zoho partnerships, Saeeda's 18+ years in software, and a hands-on 2-hour
+    build where owners see real output on their own laptop with zero big upfront commitment.
+  follow_up: Would testing one real task live with zero big commitment feel safer?
+  tags:
+    - claude lab
+    - vendor trust
+    - bad experience
+    - credibility
+    - partners
+    - objection
+  kind: objection
+
+- question: Not now — maybe after our busy season or next time.
+  answer: >-
+    That task will eat your week again right away. Coming Tuesday takes it off your plate before
+    things get busier.
+  details: >-
+    Addresses low urgency ("not now", "after the season", "next time"). Reframe around their own
+    calendar: the painful task will hit again this week, so fixing it Tuesday helps before peak
+    busyness. Strict rule: no fake deadlines, and ONLY quote a next Lab date if Saeeda confirms a
+    real date ([ADD if real] in both 19 Nov scripts). If they still pass on timing, log in Zoho
+    and offer to put them first when the next cohort is scheduled.
+  follow_up: When is the next time that task will eat your week — this week or next?
+  tags:
+    - claude lab
+    - timing
+    - not now
+    - next time
+    - busy season
+    - urgency
+    - objection
+  kind: objection

@@ -15,7 +15,7 @@ REMOVED_MEAN = "_".join(["p95", "avg", "ms"])  # field dropped in SS-201
 def test_owner_stats_companies_and_speed_endpoint_agree_on_p95(
     owner: TestClient, client: TestClient, sign_up: SignUp
 ) -> None:
-    s = sign_up("Zylker", "admin@z.test")
+    s = sign_up("AGN IT Services", "admin@agnitservices.test")
     t = now_ms()
     for i, (p95, excl) in enumerate(
         [(800, False), (1200, False), (4765, False), (9999, True)], start=1
@@ -56,7 +56,7 @@ def test_owner_stats_companies_and_speed_endpoint_agree_on_p95(
 def test_owner_companies_drop_the_dead_p95_mean(
     owner: TestClient, client: TestClient, sign_up: SignUp
 ) -> None:
-    s = sign_up("Zylker", "admin@z.test")
+    s = sign_up("AGN IT Services", "admin@agnitservices.test")
     r = client.post(
         "/api/v1/usage",
         json={
@@ -84,7 +84,7 @@ def test_owner_companies_drop_the_dead_p95_mean(
 def test_owner_attention_queue_surfaces_and_clears_guardrails(
     owner: TestClient, client: TestClient, sign_up: SignUp
 ) -> None:
-    s = sign_up("Zylker", "admin@z.test")
+    s = sign_up("AGN IT Services", "admin@agnitservices.test")
     cid = s["company"]["id"]
     t = now_ms()
     # Report a slow call and a new bug report so those attention items trigger too.

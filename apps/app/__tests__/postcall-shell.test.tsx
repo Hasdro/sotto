@@ -211,7 +211,7 @@ describe("bounded PostCallShell (B.2)", () => {
     const real: DemoServerMessage = {
       type: "hello",
       v: 1,
-      company_name: "Zylker",
+      company_name: "AGN IT Services",
       mode: "live",
       scenarios: [],
     };

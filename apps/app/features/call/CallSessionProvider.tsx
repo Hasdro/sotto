@@ -55,6 +55,11 @@ export function useCallPhase(): CallSession["state"]["phase"] | null {
   return useContext(SharedCall)?.session.state.phase ?? null;
 }
 
+/** The app-wide call session when mounted inside CallSessionProvider, or null outside it. */
+export function useOptionalSharedCall(): Shared | null {
+  return useContext(SharedCall);
+}
+
 /** The app-wide call session; the call screen activates it on first visit. */
 export function useSharedCall(): Shared {
   const shared = useContext(SharedCall);

@@ -5,7 +5,7 @@
   "seq": 0,
   "type": "holding",
   "source": "holding",
-  "delta": "Good question. Let me confirm that and send it to you today.",
+  "delta": "I'm not sure. Let me check and tell you.",
   "done": true,
   "timing": { "turn_end_ms": 200, "stt_final_ms": 100, "lookup_ms": 20, "first_token_ms": 1500 }
 }

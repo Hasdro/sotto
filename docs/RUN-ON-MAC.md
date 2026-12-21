@@ -35,7 +35,7 @@ Wait for `Open http://127.0.0.1:8787`, then open that address in Chrome or Safar
 - **Card colours:**
   - **Playbook** cards are instant answers from the demo company's playbook.
   - **"Not in playbook — check before promising"** cards come from the AI.
-  - **Holding line** cards ("Good question. Let me confirm…") appear when there is no safe answer, and the question goes to the manager's inbox.
+  - **Holding line** cards ("I'm not sure. Let me check and tell you.") appear when there is no safe answer, and the question goes to the manager's inbox.
 
 The demo company, **Palm Grove Realty (demo)**, is fictional (`seed/demo/`). Your own products and answers go into `playbook/` once you send them.
 

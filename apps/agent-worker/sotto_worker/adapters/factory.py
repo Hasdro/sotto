@@ -170,8 +170,8 @@ def _fake_policy_watch(user: str) -> str:
     if any(hint in low for hint in refusal_hints):
         return "SAFE"
     if any("؀" <= ch <= "ۿ" for ch in agent_turn):
-        return "WARNING: تنبيه: لا تعد بخصم غير معتمد أو ضمان خارج السياسة."
-    return "WARNING: Unapproved discount or SLA promise violates company policy bounds."
+        return "WARNING: لا تعد بخصم أو موعد دون موافقة المدير."
+    return "WARNING: Do not promise a discount or date until your team signs off."
 
 
 def _content_words(text: str) -> set[str]:
@@ -254,79 +254,69 @@ def demo_fake_text(req: LLMRequest) -> str:
             return "SKIP"
         if is_ar:
             if any(term in turn_text.lower() for term in ("cloud", "crm", "api", "erp")):
-                return "SAY: نقطة وجيهة، مقارنة تكلفة cloud تظهر عائداً أسرع مع التوفير التشغيلي."
-            return "SAY: نقطة وجيهة. ما الذي يجعل هذا الخيار أنسب لك الآن؟"
+                return "SAY: نقطة وجيهة. خلّنا نقارن سعر cloud وكل التكاليف خطوة بخطوة."
+            return "SAY: نقطة وجيهة. شو اللي يهمك أكثر في السعر الحين؟"
         call_state = _extract_tag(user, "call_state")
         low_turn = turn_text.lower()
         if "1.5M" in call_state or "Nadia" in call_state:
-            return "SAY: Fair point; inside your 1.5M AED budget, let's compare charges with Nadia."
+            return "SAY: Fair point. Inside your 1.5M AED budget, let's check the fees with Nadia."
         if "another company" in low_turn or "competitor" in low_turn or "quoted" in low_turn:
-            return (
-                "SAY: Fair point; let's compare both quotes line by line "
-                "including fees and handover."
-            )
+            return "SAY: Fair point. Let's compare both quotes side by side, including all fees."
         if "think about" in low_turn or "not sure" in low_turn:
-            return "SAY: Of course; what is the one thing you would want confirmed before deciding?"
+            return "SAY: Fair point. What one thing do you want to check before you decide?"
         if "risk" in low_turn:
-            return (
-                "SAY: Fair worry; payments sit in regulated escrow released only on "
-                "build milestones."
-            )
-        return "SAY: Fair point. What would make the monthly structure feel comfortable for you?"
+            return "SAY: Your money stays in a safe bank account until each build step finishes."
+        return "SAY: Fair point. What monthly plan would work best for you?"
 
     if _is_recent_duplicate(user):
         return "SKIP"
 
     if "Turn kind: signal" in prompt:
         if is_ar:
-            return "SAY: ممتاز، لنحدد موعد العرض المباشر هذا الأسبوع مع الفريق."
+            return "SAY: ممتاز. خلّنا نحجز وقت العرض المباشر هذا الأسبوع."
         call_state = _extract_tag(user, "call_state")
         if "1.5M" in call_state or "Nadia" in call_state:
-            return (
-                "SAY: Let's book Saturday's viewing for you and Nadia within your 1.5M AED target."
-            )
-        return "SAY: Let's lock in a viewing or quick video walkthrough this week."
+            return "SAY: Let's book this weekend for you and Nadia. We'll fit your 1.5M AED budget."
+        return "SAY: Let's book a quick visit or video tour this week."
 
     if "Turn kind: statement" in prompt:
         conversation = _extract_tag(user, "conversation")
         if _looks_dangling_or_chatter(turn_text, conversation):
             return "SKIP"
         if is_ar:
-            return "TIP: اسأل عن عدد المستخدمين وأنظمة CRM الحالية لتحديد الأولويات."
+            return "TIP: اسأل عن عدد الفريق ونظام CRM الحالي."
         low = turn_text.lower()
         if "budget" in low or "nadia" in low:
-            return "TIP: Confirm Nadia's decision criteria and target viewing date this week."
+            return "TIP: Ask what matters most to Nadia and when they want to visit."
         if "investment" in low or "rental" in low:
-            return "SAY: Nearby yields average six to seven percent; want the comparable numbers?"
-        return "TIP: Ask whether they are buying to live in or to invest."
+            return "SAY: Nearby units earn six to seven percent a year. Want to see examples?"
+        return "TIP: Ask if they want to live there or rent it out."
 
     playbook_text = _extract_tag(user, "playbook")
     low_turn = turn_text.lower()
     if is_ar:
         if any(term in low_turn for term in ("crm", "api", "erp", "cloud")):
             if "erp" in low_turn and "crm" not in low_turn:
-                return "SAY: نعم، يدعم النظام تكامل ERP السحابي مع تقارير مخصصة للمشاريع."
-            return "SAY: نعم، المنصة تدعم ربط CRM و ERP عبر API على بيئة cloud آمنة."
+                return "SAY: نعم، النظام يربط ERP السحابي ويعطيك تقارير سهلة لمشاريعكم."
+            return "SAY: نعم، النظام يربط CRM و ERP عبر API على cloud بشكل آمن."
         if (
             "golden visa" in playbook_text.lower()
             or "two million" in playbook_text.lower()
             or "الإقامة الذهبية" in turn_text
         ):
-            return (
-                "SAY: قد تشمل الإقامة طويلة الأمد أفراد العائلة حسب الشروط الرسمية؛ نؤكد لك اليوم."
-            )
+            return "SAY: الإقامة الذهبية قد تشمل العائلة حسب الشروط. بشيك وأؤكد لك اليوم."
     elif "handover" in playbook_text.lower() and "freehold" in playbook_text.lower():
-        return "SAY: Handover is Q4 2028, and freehold ownership is open to all nationalities."
+        return "SAY: Handover is Q4 2028, and buyers from any country can own it."
     elif ("walkthrough" in low_turn or "viewing" in low_turn or "slot" in low_turn) and (
         "walkthrough" in playbook_text.lower() or "show apartment" in playbook_text.lower()
     ):
         call_state = _extract_tag(user, "call_state")
         if "nadia" in call_state.lower() or "1.5" in call_state:
             return (
-                "SAY: Video walkthroughs run daily 10:00-20:00; want today's earliest "
-                "slot for you and Nadia (1.5M budget)?"
+                "SAY: Video tours run daily 10:00-20:00. "
+                "Want today's earliest slot for Nadia (1.5M budget)?"
             )
-        return "SAY: Video walkthroughs are available daily 10:00-20:00; want to book a slot?"
+        return "SAY: Video tours run daily 10:00-20:00. Want to book a slot?"
     return "NO_SAFE_ANSWER"
 
 
