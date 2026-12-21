@@ -54,6 +54,7 @@ def test_every_page_script_and_shared_file_is_served(owner: TestClient) -> None:
     for name in (
         "shell.js",
         "report-issue.js",
+        "collapsible.js",
         "memory.js",
         "memory.html",
         "coach.js",
